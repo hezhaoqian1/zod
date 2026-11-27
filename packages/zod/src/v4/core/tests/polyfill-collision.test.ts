@@ -23,7 +23,7 @@ test.each([
   "a %s bundle reaching toJSONSchema parses beside polyfilled node globals",
   async (_flavor, entrypoint) => {
     const result = await build({
-      stdin: { contents: ENTRY.replace("%ENTRY%", entrypoint), loader: "ts", resolveDir: here },
+      stdin: { contents: ENTRY.replace("%ENTRY%", entrypoint.replace(/\\/g, "/")), loader: "ts", resolveDir: here },
       bundle: true,
       format: "esm",
       target: "es2020",
