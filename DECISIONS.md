@@ -54,4 +54,33 @@ Records all human maintainer guidance (highest priority) and architectural decis
 
 ---
 
-*(Executing: Land PR 0+1 → Schema Construction -50% sprint → `templateLiteral` ReDoS fix.)*
+## 2026-11-27 17:03 — [HUMAN ARCHITECTURE GUIDANCE — REAL-WORLD STARTUP + V8 OBJECT SHAPES + PARALLEL REDOS]
+- **Realistic Startup Benchmark**: Beyond single-schema microbenchmarks, build `lab-benchmarks/startup-realworld.ts` simulating a medium-large backend API layer (tRPC / Next.js full-stack style: ~350–450 schemas with nested objects, `.pick`/`.omit`/`.extend`/`.partial`, unions, discriminated unions, optionals, defaults, refinements, transforms, `.describe()`, `.meta()`), measuring **cold import-to-all-schemas-constructed total time + retained heap memory**.
+- **V8 Hidden-Class & Object-Shape Discipline**:
+  - Keep field initialization order consistent in constructors;
+  - Never `delete` properties on hot objects;
+  - Lazy-initialize rarely used fields;
+  - Avoid `Object.defineProperty` wherever possible (`z.literal` dictionary-mode root cause);
+  - Verify with `--trace-deopt` and `%HasFastProperties` (`--allow-natives-syntax`) and prove gains with data.
+- **Strict Invariants**: `.clone()`, `.describe()`, `.meta()` chaining semantics 100% unchanged; **0 B bundle growth**.
+- **Parallel `templateLiteral` $O(n^3)$ ReDoS Track**: Dedicated read-only `research` subagent spawned in parallel to design & verify exact UTF-16 Thompson NFA against every existing `template-literal.test.ts` edge case so PR 4 lands rapidly with zero conflicts.
+- **Resource Lock**: Still strictly **1 heavy task at a time** (`--maxWorkers=2`, serialized test/build/bench).
+
+---
+
+## 2026-11-27 17:33 — [HUMAN DIRECTIVE — TEMPLATE NFA DIFF-FUZZ + STARTUP IN COMMITS + GITHUB FORK PUSH]
+- **`templateLiteral` Linear-Time NFA Approved**: Implement PR 4 linear-time Thompson NFA (0 bundle growth on `zod-mini-*`). **Mandatory gate**: massive randomized differential fuzzing (empty strings, boundaries, long strings, Unicode/surrogates) asserting 100% identical accept/reject verdict vs `inst._zod.pattern.test(s)` — ZERO divergence allowed.
+- **`startup-realworld` Metrics Required in Commits & Briefs**: Record real before/after `startup-realworld.ts` cold-start & warm-tree + retained-heap numbers in both the PR commit message and `HOURLY_BRIEF.md`.
+- **Fork Push Policy (`github` remote = `hezhaoqian1/zod`)**:
+  - Push `ai-lab/zod-perf-hardening` to `github` after every clean commit (`git push github ai-lab/zod-perf-hardening`).
+  - **STRICTLY FORBIDDEN**: `--no-verify`, `--force` / `--force-with-lease`, or pushing anything to upstream `origin` (`colinhacks/zod`).
+
+---
+
+## 2026-11-27 21:20 — [HUMAN DIRECTIVE — SMALL ATOMIC COMMITS + IMMEDIATE GITHUB PUSH + C1/EMPTY DECISIONS]
+- **Small Atomic Commits & Push Every Commit**: Stop holding large multi-hour PRs. Split cleanly into independently reviewable small commits (`endsWith` ReDoS gets its own standalone commit!), commit all lab files cleanly so `.husky/pre-push` sees zero untracked files, run `git push github ai-lab/zod-perf-hardening` through the real hook (**zero `--no-verify`**), and push after every single commit going forward.
+- **Windows Pre-Push Unblock (No Assertion Weakening)**: `polyfill-collision.test.ts:26` and `treeshake.test.ts:17` failed on Windows only due to unescaped `\` in `ENTRY.replace("%ENTRY%", entrypoint)`. Escaping with `entrypoint.replace(/\\/g, "/")` lets the exact same esbuild assertions run green on Windows (`attw.test.ts` 2/2 and `check:semver` already green).
+- **PR 2 Architectural Tradeoffs Logged**:
+  - **Dropped C1 (`zodProto.traits` sharing)**: Delivered `-54%` single-schema construction and `-38%` heap, but irreducible `instance-footprint.test.ts` guards (nested `init`, direct `Ctor.init`, copy-on-write) cost `+143 B` gzip on `zod-mini-boolean`, breaking `bundle-size.test.ts` and the `≤ 0 B` rule.
+  - **Dropped `EMPTY` singleton in `normalizeParams`**: `reviewer-agent` flagged mutability hazard on exported `util.normalizeParams(undefined)`; freezing `EMPTY` added `+2..+6 B` gzip across `zod-mini-full`/classic. Reverting `EMPTY` achieved **8/8 fixtures strictly smaller (`-2` to `-22 B` gzip, `-194` to `-338 B` min)** with zero singleton risk.
+- **Next Sequence (Push Each Commit)**: PR 2a (lab files + Windows test path fix) → PR 2b (PR 2 core 4 files) → `git push github` → Standalone `endsWith`/`startsWith`/`includes` ReDoS + lazy `def.pattern` → `z.templateLiteral` linear UTF-16 Thompson NFA (0 diff-fuzz divergence; log any old-engine bug as upstream candidate) → Classic/Object/Literal/Wrapper `-50%` startup sprint.

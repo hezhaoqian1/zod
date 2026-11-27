@@ -1238,15 +1238,9 @@ export type ProtoOf<T> = {
 // The internals whose init chain is installing. A second call for the same one is a derived constructor overriding its base, so it must not construct another schema in between or the override is dropped.
 let installing: object | undefined;
 
-// Set while a getter is running, so a value that resolved through a recursion break is not memoized. One shared descriptor shadows the key for the duration, which costs no per-key allocation.
+// re-entrancy stack `[zod, key, ...]` keeping `_zod` in v8 fast mode instead of shadowing with an own accessor + delete
+const lazyStack: any[] = [];
 let broke = false;
-const breaker: PropertyDescriptor = {
-  configurable: true,
-  get() {
-    broke = true;
-    return undefined;
-  },
-};
 
 /**
  * Installs a lazily-derived internal on the `_zod` prototype of `inst`'s
@@ -1269,26 +1263,27 @@ export function defineLazyInternal<T extends { _zod: any }>(
   Object.defineProperty(proto, key, {
     configurable: true,
     get(this: any) {
-      // Shadowed before computing so a re-entrant read from a recursive schema resolves to undefined instead of running the getter again.
-      Object.defineProperty(this, key, breaker);
+      for (let i = 0; i < lazyStack.length; i += 2) {
+        if (lazyStack[i] === this && lazyStack[i + 1] === key) {
+          broke = true;
+          return undefined;
+        }
+      }
       const outer = broke;
       broke = false;
+      lazyStack.push(this, key);
       try {
         const value = compute(this);
-        // A result that resolved through a recursion break is recomputed once the graph is complete; everything else memoizes, undefined included.
-        if (broke) delete this[key];
-        else Object.defineProperty(this, key, { configurable: true, writable: true, value });
-        broke = broke || outer;
+        // a result that resolved through a recursion break is recomputed once the graph is complete
+        if (!broke) hide(this, key, value);
         return value;
-      } catch (err) {
-        // A compute that threw memoizes nothing, so a later read runs it again and fails the same way. The shadow goes with it, since leaving it installed would answer undefined for every later read.
-        delete this[key];
+      } finally {
+        lazyStack.length -= 2;
         broke = broke || outer;
-        throw err;
       }
     },
     set(this: any, value: unknown) {
-      Object.defineProperty(this, key, { configurable: true, writable: true, value });
+      hide(this, key, value);
     },
   });
 }

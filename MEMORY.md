@@ -11,9 +11,9 @@
 
 | Slot | TypeName | Conversation ID | Permissions | Current Assignment |
 | :--- | :--- | :--- | :--- | :--- |
-| **Slot 1** | `zod-core-agent` | `877bf4ea-a613-4a43-a034-742ddcddc234` | Write (`packages/` only) | **PR 1** — Fix `z.stringFormat` async `Promise<false>` bypass, `/g` `lastIndex`, `compile.ts` `addUserConstant` (`definite` soundness) |
-| **Slot 2** | `zod-fuzz-bench-agent` | `890b167f-e83c-4bc2-b6da-850283410a77` | Write (`lab-tests/`, `lab-benchmarks/` only) | **Round 1** — Build `lab-benchmarks/{hot-paths,three-axes}.ts` + `lab-tests/{security-fuzz,type-runtime-consistency,error-jsonschema-roundtrip}.test.ts` & capture baseline |
-| **Slot 3** | `reviewer-agent` | `80248b9e-211b-41b9-85c4-28f1cedcd676` | **READ-ONLY** | Idle / primed after completing Round 1 + Round 1B Maintainer Audits; next up: red-team diff review of PR 0/1 |
+| **Slot 1** | `zod-core-agent` | `877bf4ea-a613-4a43-a034-742ddcddc234` | Write (`packages/` only) | **PR 2b complete** (core 4 files `-2..-22 B` gzip + 2-line Windows test path fix); next: standalone `endsWith` ReDoS + lazy `def.pattern` → PR 4 `templateLiteral` NFA |
+| **Slot 2** | `zod-fuzz-bench-agent` | `890b167f-e83c-4bc2-b6da-850283410a77` | Write (`lab-tests/`, `lab-benchmarks/` only) | Completed `startup-realworld.ts`, `construction-invariants.test.ts`, `template-literal-diff-fuzz.test.ts` (37 shapes × 2,630+ strings); fixing line 302 `oneOf` assertion |
+| **Slot 3** | `reviewer-agent` | `80248b9e-211b-41b9-85c4-28f1cedcd676` | **READ-ONLY** | Final sign-off review on PR 2a + PR 2b; already delivered PR 4 NFA red-team checklist & caught `compile.ts:917,927` bugs |
 
 ---
 
@@ -28,10 +28,11 @@
    - `zod-mini-object`: baseline **4,661 B** / ceiling **4,682 B** (+21 B headroom!)
    - `MUST_NOT_APPEAR`: `["canParse", "constantCatch"]`
 5. **Running `packages/bench/*.ts` on Windows**: Invoke directly (`nub --conditions @zod/source packages/bench/<name>.ts`), not via `packages/bench/index.ts` (which prepends `/` to `D:` via `URL.pathname`).
-6. **Commit Counter**: 0 commits landed so far (PR 0 in red-team review, PR 1 finishing). Last `HOURLY_BRIEF.md` update: 2026-11-27 13:30 +08:00.
+6. **Commit Counter**: 2 commits landed (`a5ccb68` PR 0, `b4c44a5` PR 1); landing PR 2a (lab + Windows test path fix) & PR 2b (Core construction/V8 fast-mode, 8/8 bundles smaller) and pushing to `github` now. Last `HOURLY_BRIEF.md` update: 2026-11-27 21:25 +08:00.
 7. **CRITICAL RESOURCE LOCK (2026-11-27 13:06 Human Directive)**: Host at ~93% RAM / 100% CPU. ALWAYS pass `--maxWorkers=2` to Vitest; NEVER run >1 `tsc`/`biome`/`zshy` at once; ONLY 1 heavy task (full test / benchmark / build) at a time, serialized by Director; keep benchmarks lightweight/compact; no watch/dev/browser processes.
 8. **HOURLY HUMAN DIRECTIVE (2026-11-27 13:29)**: Zero external deps, minimal bundle, 100% `issue.path` compatibility. **HARD PERF GATE**: perf optimizations require verified speedup AND ≤0 B bundle delta.
-9. **STRATEGIC PIVOT (2026-11-27 16:33 Human Directive)**: STOP polishing benchmark/gate tooling (`compare.ts`/`hot-paths.ts`/`three-axes.ts` are frozen & approved). Land PR 1 (`zod-mini` ≤ 0 B), then go ALL-IN on: (1) **Schema Construction Performance — Target: cut construction time by ≥50%, restore `ZodLiteral` from V8 dict-mode to `fast`, ≤ 0 B bundle growth**; (2) **Fix `z.templateLiteral` $O(n^3)$ ReDoS** (plus compiled `endsWith` ReDoS). Keep strict single heavy-task lock (`--maxWorkers=2`).
+9. **STRATEGIC PIVOT (2026-11-27 16:33–17:33 Human Directive)**: STOP polishing benchmark/gate tooling. Focus 100% on Zod itself: (1) **Schema Construction -50%** verified via `startup-realworld.ts` + `--trace-deopt` + `%HasFastProperties` (log real before/after numbers in commit messages & `HOURLY_BRIEF.md`), ≤ 0 B bundle growth, 100% `.clone()`/`.describe()`/`.meta()` invariance; (2) **`z.templateLiteral` linear-time NFA** with massive randomized Unicode/edge differential fuzzing (0 divergence).
+10. **GIT PUSH PROTOCOL (2026-11-27 17:33)**: After every clean commit, push via `git push github ai-lab/zod-perf-hardening` (`github` = `hezhaoqian1/zod` fork). NEVER `--no-verify`, NEVER force push, NEVER push to `origin` (`colinhacks/zod`). Keep strict single heavy-task lock (`--maxWorkers=2`).
 
 ---
 

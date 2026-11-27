@@ -2,6 +2,7 @@ import type * as errors from "./errors.js";
 import type * as schemas from "./schemas.js";
 import type { Class, ProtoOf } from "./util.js";
 import { members as installMembers } from "./util.js";
+import { version } from "./versions.js";
 //////////////////////////////   CONSTRUCTORS   ///////////////////////////////////////
 
 type ZodTrait = { _zod: { def: any; [k: string]: any } };
@@ -55,8 +56,8 @@ export /*@__NO_SIDE_EFFECTS__*/ function $constructor<T extends ZodTrait, D = T[
   proto?: ProtoOf<T>,
   params?: $constructorParams
 ): $constructor<T, D> {
-  // Prototype for this constructor's `_zod` internals. Lazily-derived fields (`values`, `pattern`, `optin`, …) install here once rather than as an accessor on every instance.
-  const zodProto: any = {};
+  // prototype for this constructor's `_zod` internals: version and lazy fields live here once per constructor
+  const zodProto: any = { version };
 
   // Assigning the fields in the constructor body is what gives instances in-object slots; building the object literally and reparenting it costs a second allocation and a generic property copy.
   function Internals(this: any, def: D) {
@@ -118,13 +119,16 @@ export /*@__NO_SIDE_EFFECTS__*/ function $constructor<T extends ZodTrait, D = T[
   function _(this: any, def: D) {
     const inst = params?.Parent ? newError(Definition) : this;
     init(inst, def);
-    const deferred = inst._zod.deferred;
+
+    const zod = inst._zod;
+    if (!zod.run && zod.parse) zod.run = zod.parse;
+    const deferred = zod.deferred;
     if (deferred) {
       for (const fn of deferred) {
         fn();
       }
       // Released: initializers run once, and the list would otherwise be retained for the schema's lifetime.
-      inst._zod.deferred = undefined;
+      zod.deferred = undefined;
     }
 
     // Global post-processor hook. Internal: installed by `import "zod/compile"` to enable AOT compilation for every constructed schema. Runs last, once the instance is fully built, because it hands the instance to compile(). The post-processor is expected to be reentrancy-guarded by its own implementation.

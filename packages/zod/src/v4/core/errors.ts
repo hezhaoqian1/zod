@@ -277,22 +277,25 @@ const initializer = (inst: $ZodError, def: $ZodIssue[]): void => {
       configurable: true,
       enumerable: false,
       get(this: $ZodError) {
-        const value = () => this.message;
-        Object.defineProperty(this, "toString", { value, configurable: true, writable: true });
-        return value;
+        return util.hide(this, "toString", () => this.message);
       },
       set(this: $ZodError, value: unknown) {
-        Object.defineProperty(this, "toString", { value, configurable: true, writable: true });
+        util.hide(this, "toString", value);
       },
     });
   }
 };
 
-export const $ZodError: $constructor<$ZodError> = $constructor("$ZodError", initializer);
+export const $ZodError: $constructor<$ZodError> = /*@__PURE__*/ $constructor("$ZodError", initializer);
 interface $ZodRealError<T = any> extends $ZodError<T> {}
-export const $ZodRealError: $constructor<$ZodRealError> = $constructor("$ZodError", initializer, undefined, {
-  Parent: Error,
-});
+export const $ZodRealError: $constructor<$ZodRealError> = /*@__PURE__*/ $constructor(
+  "$ZodError",
+  initializer,
+  undefined,
+  {
+    Parent: Error,
+  }
+);
 
 ///////////////////    ERROR UTILITIES   ////////////////////////
 

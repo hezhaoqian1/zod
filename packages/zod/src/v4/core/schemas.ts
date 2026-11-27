@@ -10,7 +10,7 @@ import * as regexes from "./regexes.js";
 import type { StandardSchemaV1 } from "./standard-schema.js";
 import type { ProcessParams, ToJSONSchemaContext } from "./to-json-schema.js";
 import * as util from "./util.js";
-import { version } from "./versions.js";
+import type { version } from "./versions.js";
 
 /////////////////////////////   PARSE   //////////////////////////////
 
@@ -207,29 +207,22 @@ export const $ZodType: core.$constructor<$ZodType> = /*@__PURE__*/ core.$constru
 
     inst._zod.def = def; // set _def property
     inst._zod.bag ||= {}; // initialize _bag object
-    inst._zod.version = version;
 
     const defChecks = def.checks;
     // if inst is itself a checks.$ZodCheck, run it as a check
-    const checks: checks.$ZodCheck<never>[] = inst._zod.traits.has("$ZodCheck")
+    const checks: checks.$ZodCheck<never>[] | undefined = inst._zod.traits.has("$ZodCheck")
       ? [inst as any, ...(defChecks ?? [])]
       : defChecks?.length
         ? [...defChecks]
-        : [];
+        : undefined;
 
-    for (const ch of checks) {
-      for (const fn of ch._zod.onattach) {
-        fn(inst);
+    if (checks) {
+      for (const ch of checks) {
+        for (const fn of ch._zod.onattach) {
+          fn(inst);
+        }
       }
-    }
 
-    if (checks.length === 0) {
-      // deferred initializer inst._zod.parse is not yet defined
-      inst._zod.deferred ??= [];
-      inst._zod.deferred.push(() => {
-        inst._zod.run = inst._zod.parse;
-      });
-    } else {
       const runChecks = (
         payload: ParsePayload,
         ctx?: ParseContextInternal | undefined
