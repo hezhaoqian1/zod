@@ -6,7 +6,7 @@ import * as util from "../core/util.js";
 export type ZodIssue = core.$ZodIssue;
 
 /** An Error-like class used to store Zod validation issues.  */
-export interface ZodError<T = unknown> extends $ZodError<T> {
+export interface ZodError<out T = unknown> extends $ZodError<T> {
   /** @deprecated Use the `z.treeifyError(err)` function instead. */
   format(): core.$ZodFormattedError<T>;
   format<U>(mapper: (issue: core.$ZodIssue) => U): core.$ZodFormattedError<T, U>;

@@ -220,7 +220,7 @@ export interface $ZodErrorMap<T extends $ZodIssueBase = $ZodIssue> {
 ////////////////////////    ERROR CLASS   ////////////////////////
 
 // const ZOD_ERROR: symbol = Symbol.for("{{zod.error}}");
-export interface $ZodError<T = unknown> extends Error {
+export interface $ZodError<out T = unknown> extends Error {
   type: T;
   issues: $ZodIssue[];
   _zod: {
@@ -342,7 +342,7 @@ type _ZodFormattedError<T, U = string> = T extends [any, ...any[]]
   : T extends any[]
     ? { [k: number]: $ZodFormattedError<T[number], U> }
     : T extends object
-      ? util.Flatten<{ [K in keyof T]?: $ZodFormattedError<T[K], U> }>
+      ? { [K in keyof T]?: $ZodFormattedError<T[K], U> }
       : any;
 
 export type $ZodFormattedError<T, U = string> = {

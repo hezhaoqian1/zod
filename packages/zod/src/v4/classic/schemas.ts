@@ -1512,7 +1512,7 @@ export function date(params?: string | core.$ZodDateParams): ZodDate {
 }
 
 // ZodArray
-export interface ZodArray<T extends core.SomeType = core.$ZodType>
+export interface ZodArray<out T extends core.SomeType = core.$ZodType>
   extends _ZodType<core.$ZodArrayInternals<T>>,
     core.$ZodArray<T> {
   element: T;
@@ -1769,7 +1769,7 @@ export function looseObject<T extends core.$ZodLooseShape>(
 }
 
 // ZodUnion
-export interface ZodUnion<T extends readonly core.SomeType[] = readonly core.$ZodType[]>
+export interface ZodUnion<out T extends readonly core.SomeType[] = readonly core.$ZodType[]>
   extends _ZodType<core.$ZodUnionInternals<T>>,
     core.$ZodUnion<T> {
   "~standard": ZodStandardSchemaWithJSON<this>;
@@ -1858,8 +1858,10 @@ export function discriminatedUnion<
 }
 
 // ZodIntersection
-export interface ZodIntersection<A extends core.SomeType = core.$ZodType, B extends core.SomeType = core.$ZodType>
-  extends _ZodType<core.$ZodIntersectionInternals<A, B>>,
+export interface ZodIntersection<
+  out A extends core.SomeType = core.$ZodType,
+  out B extends core.SomeType = core.$ZodType,
+> extends _ZodType<core.$ZodIntersectionInternals<A, B>>,
     core.$ZodIntersection<A, B> {
   "~standard": ZodStandardSchemaWithJSON<this>;
 }
@@ -2241,7 +2243,7 @@ export function file(params?: string | core.$ZodFileParams): ZodFile {
 }
 
 // ZodTransform
-export interface ZodTransform<O = unknown, I = unknown>
+export interface ZodTransform<out O = unknown, out I = unknown>
   extends _ZodType<core.$ZodTransformInternals<O, I>>,
     core.$ZodTransform<O, I> {
   "~standard": ZodStandardSchemaWithJSON<this>;
@@ -2301,7 +2303,7 @@ export function transform<I = unknown, O = I>(
 }
 
 // ZodOptional
-export interface ZodOptional<T extends core.SomeType = core.$ZodType>
+export interface ZodOptional<out T extends core.SomeType = core.$ZodType>
   extends _ZodType<core.$ZodOptionalInternals<T>>,
     core.$ZodOptional<T> {
   "~standard": ZodStandardSchemaWithJSON<this>;
@@ -2326,7 +2328,7 @@ export function optional<T extends core.SomeType>(innerType: T): ZodOptional<T> 
 }
 
 // ZodExactOptional
-export interface ZodExactOptional<T extends core.SomeType = core.$ZodType>
+export interface ZodExactOptional<out T extends core.SomeType = core.$ZodType>
   extends _ZodType<core.$ZodExactOptionalInternals<T>>,
     core.$ZodExactOptional<T> {
   "~standard": ZodStandardSchemaWithJSON<this>;
@@ -2351,7 +2353,7 @@ export function exactOptional<T extends core.SomeType>(innerType: T): ZodExactOp
 }
 
 // ZodNullable
-export interface ZodNullable<T extends core.SomeType = core.$ZodType>
+export interface ZodNullable<out T extends core.SomeType = core.$ZodType>
   extends _ZodType<core.$ZodNullableInternals<T>>,
     core.$ZodNullable<T> {
   "~standard": ZodStandardSchemaWithJSON<this>;
@@ -2381,7 +2383,7 @@ export function nullish<T extends core.SomeType>(innerType: T): ZodOptional<ZodN
 }
 
 // ZodDefault
-export interface ZodDefault<T extends core.SomeType = core.$ZodType>
+export interface ZodDefault<out T extends core.SomeType = core.$ZodType>
   extends _ZodType<core.$ZodDefaultInternals<T>>,
     core.$ZodDefault<T> {
   "~standard": ZodStandardSchemaWithJSON<this>;
@@ -2412,7 +2414,7 @@ export function _default<T extends core.SomeType>(
 }
 
 // ZodPrefault
-export interface ZodPrefault<T extends core.SomeType = core.$ZodType>
+export interface ZodPrefault<out T extends core.SomeType = core.$ZodType>
   extends _ZodType<core.$ZodPrefaultInternals<T>>,
     core.$ZodPrefault<T> {
   "~standard": ZodStandardSchemaWithJSON<this>;
@@ -2442,7 +2444,7 @@ export function prefault<T extends core.SomeType>(
 }
 
 // ZodNonOptional
-export interface ZodNonOptional<T extends core.SomeType = core.$ZodType>
+export interface ZodNonOptional<out T extends core.SomeType = core.$ZodType>
   extends _ZodType<core.$ZodNonOptionalInternals<T>>,
     core.$ZodNonOptional<T> {
   "~standard": ZodStandardSchemaWithJSON<this>;
@@ -2493,7 +2495,7 @@ export function success<T extends core.SomeType>(innerType: T): ZodSuccess<T> {
 }
 
 // ZodCatch
-export interface ZodCatch<T extends core.SomeType = core.$ZodType>
+export interface ZodCatch<out T extends core.SomeType = core.$ZodType>
   extends _ZodType<core.$ZodCatchInternals<T>>,
     core.$ZodCatch<T> {
   "~standard": ZodStandardSchemaWithJSON<this>;
@@ -2539,7 +2541,7 @@ export function nan(params?: string | core.$ZodNaNParams): ZodNaN {
 }
 
 // ZodPipe
-export interface ZodPipe<A extends core.SomeType = core.$ZodType, B extends core.SomeType = core.$ZodType>
+export interface ZodPipe<out A extends core.SomeType = core.$ZodType, out B extends core.SomeType = core.$ZodType>
   extends _ZodType<core.$ZodPipeInternals<A, B>>,
     core.$ZodPipe<A, B> {
   "~standard": ZodStandardSchemaWithJSON<this>;
@@ -2626,7 +2628,7 @@ export const ZodPreprocess: core.$constructor<ZodPreprocess> = /*@__PURE__*/ cor
 );
 
 // ZodReadonly
-export interface ZodReadonly<T extends core.SomeType = core.$ZodType>
+export interface ZodReadonly<out T extends core.SomeType = core.$ZodType>
   extends _ZodType<core.$ZodReadonlyInternals<T>>,
     core.$ZodReadonly<T> {
   "~standard": ZodStandardSchemaWithJSON<this>;
