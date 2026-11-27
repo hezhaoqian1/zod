@@ -1,0 +1,447 @@
+import { describe, expect, test } from "vitest";
+import * as zm from "zod/mini";
+import * as z from "zod/v4";
+
+type Equal<X, Y> = (<T>() => T extends X ? 1 : 2) extends <T>() => T extends Y ? 1 : 2 ? true : false;
+type Expect<T extends true> = T;
+
+// 1. positive subtyping and assignability locks
+function _checkPositiveAssignability(vals: {
+  litA: z.ZodLiteral<"a">;
+  str: z.ZodString;
+  typeStr: z.ZodType<string>;
+  typeLitInOut: z.ZodType<"a", "a">;
+  optLit: z.ZodOptional<z.ZodLiteral<"a">>;
+  exactOptLit: z.ZodExactOptional<z.ZodLiteral<"a">>;
+  nullLit: z.ZodNullable<z.ZodLiteral<"a">>;
+  nonOptLit: z.ZodNonOptional<z.ZodOptional<z.ZodLiteral<"a">>>;
+  defLit: z.ZodDefault<z.ZodLiteral<"a">>;
+  prefLit: z.ZodPrefault<z.ZodLiteral<"a">>;
+  arrLit: z.ZodArray<z.ZodLiteral<"a">>;
+  unionLit: z.ZodUnion<readonly [z.ZodLiteral<"a">, z.ZodLiteral<"b">]>;
+  interLit: z.ZodIntersection<z.ZodObject<{ a: z.ZodLiteral<"x"> }>, z.ZodObject<{ b: z.ZodLiteral<1> }>>;
+  pipeStrNum: z.ZodPipe<z.ZodString, z.ZodNumber>;
+  roObj: z.ZodReadonly<z.ZodObject<{ a: z.ZodString }>>;
+  lazyLit: z.ZodLazy<z.ZodLiteral<"a">>;
+  catchLit: z.ZodCatch<z.ZodLiteral<"a">>;
+  recLit: z.ZodRecord<z.ZodString, z.ZodLiteral<1>>;
+  tupLit: z.ZodTuple<[z.ZodLiteral<"a">, z.ZodLiteral<1>], null>;
+  mapLit: z.ZodMap<z.ZodString, z.ZodLiteral<1>>;
+  setLit: z.ZodSet<z.ZodLiteral<"a">>;
+  promLit: z.ZodPromise<z.ZodLiteral<"a">>;
+  errNarrow: z.ZodError<{ a: "x" }>;
+  resNarrow: z.ZodSafeParseResult<{ a: "x" }>;
+  miniOptLit: zm.ZodMiniOptional<zm.ZodMiniLiteral<"a">>;
+  miniArrLit: zm.ZodMiniArray<zm.ZodMiniLiteral<"a">>;
+  miniTupLit: zm.ZodMiniTuple<[zm.ZodMiniLiteral<"a">], null>;
+  miniStr: zm.ZodMiniString;
+  pipeDefStrNum: z.core.$ZodPipeDef<z.ZodString, z.ZodNumber>;
+  tupOptTail: z.ZodTuple<[z.ZodString, z.ZodOptional<z.ZodNumber>], null>;
+}): void {
+  const _p1: z.ZodType<string> = vals.litA;
+  const _p2: z.ZodType<unknown> = vals.str;
+  const _p3: z.ZodType<string | number> = vals.typeStr;
+  const _p4: z.ZodType<string, string | number> = vals.typeLitInOut;
+
+  const _w1: z.ZodOptional<z.ZodType<string>> = vals.optLit;
+  const _w2: z.ZodOptional<z.ZodType<unknown>> = vals.optLit;
+  const _w3: z.ZodExactOptional<z.ZodType<string>> = vals.exactOptLit;
+  const _w4: z.ZodNullable<z.ZodType<string>> = vals.nullLit;
+  const _w5: z.ZodNonOptional<z.ZodOptional<z.ZodType<string>>> = vals.nonOptLit;
+  const _w6: z.ZodDefault<z.ZodType<string>> = vals.defLit;
+  const _w7: z.ZodPrefault<z.ZodType<string>> = vals.prefLit;
+  const _w8: z.ZodArray<z.ZodType<string>> = vals.arrLit;
+  const _w9: z.ZodUnion<readonly z.ZodType<string>[]> = vals.unionLit;
+  const _w10: z.ZodType<{ a: string } & { b: number }> = vals.interLit;
+  const _w11: z.ZodPipe<z.ZodType<string, string>, z.ZodType<number, number>> = vals.pipeStrNum;
+  const _w12: z.ZodType<number, string> = vals.pipeStrNum;
+  const _w13: z.ZodReadonly<z.ZodType<{ a: string }>> = vals.roObj;
+  const _w14: z.ZodLazy<z.ZodType<string>> = vals.lazyLit;
+  const _w15: z.ZodCatch<z.ZodType<string>> = vals.catchLit;
+  const _w16: z.ZodRecord<z.ZodType<string, string>, z.ZodType<number>> = vals.recLit;
+  const _w17: z.ZodTuple<[z.ZodType<string>, z.ZodType<number>], null> = vals.tupLit;
+  const _w18: z.ZodMap<z.ZodType<string>, z.ZodType<number>> = vals.mapLit;
+  const _w19: z.ZodSet<z.ZodType<string>> = vals.setLit;
+  const _w20: z.ZodPromise<z.ZodType<string>> = vals.promLit;
+
+  const _e1: z.ZodError<{ a: string }> = vals.errNarrow;
+  const _e2: z.ZodError<unknown> = vals.errNarrow;
+  const _r1: z.ZodSafeParseResult<{ a: string }> = vals.resNarrow;
+  const _r2: z.ZodSafeParseResult<unknown> = vals.resNarrow;
+
+  const narrowed = z.union([z.string(), z.number()]).refine((v): v is string => typeof v === "string");
+  const _n1: z.ZodType<string, string | number> = narrowed;
+  const _n2: z.ZodType<unknown, unknown> = narrowed;
+
+  const _m1: zm.ZodMiniOptional<zm.ZodMiniType<string>> = vals.miniOptLit;
+  const _m2: zm.ZodMiniArray<zm.ZodMiniType<string>> = vals.miniArrLit;
+  const _m3: zm.ZodMiniTuple<[zm.ZodMiniType<string>], null> = vals.miniTupLit;
+  const _m4: zm.ZodMiniType<unknown> = vals.miniStr;
+
+  // baseline TS structural variance probing skips conditional outputs on these four surfaces
+  const recA: z.ZodRecord<z.ZodType<"a", "a">, z.ZodNumber> = z.record(z.literal("a"), z.number());
+  const _b1: z.ZodRecord<z.ZodType<"a" | "b", "a" | "b">, z.ZodNumber> = recA;
+  const miniRecA: zm.ZodMiniRecord<zm.ZodMiniType<"a", "a">, zm.ZodMiniNumber> = zm.record(
+    zm.literal("a"),
+    zm.number()
+  );
+  const _b2: zm.ZodMiniRecord<zm.ZodMiniType<"a" | "b", "a" | "b">, zm.ZodMiniNumber> = miniRecA;
+  const _b3: z.ZodTuple<[z.ZodString, z.ZodType<number | undefined, number | undefined>], null> = vals.tupOptTail;
+  const _b4: z.core.$ZodPipeDef<z.ZodType<unknown>, z.ZodType<unknown>> = vals.pipeDefStrNum;
+
+  void [
+    _p1,
+    _p2,
+    _p3,
+    _p4,
+    _w1,
+    _w2,
+    _w3,
+    _w4,
+    _w5,
+    _w6,
+    _w7,
+    _w8,
+    _w9,
+    _w10,
+    _w11,
+    _w12,
+    _w13,
+    _w14,
+    _w15,
+    _w16,
+    _w17,
+    _w18,
+    _w19,
+    _w20,
+    _e1,
+    _e2,
+    _r1,
+    _r2,
+    _n1,
+    _n2,
+    _m1,
+    _m2,
+    _m3,
+    _m4,
+    _b1,
+    _b2,
+    _b3,
+    _b4,
+  ];
+}
+
+// 2. negative assignability locks
+function _checkNegativeAssignability(vals: {
+  typeUnk: z.ZodType<unknown>;
+  str: z.ZodString;
+  strFromNum: z.ZodType<string, number>;
+  numFromStr: z.ZodType<number, string>;
+  optUnk: z.ZodOptional<z.ZodType<unknown>>;
+  nullStr: z.ZodNullable<z.ZodType<string>>;
+  arrStr: z.ZodArray<z.ZodType<string>>;
+  defStr: z.ZodDefault<z.ZodType<string>>;
+  pipeStrNum: z.ZodPipe<z.ZodString, z.ZodNumber>;
+  recStrNum: z.ZodRecord<z.ZodString, z.ZodNumber>;
+  tupStrNum: z.ZodTuple<[z.ZodString, z.ZodNumber], null>;
+  lazyUnk: z.ZodLazy<z.ZodType<unknown>>;
+  errUnk: z.ZodError<unknown>;
+  resUnk: z.ZodSafeParseResult<unknown>;
+  codecTransform: z.ZodCodec<z.ZodString, z.ZodNumber>["def"]["transform"];
+  codecReverseTransform: z.ZodCodec<z.ZodString, z.ZodNumber>["def"]["reverseTransform"];
+  pipeDefUnk: z.core.$ZodPipeDef<z.ZodType<unknown>, z.ZodType<unknown>>;
+  miniTupOptTail: zm.ZodMiniTuple<[zm.ZodMiniString, zm.ZodMiniOptional<zm.ZodMiniNumber>], null>;
+  miniOptUnk: zm.ZodMiniOptional<zm.ZodMiniType<unknown>>;
+  miniArrStr: zm.ZodMiniArray<zm.ZodMiniType<string>>;
+  recAOut: z.output<z.ZodRecord<z.ZodType<"a", "a">, z.ZodNumber>>;
+  miniRecAOut: zm.output<zm.ZodMiniRecord<zm.ZodMiniType<"a", "a">, zm.ZodMiniNumber>>;
+  tupOptOut: z.output<z.ZodTuple<[z.ZodString, z.ZodOptional<z.ZodNumber>], null>>;
+}): void {
+  // @ts-expect-error unknown schema is not assignable to string schema
+  const _n1: z.ZodType<string> = vals.typeUnk;
+  // @ts-expect-error ZodString is not assignable to ZodNumber
+  const _n2: z.ZodNumber = vals.str;
+  // @ts-expect-error input mismatch must be rejected
+  const _n3: z.ZodType<string, string> = vals.strFromNum;
+  // @ts-expect-error output mismatch must be rejected
+  const _n4: z.ZodType<string, string> = vals.numFromStr;
+  // @ts-expect-error optional unknown cannot narrow to optional string
+  const _n5: z.ZodOptional<z.ZodType<string>> = vals.optUnk;
+  // @ts-expect-error nullable string cannot narrow to nullable literal
+  const _n6: z.ZodNullable<z.ZodType<"a">> = vals.nullStr;
+  // @ts-expect-error array string cannot narrow to array literal
+  const _n7: z.ZodArray<z.ZodType<"a">> = vals.arrStr;
+  // @ts-expect-error default string cannot narrow to default literal
+  const _n8: z.ZodDefault<z.ZodType<"a">> = vals.defStr;
+  // @ts-expect-error pipe input schema mismatch must be rejected
+  const _n9: z.ZodPipe<z.ZodNumber, z.ZodNumber> = vals.pipeStrNum;
+  // @ts-expect-error pipe output schema mismatch must be rejected
+  const _n10: z.ZodPipe<z.ZodString, z.ZodString> = vals.pipeStrNum;
+  // @ts-expect-error record value mismatch must be rejected
+  const _n11: z.ZodRecord<z.ZodString, z.ZodString> = vals.recStrNum;
+  // @ts-expect-error tuple element mismatch must be rejected
+  const _n12: z.ZodTuple<[z.ZodString, z.ZodString], null> = vals.tupStrNum;
+  // @ts-expect-error lazy unknown cannot narrow to lazy string
+  const _n13: z.ZodLazy<z.ZodType<string>> = vals.lazyUnk;
+  // @ts-expect-error ZodError<unknown> is not assignable to ZodError<string>
+  const _n14: z.ZodError<string> = vals.errUnk;
+  // @ts-expect-error ZodSafeParseResult<unknown> is not assignable to ZodSafeParseResult<string>
+  const _n15: z.ZodSafeParseResult<string> = vals.resUnk;
+  // @ts-expect-error codec transform parameter is strictly contravariant
+  const _n16: z.ZodCodec<z.ZodType<unknown>, z.ZodType<unknown>>["def"]["transform"] = vals.codecTransform;
+
+  const nonNarrowRefined = z.string().refine((v) => v.length > 0);
+  // @ts-expect-error non-predicate refine stays string and cannot narrow to literal
+  const _n17: z.ZodType<"a"> = nonNarrowRefined;
+
+  const narrowedA = z.union([z.string(), z.number()]).refine((v): v is "a" => v === "a");
+  // @ts-expect-error narrowed literal "a" is not assignable to literal "b"
+  const _n18: z.ZodType<"b", string | number> = narrowedA;
+
+  // @ts-expect-error mini optional unknown cannot narrow to string
+  const _n19: zm.ZodMiniOptional<zm.ZodMiniType<string>> = vals.miniOptUnk;
+  // @ts-expect-error mini array string cannot narrow to literal
+  const _n20: zm.ZodMiniArray<zm.ZodMiniType<"a">> = vals.miniArrStr;
+
+  // @ts-expect-error mini optional tuple tail [string, number?] does not satisfy fixed [string, number | undefined]
+  const _n21: zm.ZodMiniTuple<[zm.ZodMiniString, zm.ZodMiniType<number | undefined, number | undefined>], null> =
+    vals.miniTupOptTail;
+
+  // @ts-expect-error codec reverseTransform parameter is strictly contravariant
+  const _n22: z.ZodCodec<z.ZodType<unknown>, z.ZodType<unknown>>["def"]["reverseTransform"] =
+    vals.codecReverseTransform;
+
+  // @ts-expect-error $ZodPipeDef<unknown, unknown> cannot narrow to $ZodPipeDef<string, number>
+  const _n23: z.core.$ZodPipeDef<z.ZodString, z.ZodNumber> = vals.pipeDefUnk;
+
+  // @ts-expect-error record output { a: number } does not satisfy { a: number; b: number }
+  const _n24: z.output<z.ZodRecord<z.ZodType<"a" | "b", "a" | "b">, z.ZodNumber>> = vals.recAOut;
+
+  // @ts-expect-error mini record output { a: number } does not satisfy { a: number; b: number }
+  const _n25: zm.output<zm.ZodMiniRecord<zm.ZodMiniType<"a" | "b", "a" | "b">, zm.ZodMiniNumber>> = vals.miniRecAOut;
+
+  // @ts-expect-error optional tuple output [string, number?] does not satisfy fixed [string, number | undefined]
+  const _n26: z.output<z.ZodTuple<[z.ZodString, z.ZodType<number | undefined, number | undefined>], null>> =
+    vals.tupOptOut;
+
+  void [
+    _n1,
+    _n2,
+    _n3,
+    _n4,
+    _n5,
+    _n6,
+    _n7,
+    _n8,
+    _n9,
+    _n10,
+    _n11,
+    _n12,
+    _n13,
+    _n14,
+    _n15,
+    _n16,
+    _n17,
+    _n18,
+    _n19,
+    _n20,
+    _n21,
+    _n22,
+    _n23,
+    _n24,
+    _n25,
+    _n26,
+  ];
+}
+
+// 3. real-world ecosystem signatures
+function parseWith<T extends z.ZodType>(schema: T, raw: unknown): z.output<T> {
+  return schema.parse(raw);
+}
+
+function acceptSchema<O, I = O>(schema: z.ZodType<O, I>): (raw: I) => O {
+  return (raw) => schema.parse(raw);
+}
+
+function createProcedure() {
+  return {
+    input<T extends z.ZodType>(inputSchema: T) {
+      return {
+        output<O extends z.ZodType>(outputSchema: O) {
+          return {
+            query(resolver: (opts: { input: z.output<T> }) => z.input<O>) {
+              return {
+                run(raw: unknown): z.output<O> {
+                  const parsedIn = inputSchema.parse(raw);
+                  return outputSchema.parse(resolver({ input: parsedIn }));
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+  };
+}
+
+type FieldValues = Record<string, unknown>;
+function zodResolver<Input extends FieldValues, Output>(
+  schema: z.ZodType<Output, Input>
+): (values: Input) => Promise<{ values: Output } | { errors: z.ZodError<Input> }> {
+  return async (values) => {
+    const res = schema.safeParse(values);
+    if (res.success) return { values: res.data };
+    return { errors: res.error as unknown as z.ZodError<Input> };
+  };
+}
+
+const BaseUser = z.object({ id: z.string(), count: z.number().default(1) });
+const ExtendedUser = BaseUser.extend({ tag: z.string().optional() });
+const TransformedLen = z
+  .string()
+  .trim()
+  .transform((s) => s.length);
+const PipedNum = TransformedLen.pipe(z.number().min(1));
+const DiscEvent = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("a"), x: z.number() }),
+  z.object({ kind: z.literal("b"), y: z.string() }),
+]);
+const RefinedUnion = z.union([z.string(), z.number()]).refine((v): v is string => typeof v === "string");
+const NumCodec = z.codec(z.string().regex(/^\d+$/), z.number().int(), {
+  decode: (s) => Number(s),
+  encode: (n) => String(n),
+});
+
+const acceptExtended = acceptSchema(ExtendedUser);
+const acceptTransform = acceptSchema(TransformedLen);
+const acceptPipe = acceptSchema(PipedNum);
+const acceptDisc = acceptSchema(DiscEvent);
+const acceptRefined = acceptSchema(RefinedUnion);
+
+const trpcObjProc = createProcedure()
+  .input(ExtendedUser)
+  .output(z.object({ label: z.string(), total: z.number() }))
+  .query(({ input }) => ({ label: input.tag ?? input.id, total: input.count + 1 }));
+
+const trpcCodecProc = createProcedure()
+  .input(z.object({ rawId: NumCodec, text: TransformedLen }))
+  .output(z.object({ id: NumCodec, len: z.number() }))
+  .query(({ input }) => ({ id: String(input.rawId), len: input.text }));
+
+const trpcDiscProc = createProcedure()
+  .input(DiscEvent)
+  .output(z.object({ ok: z.literal(true), summary: z.string() }))
+  .query(({ input }) => ({
+    ok: true as const,
+    summary: input.kind === "a" ? String(input.x) : input.y,
+  }));
+
+const rhfExtended = zodResolver(ExtendedUser);
+const rhfTransformed = zodResolver(z.object({ raw: TransformedLen, active: z.boolean().default(false) }));
+const rhfDisc = zodResolver(DiscEvent);
+const rhfRefined = zodResolver(z.object({ a: z.string() }).refine((v) => v.a.length > 0));
+
+interface StandardSchemaV1<Input = unknown, Output = Input> {
+  readonly "~standard": {
+    readonly version: 1;
+    readonly vendor: string;
+    readonly validate: (
+      value: unknown
+    ) =>
+      | { readonly value: Output }
+      | { readonly issues: ReadonlyArray<{ readonly message: string }> }
+      | Promise<{ readonly value: Output } | { readonly issues: ReadonlyArray<{ readonly message: string }> }>;
+    readonly types?: { readonly input: Input; readonly output: Output } | undefined;
+  };
+}
+
+function _checkEcosystemNegatives(): void {
+  createProcedure()
+    .input(z.object({ id: z.string() }))
+    .output(z.object({ count: z.number() }))
+    .query(({ input }) => ({
+      // @ts-expect-error handler returning wrong output shape must fail
+      count: input.id,
+    }));
+
+  createProcedure()
+    .input(z.object({ id: z.string() }))
+    .output(z.object({ id: z.string() }))
+    .query(({ input }) => ({
+      // @ts-expect-error reading non-existent input property must fail
+      id: input.doesNotExist,
+    }));
+
+  // @ts-expect-error non-object schema cannot satisfy FieldValues resolver constraint
+  zodResolver(z.string());
+
+  const _stdOk: StandardSchemaV1<string, string> = z.string();
+  const _stdTransform: StandardSchemaV1<string, number> = TransformedLen;
+  // @ts-expect-error StandardSchemaV1<number, number> rejects ZodString
+  const _stdBad: StandardSchemaV1<number, number> = z.string();
+
+  void [_stdOk, _stdTransform, _stdBad];
+}
+
+type _EcosystemLocks = [
+  Expect<Equal<ReturnType<typeof acceptExtended>, { id: string; count: number; tag?: string | undefined }>>,
+  Expect<
+    Equal<
+      Parameters<typeof acceptExtended>,
+      [raw: { id: string; count?: number | undefined; tag?: string | undefined }]
+    >
+  >,
+  Expect<Equal<ReturnType<typeof acceptTransform>, number>>,
+  Expect<Equal<Parameters<typeof acceptTransform>, [raw: string]>>,
+  Expect<Equal<ReturnType<typeof acceptPipe>, number>>,
+  Expect<Equal<Parameters<typeof acceptPipe>, [raw: string]>>,
+  Expect<Equal<ReturnType<typeof acceptDisc>, { kind: "a"; x: number } | { kind: "b"; y: string }>>,
+  Expect<Equal<ReturnType<typeof acceptRefined>, string>>,
+  Expect<Equal<Parameters<typeof acceptRefined>, [raw: string | number]>>,
+  Expect<Equal<ReturnType<typeof trpcObjProc.run>, { label: string; total: number }>>,
+  Expect<Equal<ReturnType<typeof trpcCodecProc.run>, { id: number; len: number }>>,
+  Expect<Equal<ReturnType<typeof trpcDiscProc.run>, { ok: true; summary: string }>>,
+  Expect<
+    Equal<
+      Awaited<ReturnType<typeof rhfExtended>>,
+      | { values: { id: string; count: number; tag?: string | undefined } }
+      | { errors: z.ZodError<{ id: string; count?: number | undefined; tag?: string | undefined }> }
+    >
+  >,
+  Expect<
+    Equal<
+      Awaited<ReturnType<typeof rhfTransformed>>,
+      | { values: { raw: number; active: boolean } }
+      | { errors: z.ZodError<{ raw: string; active?: boolean | undefined }> }
+    >
+  >,
+];
+
+function retainLocks(_locks?: _EcosystemLocks): boolean {
+  return _locks === undefined;
+}
+
+describe("tsc variance and assignability lock", () => {
+  test("ecosystem helpers, tRPC procedures, zodResolver, and Standard Schema V1 execute cleanly", async () => {
+    expect(retainLocks()).toBe(true);
+    expect(typeof _checkPositiveAssignability).toBe("function");
+    expect(typeof _checkNegativeAssignability).toBe("function");
+    expect(typeof _checkEcosystemNegatives).toBe("function");
+
+    expect(parseWith(ExtendedUser, { id: "u1" })).toEqual({ id: "u1", count: 1 });
+    expect(acceptExtended({ id: "u1" })).toEqual({ id: "u1", count: 1 });
+    expect(acceptTransform("  abc  ")).toBe(3);
+    expect(acceptPipe("  ab  ")).toBe(2);
+    expect(acceptDisc({ kind: "a", x: 5 })).toEqual({ kind: "a", x: 5 });
+    expect(acceptRefined("ok")).toBe("ok");
+
+    expect(trpcObjProc.run({ id: "u1", count: 2 })).toEqual({ label: "u1", total: 3 });
+    expect(trpcCodecProc.run({ rawId: "42", text: " hi " })).toEqual({ id: 42, len: 2 });
+    expect(trpcDiscProc.run({ kind: "b", y: "yo" })).toEqual({ ok: true, summary: "yo" });
+
+    expect(await rhfExtended({ id: "u1" })).toEqual({ values: { id: "u1", count: 1 } });
+    expect(await rhfTransformed({ raw: "  hi  " })).toEqual({ values: { raw: 2, active: false } });
+    expect(await rhfDisc({ kind: "a", x: 1 })).toEqual({ values: { kind: "a", x: 1 } });
+    expect(await rhfRefined({ a: "ok" })).toEqual({ values: { a: "ok" } });
+  });
+});

@@ -103,3 +103,10 @@ Records all human maintainer guidance (highest priority) and architectural decis
 - **Mandatory Pre-PR 5 Safety Net (`lab-tests/tsc-type-equality-lock.test.ts`)**: Before modifying ANY type definition in Zod, lock exact `Equal<A, B>` assertions (`(<T>() => T extends X ? 1 : 2) extends (<T>() => T extends Y ? 1 : 2) ? true : false` — NOT mutual assignability!) for `z.infer`, `z.input`, and `z.output` across the `tsc-realworld` schema suite plus `.extend`/`.merge`/`.pick`/`.omit`/`.partial`/`.required`/`.strict`/`.catchall`/`discriminatedUnion`/`codec`/`pipe`/`transform`/`lazy`/`zod/mini` combinations on the **current unmodified types**. Commit & push the lock test BEFORE any PR 5 type edit!
 - **Mandatory Dual Reporting**: Every PR 5 `tsc` measurement must report BOTH `@zod/source` mode AND `--built` consumer `.d.ts` mode (`skipLibCheck: true`, representing real npm user experience).
 - **Parallel Execution**: PR 4 (`z.templateLiteral` linear NFA) proceeds on schedule; push to `github` after every clean commit.
+
+---
+
+## 2026-11-28 02:52 — [HUMAN HARD GATE — ASSIGNABILITY & VARIANCE LOCK (`@ts-expect-error` + ECOSYSTEM) BEFORE PR 5b]
+- **Why**: `Equal<z.infer<S>, Expected>` proves inferred value types didn't drift, but ~100 explicit `out` variance annotations change **schema-to-schema subtyping / assignability**.
+- **Mandatory Lock (`lab-tests/tsc-variance-assignability-lock.test.ts`)**: Must lock (1) positive assignability across `ZodType` / all wrappers / `ZodError` / `ZodSafeParseResult` / `zod/mini`, (2) negative assignability via `// @ts-expect-error` (so loosening variance falsely triggers TS2578), and (3) real-world ecosystem signatures (generic helpers, tRPC procedure builder, react-hook-form `zodResolver`, Standard Schema V1).
+- **Procedure**: Verify **0 errors on unmodified `44b5e8a` FIRST**, commit & push the assignability lock BEFORE PR 5b, then verify PR 5b passes BOTH `@zod/source` and `--built` `.d.ts` lock suites and include dual-mode (`@zod/source` + `--built`) Instantiations & Check time deltas in PR 5b's commit message!
