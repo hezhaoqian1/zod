@@ -643,3 +643,37 @@ test("validate rethrows a callback it actually reaches", () => {
     expect(() => z.validate(schema, input), name).toThrow(RangeError);
   }
 });
+
+test("definite is preserved for regex string formats and pure overwrites, cleared for user callbacks", () => {
+  const definite = (s: z.ZodType) => (z.compile(s, { strict: true }) as any)._zod.bag.validator?.definite;
+
+  expect(definite(z.hex())).toBe(true);
+  expect(definite(z.hostname())).toBe(true);
+  expect(definite(z.stringFormat("re", /^abc$/g))).toBe(true);
+  expect(definite(z.string().trim())).toBe(true);
+  expect(definite(z.string().toLowerCase())).toBe(true);
+  expect(definite(z.string().toUpperCase())).toBe(true);
+  expect(definite(z.string().slugify())).toBe(true);
+  expect(definite(z.object({ email: z.string().trim().email() }))).toBe(true);
+
+  const boom = (): never => {
+    throw new RangeError("boom");
+  };
+  const throwingFmt = z.string().min(5).check(z.stringFormat("boom", boom));
+  const throwingOv = z.string().min(5).overwrite(boom);
+  const badNormalize = z.string().min(5).normalize("INVALID");
+
+  expect(definite(throwingFmt)).toBe(false);
+  expect(definite(throwingOv)).toBe(false);
+  expect(definite(z.string().normalize("NFC"))).toBe(false);
+
+  const compiledFmt = z.compile(throwingFmt, { strict: true });
+  const compiledOv = z.compile(throwingOv, { strict: true });
+  const compiledNorm = z.compile(badNormalize, { strict: true });
+  expect(() => z.validate(throwingFmt, "ab")).toThrow(RangeError);
+  expect(() => z.validate(compiledFmt, "ab")).toThrow(RangeError);
+  expect(() => z.validate(throwingOv, "ab")).toThrow(RangeError);
+  expect(() => z.validate(compiledOv, "ab")).toThrow(RangeError);
+  expect(() => z.validate(badNormalize, "ab")).toThrow(RangeError);
+  expect(() => z.validate(compiledNorm, "ab")).toThrow(RangeError);
+});

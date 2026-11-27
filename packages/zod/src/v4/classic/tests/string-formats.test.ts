@@ -123,3 +123,70 @@ test("z.hex", () => {
   expect(hexSchema.safeParse("hello world").success).toBe(false);
   expect(hexSchema.safeParse("123-abc").success).toBe(false);
 });
+
+test("z.stringFormat async predicates and union parity", async () => {
+  const rejectAsync = z.stringFormat("tok", async () => false);
+  const acceptAsync = z.stringFormat("tok", async () => true);
+
+  await expect(acceptAsync.parseAsync("ok")).resolves.toBe("ok");
+  const bad = await rejectAsync.safeParseAsync("bad");
+  expect(bad.success).toBe(false);
+  if (!bad.success) {
+    expect(bad.error.issues[0]).toMatchObject({ code: "invalid_format", format: "tok" });
+  }
+  await expect(rejectAsync.parseAsync("bad")).rejects.toThrow();
+  expect(() => rejectAsync.parse("bad")).toThrow(z.core.$ZodAsyncError);
+  expect(() => rejectAsync.safeParse("bad")).toThrow(z.core.$ZodAsyncError);
+  expect(() => z.compile(rejectAsync, { strict: true })).toThrow(z.core.ZodCompileAsyncError);
+  expect(() => z.compile(z.object({ t: rejectAsync }), { strict: true })).toThrow(z.core.ZodCompileAsyncError);
+
+  const promiseFn = z.stringFormat("tok", () => Promise.resolve(false));
+  const compiledPromiseFn = z.compile(promiseFn, { strict: true });
+  expect(() => promiseFn.parse("x")).toThrow(z.core.$ZodAsyncError);
+  expect(() => compiledPromiseFn.parse("x")).toThrow(z.core.$ZodAsyncError);
+  expect((await compiledPromiseFn.safeParseAsync("x")).success).toBe(false);
+
+  const union = z.union([promiseFn, z.string()]);
+  const compiledUnion = z.compile(union, { strict: true });
+  expect(() => union.parse("x")).toThrow(z.core.$ZodAsyncError);
+  expect(() => compiledUnion.parse("x")).toThrow(z.core.$ZodAsyncError);
+
+  const rejectingAsync = z.stringFormat("tok", async () => {
+    throw new Error("boom");
+  });
+  expect(() => rejectingAsync.safeParse("x")).toThrow(z.core.$ZodAsyncError);
+  await expect(rejectingAsync.parseAsync("x")).rejects.toThrow("boom");
+  const rejectingPromiseFn = z.stringFormat("tok", () => Promise.reject(new Error("boom2")));
+  const compiledRejecting = z.compile(rejectingPromiseFn, { strict: true });
+  expect(() => rejectingPromiseFn.safeParse("x")).toThrow(z.core.$ZodAsyncError);
+  expect(() => compiledRejecting.safeParse("x")).toThrow(z.core.$ZodAsyncError);
+  // yield a tick so any orphaned rejection would surface as UnhandledPromiseRejection
+  await new Promise((r) => setTimeout(r, 0));
+});
+
+test("z.stringFormat stateful regex and built-in format name collisions", () => {
+  for (const re of [/abc/g, /abc/y]) {
+    const schema = z.stringFormat("re", re);
+    const compiled = z.compile(schema, { strict: true });
+    for (let i = 0; i < 3; i++) {
+      expect(schema.safeParse("abc").success).toBe(true);
+      expect(compiled.safeParse("abc").success).toBe(true);
+    }
+    expect(schema.safeParse("xyz").success).toBe(false);
+    expect(compiled.safeParse("xyz").success).toBe(false);
+  }
+
+  const customUrl = z.stringFormat("url", /^custom:\/\//);
+  const compiledUrl = z.compile(customUrl, { strict: true });
+  expect(customUrl.safeParse("https://example.com").success).toBe(false);
+  expect(compiledUrl.safeParse("https://example.com").success).toBe(false);
+  expect(customUrl.safeParse("custom://ok").success).toBe(true);
+  expect(compiledUrl.safeParse("custom://ok").success).toBe(true);
+
+  const customEmail = z.stringFormat("email", (s) => s === "special");
+  const compiledEmail = z.compile(customEmail, { strict: true });
+  expect(customEmail.safeParse("a@b.com").success).toBe(false);
+  expect(compiledEmail.safeParse("a@b.com").success).toBe(false);
+  expect(customEmail.safeParse("special").success).toBe(true);
+  expect(compiledEmail.safeParse("special").success).toBe(true);
+});

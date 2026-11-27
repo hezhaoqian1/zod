@@ -1,5 +1,5 @@
 import type * as checks from "./checks.js";
-import { globalConfig } from "./core.js";
+import { $ZodAsyncError, globalConfig } from "./core.js";
 import type { $ZodConfig } from "./core.js";
 import type * as errors from "./errors.js";
 import type * as schemas from "./schemas.js";
@@ -1326,4 +1326,15 @@ export function constantCatch<T>(value: T): () => T {
   const fn = () => value;
   (fn as { [CONSTANT_CATCH]?: boolean })[CONSTANT_CATCH] = true;
   return fn;
+}
+
+// marks the regex wrapper `_stringFormat` synthesises so `compile` keeps direct regex codegen and `definite = true`
+export const REGEX_FORMAT = "~regexFormat";
+// marks pure built-in string overwrites so `compile` keeps `definite = true`
+export const PURE_OVERWRITE = "~pureOverwrite";
+
+// silences an orphaned rejection before raising `$ZodAsyncError` on a synchronous parse
+export function throwAsync(promise: Promise<unknown>): never {
+  promise.catch(() => {});
+  throw new $ZodAsyncError();
 }

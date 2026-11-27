@@ -1175,25 +1175,31 @@ export function _normalize(form?: "NFC" | "NFD" | "NFKC" | "NFKD" | (string & {}
   return _overwrite((input) => input.normalize(form));
 }
 
+// @__NO_SIDE_EFFECTS__
+function _pureOverwrite(tx: (input: string) => string): checks.$ZodCheckOverwrite<string> {
+  (tx as { [util.PURE_OVERWRITE]?: boolean })[util.PURE_OVERWRITE] = true;
+  return _overwrite(tx);
+}
+
 // trim
 // @__NO_SIDE_EFFECTS__
 export function _trim(): checks.$ZodCheckOverwrite<string> {
-  return _overwrite((input) => input.trim());
+  return _pureOverwrite((input) => input.trim());
 }
 // toLowerCase
 // @__NO_SIDE_EFFECTS__
 export function _toLowerCase(): checks.$ZodCheckOverwrite<string> {
-  return _overwrite((input) => input.toLowerCase());
+  return _pureOverwrite((input) => input.toLowerCase());
 }
 // toUpperCase
 // @__NO_SIDE_EFFECTS__
 export function _toUpperCase(): checks.$ZodCheckOverwrite<string> {
-  return _overwrite((input) => input.toUpperCase());
+  return _pureOverwrite((input) => input.toUpperCase());
 }
 // slugify
 // @__NO_SIDE_EFFECTS__
 export function _slugify(): checks.$ZodCheckOverwrite<string> {
-  return _overwrite((input) => util.slugify(input));
+  return _pureOverwrite((input) => util.slugify(input));
 }
 
 ///////  collections   ///////
@@ -1859,14 +1865,23 @@ export function _stringFormat<Format extends string>(
   _params: string | $ZodStringFormatParams = {}
 ): schemas.$ZodCustomStringFormat<Format> {
   const params = util.normalizeParams(_params);
+  const isRegex = fnOrRegex instanceof RegExp;
+  const fn: (val: string) => unknown =
+    typeof fnOrRegex === "function"
+      ? fnOrRegex
+      : (val) => {
+          fnOrRegex.lastIndex = 0;
+          return fnOrRegex.test(val);
+        };
+  if (isRegex) (fn as { [util.REGEX_FORMAT]?: boolean })[util.REGEX_FORMAT] = true;
   const def: schemas.$ZodCustomStringFormatDef = {
+    ...params,
     check: "string_format",
     type: "string",
     format,
-    fn: typeof fnOrRegex === "function" ? fnOrRegex : (val) => fnOrRegex.test(val),
-    ...params,
+    fn,
   };
-  if (fnOrRegex instanceof RegExp) {
+  if (isRegex) {
     def.pattern = fnOrRegex;
   }
 

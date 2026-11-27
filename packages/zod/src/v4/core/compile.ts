@@ -1,6 +1,5 @@
 import type * as checks from "./checks.js";
 import type * as core from "./core.js";
-import { $ZodAsyncError } from "./core.js";
 import { Doc } from "./doc.js";
 import { isBackEdge, isRecursiveSchema } from "./memoizer.js";
 import * as regexes from "./regexes.js";
@@ -682,18 +681,16 @@ function generateOverwriteCheck(
     throw new ZodCompileAsyncError("z.compile: async overwrite transforms are not supported");
   }
 
-  // Hoist the transform function as a constant and apply it
-  const txConst = addConstant(ctx, tx);
+  // pure built-ins never throw; user callbacks clear `definite`
+  const txConst = (tx as { [util.PURE_OVERWRITE]?: boolean })[util.PURE_OVERWRITE]
+    ? addConstant(ctx, tx)
+    : addUserConstant(ctx, tx);
   doc.write(`const ${newAccessor} = ${txConst}(${currentAccessor});`);
 }
 
 type CustomCheck = {
   _zod: { def: { check: "custom"; fn?: (value: unknown) => boolean }; check?: (payload: unknown) => unknown };
 };
-/** A predicate that hands back a thenable is an async check reached synchronously, and the interpreter throws `$ZodAsyncError` for it. Returning INVALID instead would be a bail-out, and a union reads a bail-out as a rejected branch and answers with a later one — so the throw has to survive into generated code. */
-function throwAsync(): never {
-  throw new $ZodAsyncError();
-}
 
 /** Shared `addIssue` for the spoofed payloads a refine, check or transform receives. Allocating one per call — a fresh closure plus a `this`-bound method on a fresh literal — pinned every payload-allocating schema at ~2.7M ops/sec against 135M for a plain object literal. It captures nothing per call; it only reaches `this.issues`. */
 function pushIssue(this: { issues: unknown[] }, issue: unknown): void {
@@ -709,11 +706,11 @@ function generateCustomRefineCheck(doc: Doc, ctx: CompileContext, check: CustomC
       throw new ZodCompileAsyncError("z.compile: async .refine() predicates are not supported");
     }
     const fnConst = addUserConstant(ctx, def.fn);
-    const throwAsyncConst = addConstant(ctx, throwAsync);
+    const throwAsyncConst = addConstant(ctx, util.throwAsync);
     const resVar = newVar(ctx);
     doc.write(`const ${resVar} = ${fnConst}(${accessor});`);
     // A thenable is truthy, so it would otherwise read as a pass. It is not a rejection either: the interpreter throws, and INVALID inside a union would just hand the parse to the next branch.
-    doc.write(`if (${resVar} instanceof Promise) ${throwAsyncConst}();`);
+    doc.write(`if (${resVar} instanceof Promise) ${throwAsyncConst}(${resVar});`);
     doc.write(`if (!${resVar}) return INVALID;`);
     // A `.refine()` predicate only answers yes or no; it cannot rewrite the value.
     return accessor;
@@ -732,7 +729,7 @@ function generateCustomRefineCheck(doc: Doc, ctx: CompileContext, check: CustomC
       const fakePayload = { value, issues: [] as unknown[], addIssue: pushIssue };
       const result = checkFn(fakePayload);
       // Throw rather than return INVALID: the interpreter throws here, and a union would read INVALID as a rejected branch.
-      if (result instanceof Promise) throwAsync();
+      if (result instanceof Promise) util.throwAsync(result);
       return fakePayload.issues.length === 0 ? fakePayload.value : INVALID;
     };
     const helperConst = addUserConstant(ctx, helperFn);
@@ -806,8 +803,29 @@ function generateStringFormatCheck(
   accessor: string,
   needsValue = true
 ): string | null {
-  // Some string formats do runtime validation beyond their advertised pattern. For cheap pure utility checks, hoist the runtime function and call it so the fast path stays correct without cloning the utility logic into codegen.
   const fmt = def.format;
+  // custom formats run their own predicate ahead of built-in format names
+  const customFn = (def as unknown as { fn?: unknown }).fn;
+  if (typeof customFn === "function") {
+    if (def.pattern instanceof RegExp && (customFn as { [util.REGEX_FORMAT]?: boolean })[util.REGEX_FORMAT]) {
+      const patternConst = addConstant(ctx, def.pattern);
+      doc.write(`${patternConst}.lastIndex = 0;`);
+      doc.write(`if (!${patternConst}.test(${accessor})) return INVALID;`);
+      return accessor;
+    }
+    if (isAsyncFunction(customFn)) {
+      throw new ZodCompileAsyncError(`z.compile: async string format "${fmt}" is not supported`);
+    }
+    const fnConst = addUserConstant(ctx, customFn);
+    const throwAsyncConst = addConstant(ctx, util.throwAsync);
+    const resVar = newVar(ctx);
+    doc.write(`const ${resVar} = ${fnConst}(${accessor});`);
+    doc.write(`if (${resVar} instanceof Promise) ${throwAsyncConst}(${resVar});`);
+    doc.write(`if (!${resVar}) return INVALID;`);
+    return accessor;
+  }
+
+  // Some string formats do runtime validation beyond their advertised pattern. For cheap pure utility checks, hoist the runtime function and call it so the fast path stays correct without cloning the utility logic into codegen.
   if (fmt === "base64") {
     const validator = addConstant(ctx, isValidBase64);
     doc.write(`if (!${validator}(${accessor})) return INVALID;`);
@@ -873,15 +891,6 @@ function generateStringFormatCheck(
     const outputExpr = formatDef.normalize ? `${urlVar}.href` : `${addConstant(ctx, stripTabAndNewline)}(${trimVar})`;
     doc.write(`const ${outputVar} = ${outputExpr};`);
     return outputVar;
-  }
-
-  // A custom string format carries the predicate the runtime actually calls. Hoist and call it instead of testing `def.pattern`: the two only coincide when the format was built from a RegExp, and relying on that coupling is how supplemental validation gets dropped.
-  const customFn = (def as unknown as { fn?: (input: string) => unknown }).fn;
-  if (customFn) {
-    if (isAsyncFunction(customFn)) throw new ZodCompileUnsupportedError(`async string format ${fmt}`);
-    const fnConst = addConstant(ctx, customFn);
-    doc.write(`if (!${fnConst}(${accessor})) return INVALID;`);
-    return accessor;
   }
 
   // Formats whose `pattern` IS the whole check. An allowlist rather than `if (def.pattern)`, because credit_card, base64 and ipv6 carry a shape-only pattern and validate the rest separately.
@@ -2289,10 +2298,10 @@ function generateCustomCheck(doc: Doc, ctx: CompileContext, schema: SomeType, ac
     }
     // Custom schema with a predicate function (e.g. z.instanceof). `isAsyncFunction` above is syntactic, so a plain function returning a promise reaches here, and a promise is truthy — it would read as a pass where the interpreter throws.
     const fnConst = addUserConstant(ctx, def.fn);
-    const throwAsyncConst = addConstant(ctx, throwAsync);
+    const throwAsyncConst = addConstant(ctx, util.throwAsync);
     const resVar = newVar(ctx);
     doc.write(`const ${resVar} = ${fnConst}(${accessor});`);
-    doc.write(`if (${resVar} instanceof Promise) ${throwAsyncConst}();`);
+    doc.write(`if (${resVar} instanceof Promise) ${throwAsyncConst}(${resVar});`);
     doc.write(`if (!${resVar}) return INVALID;`);
   } else {
     throw new ZodCompileUnsupportedError("custom schema without a predicate function");

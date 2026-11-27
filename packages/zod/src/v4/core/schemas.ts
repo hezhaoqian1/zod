@@ -206,10 +206,10 @@ export const $ZodType: core.$constructor<$ZodType> = /*@__PURE__*/ core.$constru
     inst ??= {} as any;
 
     inst._zod.def = def; // set _def property
-    inst._zod.bag = inst._zod.bag || {}; // initialize _bag object
+    inst._zod.bag ||= {}; // initialize _bag object
     inst._zod.version = version;
 
-    const defChecks = inst._zod.def.checks;
+    const defChecks = def.checks;
     // if inst is itself a checks.$ZodCheck, run it as a check
     const checks: checks.$ZodCheck<never>[] = inst._zod.traits.has("$ZodCheck")
       ? [inst as any, ...(defChecks ?? [])]
@@ -226,13 +226,12 @@ export const $ZodType: core.$constructor<$ZodType> = /*@__PURE__*/ core.$constru
     if (checks.length === 0) {
       // deferred initializer inst._zod.parse is not yet defined
       inst._zod.deferred ??= [];
-      inst._zod.deferred?.push(() => {
+      inst._zod.deferred.push(() => {
         inst._zod.run = inst._zod.parse;
       });
     } else {
       const runChecks = (
         payload: ParsePayload,
-        checks: checks.$ZodCheck<never>[],
         ctx?: ParseContextInternal | undefined
       ): util.MaybeAsync<ParsePayload> => {
         if (payload.memo) return payload;
@@ -242,19 +241,15 @@ export const $ZodType: core.$constructor<$ZodType> = /*@__PURE__*/ core.$constru
         let asyncResult!: Promise<unknown> | undefined;
         for (const ch of checks) {
           if (ch._zod.def.when) {
-            if (util.explicitlyAborted(payload)) continue;
-            const shouldRun = ch._zod.def.when(payload);
-            if (!shouldRun) continue;
+            if (util.explicitlyAborted(payload) || !ch._zod.def.when(payload)) continue;
           } else if (isAborted) {
             continue;
           }
           const currLen = payload.issues.length;
           const _ = ch._zod.check(payload as any) as any as ParsePayload;
 
-          if (_ instanceof Promise && ctx?.async === false) {
-            throw new core.$ZodAsyncError();
-          }
           if (asyncResult || _ instanceof Promise) {
+            if (ctx?.async === false) util.throwAsync(_ as unknown as Promise<unknown>);
             asyncResult = (asyncResult ?? Promise.resolve()).then(async () => {
               await _;
               const nextLen = payload.issues.length;
@@ -283,9 +278,8 @@ export const $ZodType: core.$constructor<$ZodType> = /*@__PURE__*/ core.$constru
         if (util.aborted(canary)) return canary;
 
         // run checks first, then
-        const checkResult = runChecks(payload, checks, ctx);
+        const checkResult = runChecks(payload, ctx);
         if (checkResult instanceof Promise) {
-          if (ctx.async === false) throw new core.$ZodAsyncError();
           return checkResult.then((checkResult) => inst._zod.parse(checkResult, ctx));
         }
         return inst._zod.parse(checkResult, ctx);
@@ -311,11 +305,11 @@ export const $ZodType: core.$constructor<$ZodType> = /*@__PURE__*/ core.$constru
         // forward
         const result = inst._zod.parse(payload, ctx);
         if (result instanceof Promise) {
-          if (ctx.async === false) throw new core.$ZodAsyncError();
-          return result.then((result) => runChecks(result, checks, ctx));
+          if (ctx.async === false) util.throwAsync(result);
+          return result.then((result) => runChecks(result, ctx));
         }
 
-        return runChecks(result, checks, ctx);
+        return runChecks(result, ctx);
       };
     }
   },
@@ -1271,20 +1265,36 @@ export interface $ZodCustomStringFormat<Format extends string = string> extends 
   _zod: $ZodCustomStringFormatInternals<Format>;
 }
 
+function handleCustomStringFormatResult(
+  result: unknown,
+  payload: ParsePayload<string>,
+  input: string,
+  inst: $ZodCustomStringFormat,
+  def: $ZodCustomStringFormatDef
+): void {
+  if (result) return;
+  payload.issues.push({
+    code: "invalid_format",
+    format: def.format,
+    input,
+    inst,
+    continue: !def.abort,
+  });
+}
+
 export const $ZodCustomStringFormat: core.$constructor<$ZodCustomStringFormat> = /*@__PURE__*/ core.$constructor(
   "$ZodCustomStringFormat",
   (inst, def): void => {
     $ZodStringFormat.init(inst, def);
     inst._zod.check = (payload) => {
-      if (def.fn(payload.value)) return;
-
-      payload.issues.push({
-        code: "invalid_format",
-        format: def.format,
-        input: payload.value,
-        inst,
-        continue: !def.abort,
-      });
+      const input = payload.value;
+      const ok = def.fn(input);
+      if (ok === true) return;
+      if (ok instanceof Promise) {
+        return ok.then((res) => handleCustomStringFormatResult(res, payload, input, inst, def));
+      }
+      handleCustomStringFormatResult(ok, payload, input, inst, def);
+      return;
     };
   }
 );
@@ -3932,7 +3942,7 @@ export const $ZodTransform: core.$constructor<$ZodTransform> = /*@__PURE__*/ cor
       }
 
       if (_out instanceof Promise) {
-        throw new core.$ZodAsyncError();
+        util.throwAsync(_out);
       }
 
       payload.value = _out;
