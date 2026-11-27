@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "customConditions": [],
+    "skipLibCheck": true,
+    "paths": {
+      "zod": ["../../packages/zod/index.d.ts"],
+      "zod/v4": ["../../packages/zod/v4/index.d.ts"],
+      "zod/mini": ["../../packages/zod/mini/index.d.ts"],
+      "zod/v4/mini": ["../../packages/zod/v4/mini/index.d.ts"],
+      "zod/v4/core": ["../../packages/zod/v4/core/index.d.ts"]
+    }
+  },
+  "include": ["src/**/*.ts"]
+}

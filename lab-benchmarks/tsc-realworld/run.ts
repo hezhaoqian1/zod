@@ -26,12 +26,20 @@ interface TraceHotspot {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
-const TSCONFIG_PATH = path.join(__dirname, "tsconfig.json");
 const TSC_BIN = path.join(REPO_ROOT, "node_modules", "typescript", "bin", "tsc");
 
 const args = process.argv.slice(2);
 const jsonMode = args.includes("--json");
+const builtMode = args.includes("--built");
 const allowInRepoTrace = args.includes("--allow-in-repo-trace");
+const TSCONFIG_PATH = path.join(__dirname, builtMode ? "tsconfig.built.json" : "tsconfig.json");
+
+if (builtMode) {
+  const builtDecl = path.join(REPO_ROOT, "packages", "zod", "v4", "index.d.ts");
+  if (!existsSync(builtDecl)) {
+    throw new Error(`Built declarations missing at ${builtDecl}. Run \`nub run build\` first.`);
+  }
+}
 
 function readStringFlag(flag: string): string | undefined {
   for (let i = 0; i < args.length; i++) {
@@ -165,6 +173,7 @@ const report = {
     node: process.version,
     platform: `${process.platform}-${process.arch}`,
     runs: RUNS,
+    mode: builtMode ? "built" : "source",
     tsconfig: path.relative(REPO_ROOT, TSCONFIG_PATH),
     ...(resolvedTraceDir ? { traceDir: resolvedTraceDir } : {}),
   },
@@ -175,7 +184,9 @@ const report = {
 if (jsonMode) {
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 } else {
-  console.log(`Zod v4 Real-World tsc Benchmark | runs=${RUNS} | tsconfig=${report.meta.tsconfig}\n`);
+  console.log(
+    `Zod v4 Real-World tsc Benchmark | mode=${report.meta.mode} | runs=${RUNS} | tsconfig=${report.meta.tsconfig}\n`
+  );
   const rows: Array<[string, string]> = [
     ["Files", String(diagnostics.files)],
     ["Lines (TS+d.ts)", diagnostics.lines.toLocaleString("en-US")],

@@ -96,3 +96,10 @@ Records all human maintainer guidance (highest priority) and architectural decis
   - Build a realistic large-scale TS type benchmark (`lab-benchmarks/tsc-realworld/`): hundreds of schemas, deep nesting, heavy `.extend`/`.merge`/`.pick`/`.omit`/`.partial`, `discriminatedUnion`, pervasive `z.infer`/`z.input`/`z.output`.
   - Measure via `tsc --extendedDiagnostics` (Instantiations, Types, Check time, Memory) & `tsc --generateTrace` to pinpoint the single most expensive type definitions in Zod v4.
   - Optimize the top type-instantiation hotspots while preserving **100% identical public TypeScript type behavior** (verified by full `vitest --typecheck` + `expectTypeOf` + `attw.test.ts` + zero runtime/bundle regression).
+
+---
+
+## 2026-11-27 22:20 — [HUMAN HARD GATE — EXACT `Equal<A, B>` TYPE LOCK BEFORE PR 5 + DUAL SOURCE/BUILT REPORTING]
+- **Mandatory Pre-PR 5 Safety Net (`lab-tests/tsc-type-equality-lock.test.ts`)**: Before modifying ANY type definition in Zod, lock exact `Equal<A, B>` assertions (`(<T>() => T extends X ? 1 : 2) extends (<T>() => T extends Y ? 1 : 2) ? true : false` — NOT mutual assignability!) for `z.infer`, `z.input`, and `z.output` across the `tsc-realworld` schema suite plus `.extend`/`.merge`/`.pick`/`.omit`/`.partial`/`.required`/`.strict`/`.catchall`/`discriminatedUnion`/`codec`/`pipe`/`transform`/`lazy`/`zod/mini` combinations on the **current unmodified types**. Commit & push the lock test BEFORE any PR 5 type edit!
+- **Mandatory Dual Reporting**: Every PR 5 `tsc` measurement must report BOTH `@zod/source` mode AND `--built` consumer `.d.ts` mode (`skipLibCheck: true`, representing real npm user experience).
+- **Parallel Execution**: PR 4 (`z.templateLiteral` linear NFA) proceeds on schedule; push to `github` after every clean commit.
