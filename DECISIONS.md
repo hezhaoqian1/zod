@@ -84,3 +84,15 @@ Records all human maintainer guidance (highest priority) and architectural decis
   - **Dropped C1 (`zodProto.traits` sharing)**: Delivered `-54%` single-schema construction and `-38%` heap, but irreducible `instance-footprint.test.ts` guards (nested `init`, direct `Ctor.init`, copy-on-write) cost `+143 B` gzip on `zod-mini-boolean`, breaking `bundle-size.test.ts` and the `≤ 0 B` rule.
   - **Dropped `EMPTY` singleton in `normalizeParams`**: `reviewer-agent` flagged mutability hazard on exported `util.normalizeParams(undefined)`; freezing `EMPTY` added `+2..+6 B` gzip across `zod-mini-full`/classic. Reverting `EMPTY` achieved **8/8 fixtures strictly smaller (`-2` to `-22 B` gzip, `-194` to `-338 B` min)** with zero singleton risk.
 - **Next Sequence (Push Each Commit)**: PR 2a (lab files + Windows test path fix) → PR 2b (PR 2 core 4 files) → `git push github` → Standalone `endsWith`/`startsWith`/`includes` ReDoS + lazy `def.pattern` → `z.templateLiteral` linear UTF-16 Thompson NFA (0 diff-fuzz divergence; log any old-engine bug as upstream candidate) → Classic/Object/Literal/Wrapper `-50%` startup sprint.
+
+---
+
+## 2026-11-27 21:50 — [HUMAN STRATEGIC PIVOT — STOP GRINDING CONSTRUCTION; NEXT TARGET: TYPESCRIPT `tsc` SPEED & INSTANTIATION DEPTH]
+- **PR 2 Takeaway Accepted**: Microbench construction sped up +20%–45%, while realistic cold startup only moved +3%–5% — proving real-world app cold startup is dominated by module import/parse rather than Zod's constructor. Document this finding clearly and **do NOT over-optimize construction further** (defer PR 3b construction sprint).
+- **Immediate Two Security PRs (Push After Each Commit)**:
+  1. **PR 3a** (Standalone `endsWith`/`startsWith`/`includes` ReDoS + lazy `def.pattern`): record BEFORE/AFTER ReDoS timings in the commit message → push to `github`.
+  2. **PR 4** (`z.templateLiteral` Linear UTF-16 Thompson NFA): zero diff-fuzz divergence across 37 shapes + record 17-class `template-literal-redos-probe.ts` BEFORE/AFTER timings in the commit message → push to `github`.
+- **New #1 Track After PR 3a & PR 4 — TypeScript `tsc` Type-Checking Performance & `TS2589` Instantiation Reduction**:
+  - Build a realistic large-scale TS type benchmark (`lab-benchmarks/tsc-realworld/`): hundreds of schemas, deep nesting, heavy `.extend`/`.merge`/`.pick`/`.omit`/`.partial`, `discriminatedUnion`, pervasive `z.infer`/`z.input`/`z.output`.
+  - Measure via `tsc --extendedDiagnostics` (Instantiations, Types, Check time, Memory) & `tsc --generateTrace` to pinpoint the single most expensive type definitions in Zod v4.
+  - Optimize the top type-instantiation hotspots while preserving **100% identical public TypeScript type behavior** (verified by full `vitest --typecheck` + `expectTypeOf` + `attw.test.ts` + zero runtime/bundle regression).
