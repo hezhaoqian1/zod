@@ -20,7 +20,7 @@ describe("Are The Types Wrong (attw) tests", () => {
     try {
       await execa("nub", ["exec", "--node", "attw", "--version"], {
         cwd: __dirname,
-        timeout: 5000,
+        timeout: 30000,
       });
     } catch (_: any) {
       console.warn("attw not available, skipping test");
@@ -164,7 +164,7 @@ describe("Are The Types Wrong (attw) tests", () => {
     }
 
     try {
-      await execa("nub", ["exec", "--node", "attw", "--version"], { cwd: __dirname, timeout: 5000 });
+      await execa("nub", ["exec", "--node", "attw", "--version"], { cwd: __dirname, timeout: 30000 });
     } catch (_: any) {
       console.warn("attw not available, skipping test");
       return;
