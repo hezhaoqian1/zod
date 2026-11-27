@@ -119,6 +119,18 @@ test("startswith/endswith", () => {
 
   expect(() => startsWith.parse("x")).toThrow();
   expect(() => endsWith.parse("x")).toThrow();
+
+  // linear-time rejection on long non-matching inputs (runtime and compile-mode)
+  const bang = z.string().endsWith("!");
+  const start = performance.now();
+  expect(bang.safeParse("a".repeat(50_000)).success).toBe(false);
+  expect(performance.now() - start).toBeLessThan(50);
+
+  // empty suffix & multiline parity
+  expect(z.string().endsWith("").parse("")).toBe("");
+  expect(z.string().endsWith("").parse("abc")).toBe("abc");
+  expect(z.string().endsWith("world").parse("hello\nworld")).toBe("hello\nworld");
+  expect(z.string().includes("x", { position: 2 }).parse("\n\nx")).toBe("\n\nx");
 });
 
 test("email validations", () => {

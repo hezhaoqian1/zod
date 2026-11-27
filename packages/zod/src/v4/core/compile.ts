@@ -770,16 +770,13 @@ const PATTERN_IS_COMPLETE: Set<string> = new Set([
   "e164",
   "email",
   "emoji",
-  "ends_with",
   "guid",
-  "includes",
   "ipv4",
   "ksuid",
   "lowercase",
   "mac",
   "nanoid",
   "regex",
-  "starts_with",
   "time",
   "ulid",
   "uppercase",
@@ -912,21 +909,21 @@ function generateStringFormatCheck(
     case "uppercase":
       doc.write(`if (${accessor} !== ${accessor}.toUpperCase()) return INVALID;`);
       break;
-    case "includes":
+    case "includes": {
+      const d = def as checks.$ZodCheckIncludesDef;
       doc.write(
-        `if (!${accessor}.includes(${util.esc((def as checks.$ZodCheckIncludesDef).includes)})) return INVALID;`
+        `if (!${accessor}.includes(${util.esc(d.includes)}${d.position === undefined ? "" : `, ${numericOperand(d.position, fmt)}`})) return INVALID;`
       );
       break;
-    case "starts_with": {
-      const prefix = (def as checks.$ZodCheckStartsWithDef).prefix;
-      doc.write(`if (${accessor}.slice(0, ${prefix.length}) !== ${util.esc(prefix)}) return INVALID;`);
-      break;
     }
-    case "ends_with": {
-      const suffix = (def as checks.$ZodCheckEndsWithDef).suffix;
-      doc.write(`if (${accessor}.slice(-${suffix.length}) !== ${util.esc(suffix)}) return INVALID;`);
+    case "starts_with":
+      doc.write(
+        `if (!${accessor}.startsWith(${util.esc((def as checks.$ZodCheckStartsWithDef).prefix)})) return INVALID;`
+      );
       break;
-    }
+    case "ends_with":
+      doc.write(`if (!${accessor}.endsWith(${util.esc((def as checks.$ZodCheckEndsWithDef).suffix)})) return INVALID;`);
+      break;
     default: {
       void (format satisfies never);
       throw new ZodCompileUnsupportedError(`string format ${format}`);

@@ -484,10 +484,35 @@ test("string regex", () => {
 });
 
 test("string startsWith/endsWith/includes", () => {
-  const aot = compile(z.string().startsWith("hello").endsWith("world").includes("beautiful"));
+  const aot = compile(z.string().startsWith("hello").endsWith("world").includes("beautiful"), { strict: true });
   expect(valid(aot, "hello beautiful world")).toBe("hello beautiful world");
+  expect(valid(aot, "hello\nbeautiful\nworld")).toBe("hello\nbeautiful\nworld");
   invalid(aot, "hello world");
   invalid(aot, "beautiful world");
+
+  // empty suffix/prefix/substring must match "" and non-empty strings
+  for (const s of [z.string().endsWith(""), z.string().startsWith(""), z.string().includes("")]) {
+    expectMatch(s, "");
+    expectMatch(s, "abc");
+  }
+
+  // includes position parity (newlines, negative, 0, fractional, out-of-bounds)
+  for (const pos of [2, 0, -2, 2.7, 99]) {
+    const s = z.string().includes("x", { position: pos });
+    for (const input of ["\n\nx", "xa", "abx", "x", ""]) expectMatch(s, input);
+  }
+  for (const pos of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    const s = z.string().includes("x", { position: pos });
+    expect(() => compileFn(s)).toThrow(ZodCompileUnsupportedError);
+    expectMatch(s, "x");
+    expectMatch(s, "");
+  }
+
+  // endsWith must run in linear time, not O(n^2) regex backtracking
+  const bang = compile(z.string().endsWith("!"), { strict: true });
+  const start = performance.now();
+  invalid(bang, "a".repeat(50_000));
+  expect(performance.now() - start).toBeLessThan(50);
 });
 
 test("string lowercase/uppercase", () => {
