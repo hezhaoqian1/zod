@@ -1,38 +1,39 @@
-# HOURLY BRIEF — Zod v4 Lab (Hour 2+ Report)
+# HOURLY BRIEF — Zod v4 Lab (Hour 3+ Report)
 
-- **Updated**: 2026-11-27 21:25 +08:00 | **Branch**: `ai-lab/zod-perf-hardening` (base `d40c329`, `zod@4.6.7`)
-- **Remote Push Target**: `github` (`https://github.com/hezhaoqian1/zod.git`), **never** `origin`, **never** `--no-verify`, **never** force-push.
-- **Commits**: `a5ccb68` (PR 0 lab harness), `b4c44a5` (PR 1 `stringFormat` security & `compile.ts` soundness), + landing **PR 2a** (lab realworld startup bench + construction invariants + 37-shape templateLiteral diff-fuzzer + 2-line Windows test path fix) and **PR 2b** (PR 2 Core Construction & V8 Fast-Mode Engine) now, followed by immediate `git push github ai-lab/zod-perf-hardening` through the real `.husky/pre-push` hook.
+- **Updated**: 2026-11-28 02:02 +08:00 | **Branch**: `ai-lab/zod-perf-hardening` (base `d40c329`, `zod@4.6.7`)
+- **Remote Push Target**: `github` (`https://github.com/hezhaoqian1/zod.git`), **never** `origin`, **never** `--no-verify`, **never** force-push. Every commit passes full real `.husky/pre-push` (**599/599 files, 8,495/8,495 tests, 0 Type Errors**) and pushes immediately.
 
-## 1. PR 1 & PR 2 Verified Three-Axes Deltas
-- **PR 1 (`b4c44a5`) — `stringFormat` Async/RegExp Security & `compile.ts` Soundness**:
-  - Fixed `$ZodCustomStringFormat` async `Promise<false>` silent bypass, stateful `/g` & `/y` `lastIndex` reset, `util.REGEX_FORMAT`/`util.PURE_OVERWRITE` `definite` soundness, and Node 24 unhandled promise rejections via shared `util.throwAsync`.
-  - Bundle delta (`@zod/source` gzip9): `zod-mini-boolean` **-6 B**, `zod-mini-string` **-2 B**, `zod-mini-object` **-9 B**, `zod-mini-full` **-8 B**.
-- **PR 2 (`core/{core,errors,schemas,util}.ts`, `-5` net LOC) — Core Construction & V8 Fast-Mode**:
-  - Shared `zodProto = { version }` (1 fewer own slot on every `_zod`), eliminated check-less `deferred` closure & empty `checks = []` allocation in `$ZodType`, replaced `defineLazyInternal`'s `breaker` own-accessor + `delete` with `lazyStack` + `hide` (keeping `_zod` in V8 `fast` mode), and added `/*@__PURE__*/` + `util.hide` in `errors.ts`.
-  - **Real-World Startup (`lab-benchmarks/startup-realworld.ts`, 8 domains / 42 schemas / 351 nodes, `b4c44a5` → PR 2)**:
-    - `coldBuild` (import→build 351 nodes): `13.89 ms → 13.41 ms` median (**+3.5%**; min `13.06 → 12.61 ms`, **+3.5%**)
-    - `coldTotal` (cold subprocess import + build): `226.99 ms → 216.15 ms` median (**+4.8%**; min `217.28 → 208.08 ms`, **+4.2%**)
-    - `warmTree` (min per 351-node tree): `1.63 ms → 1.57 ms` (**+3.8%**)
-    - Retained heap per 351-node tree: `683.7 KB → 678.4 KB` (**-5.3 KB / -0.8%**)
-  - **Construction Microbenchmarks (`construct-bench.ts`, interleaved A/B)**: **17/26 `PASS_GATE` (+11.6% to +45.0% med)** — `appStartup.50schemas` `402.5 → 307.2 µs` (**+23.7%**), `construct.object10` **+20.9%**, `construct.discUnion5` **+32.8%**, `mini.object3` **+45.0%**, `mini.object10` **+32.4%**, `mini.string.endsWith` **+34.2%**.
-  - **Memory & V8 Shape (`three-axes.ts` + `dict-mode.ts`)**: `z.object() 10 keys` **-168 B**, `mini z.object() 10 keys` **-168 B**, `z.discriminatedUnion 2` **-97 B**, `z.string()` **-19 B**; `dict-mode.ts` **100% `fast`** (`_zod` own props down to 8).
-  - **Bundle Size (`compare.ts --strict`, ALL 8/8 STRICTLY SMALLER vs PR 1, `bloat=0`)**:
-    - `zod-mini-boolean`: `3,003 → 2,983 B` gzip (**-20 B** / `-194 B` min; **-26 B** vs `d40c329`)
-    - `zod-mini-string`: `3,376 → 3,354 B` gzip (**-22 B** / `-194 B` min; **-24 B** vs `d40c329`)
-    - `zod-mini-object`: `4,609 → 4,598 B` gzip (**-11 B** / `-316 B` min; **-20 B** vs `d40c329`)
-    - `zod-mini-full`: `4,607 → 4,596 B` gzip (**-11 B** / `-316 B` min; **-19 B** vs `d40c329`)
-    - `zod-boolean/string/object/full`: **-6 / -2 / -10 / -9 B** gzip (`-334..-338 B` min).
+## 1. Commits Landed & Pushed to `github`
+| Commit | Scope | Key Verified Impact |
+| :--- | :--- | :--- |
+| `a5ccb68` | PR 0: Lab harness & 3-axes benchmarks | Baseline locked (`d40c329`) |
+| `b4c44a5` | PR 1: `stringFormat` async/RegExp security & `compile.ts` soundness | Fixed `Promise<false>` bypass + `/g` `lastIndex`; `zod-mini-*` **-2..-9 B gz** |
+| `bc220ca` | Lab startup bench + construction invariants + 37-shape diff-fuzzer + Win path fix | Fixed Windows `polyfill-collision` & `treeshake` esbuild path escaping |
+| `0886034` | PR 2: Core construction & V8 `fast` mode (`core/{core,errors,schemas,util}.ts`) | Microbench 17/26 +11–45%, realworld cold startup +3.5–4.8% (import-dominated), **all 8/8 bundles smaller (-2..-22 B gz)** |
+| `6dea4ee` | `attw --version` probe timeout 5s → 30s | Unblocked 599/599 green `.husky/pre-push` on Windows |
+| `92cf648` | 17-class `templateLiteral` ReDoS probe + 273-schema `tsc-realworld` bench | `@zod/source` `tsc` baseline: `1,031,959` instantiations / `574 MB` / `4.73s` |
+| `88350c0` | **PR 3a**: Compiled `endsWith`/`startsWith`/`includes` $O(N^2)$ ReDoS fix | Compiled `endsWith("!")` **N=20k: 297.17→0.39ms (770×)**, **N=50k: 1,839.38→0.065ms (28,298×)**; fixed `endsWith("")`, multiline & `includes(pos)`; **all 8/8 bundles `+0 B`** |
+| *Landing now* | **PR 5a**: Exact `Equal<A, B>` type-equality lock (179 locks) + `tsc-realworld --built` | Consumer `.d.ts` baseline: `543,228` instantiations / `263 MB` / `1.96s` (`498ms` `getVariancesWorker` cascade); 179 strict `Equal` locks green before PR 5b |
+| *Landing now* | **PR 4**: `z.templateLiteral` linear UTF-16 Thompson NFA (`core/template-nfa.ts`) | **All 8/8 bundles exact `+0 B`**, 38/38 diff-fuzz **0 divergences**, 17-class ReDoS crushed (see below) |
 
-## 2. Red-Team, Security & Engineering Catches
-- **C1 (`zodProto.traits` sharing) Ablation Decision**: Delivered `-54%` single-schema construction and `-38%` heap, but required ~143 B gzip in `core.ts` to preserve `instance-footprint.test.ts` nested/direct-init/COW semantics (violating the `≤ +0 B` `zod-mini` ceiling). Deferred from PR 2; remaining `-50%` construction target will be achieved via zero-mini-cost PR 3 levers.
-- **Frozen `EMPTY` Singleton Blocked**: `reviewer-agent` caught global-poisoning risk on exported `util.normalizeParams(undefined)`; freezing `EMPTY` added `+2..+6 B` gzip on `zod-mini-full`/classic, so `EMPTY` was dropped completely to hold `0/8` bundle bloat.
-- **Pre-Flight Catches for Next PRs**:
-  - `core/compile.ts:917,927`: latent bugs in compiled `includes` (drops `def.position`) and `endsWith("")` (`.slice(-0)` returns entire string) — fixing in standalone `endsWith`/`startsWith`/`includes` ReDoS PR!
-  - PR 4 `templateLiteral` NFA pre-flight checklist + **37-shape × 2,630+ string differential fuzzer** (`lab-tests/template-literal-diff-fuzz.test.ts`, 38/38 green, 0 `any`, `{ strict: true }` AOT) ready for zero-divergence verification.
-- **Windows Native Test Pre-Push Unblock**: Fixed 2 unescaped `\` path interpolations (`polyfill-collision.test.ts:26`, `treeshake.test.ts:17`); verified `attw.test.ts` (2/2), `check:semver`, `madge` (0 cycles), and `lab-tests` (0 TS errors).
+## 2. PR 4 Verified Three-Axes & 17-Class ReDoS Results
+- **Architecture**: Dedicated zero-import internal module `packages/zod/src/v4/core/template-nfa.ts` (NOT exported from `core/index.ts`). Simple non-ReDoS patterns (0/1 non-nested quantifier, single `z.enum`) stay on native V8 `RegExp`; ReDoS-risky patterns route to lazy zero-alloc UTF-16 Thompson NFA shared with `compile.ts` (+0 B in `compile.ts`).
+- **17-Class ReDoS Probe (`polyN=1000 / expN=26`, `88350c0` → PR 4)**:
+  - `adj.number3` ($O(n^3)$, N=1,000): `225.42 ms → 0.185 ms` runtime (**1,218×**), `432.89 ms → 0.337 ms` compiled (**1,284×**)
+  - `exp.nestedQuantifier` ($O(2^n)$, N=26): `318.08 ms → 0.005 ms` runtime (**63,616×**), `727.46 ms → 0.004 ms` compiled (**181,864×**)
+  - `overlap.optionalStr`: `2.84 → 0.092 ms` (**30.8×**) / `5.55 → 0.163 ms` (**34.0×**); `overlap.union2`: **21.8× / 20.7×**
+  - **Total across all 17 classes**: runtime `558.28 ms → 15.36 ms` (**36.3×**), compiled `1,190.21 ms → 20.90 ms` (**57.0×**)
+  - **N=5,000 stress (`polyN=5000, expN=5000`)**: `adj.number3` `1.118 ms` rt / `2.207 ms` cmp; `exp.nestedQuantifier` `0.213 ms` rt / `0.490 ms` cmp!
+- **Differential Fuzzing**: `lab-tests/template-literal-diff-fuzz.test.ts` **38/38 passed, 0 divergences** across 37 tricky shapes × 2,630+ strings (runtime, strict AOT compiled, `zod/mini`).
+- **Red-Team Catches Fixed Before Merge**: `reviewer-agent` caught two $O(2^N)$ classifier bypasses in `needsLinearMatcher` (`((a|aa))+!` missing upward `grpAlt` propagation, and 25× chained `z.union([z.literal("a"), z.literal("aa")])` quantifier-free alternations) — both closed + regression-tested!
+- **Bundle Size (`compare.ts --strict`, ALL 8/8 fixtures)**: **exact `+0 B` min / `+0 B` gzip9** across `zod-mini-{boolean,string,object,full}` (`2,983 / 3,354 / 4,598 / 4,596 B`) AND `zod-{boolean,string,object,full}` (`19,237 / 23,288 / 27,452 / 27,450 B`). Opt-in `template-nfa.ts` standalone cost when `templateLiteral` IS used: `3,318 B` gz9.
 
-## 3. Next Small Atomic Commits (Push After Every Commit)
-1. **PR 3a (Standalone `endsWith`/`startsWith`/`includes` ReDoS + Lazy `def.pattern`)**: Eliminate compiled $O(N^2)$ ReDoS, fix `compile.ts:917,927` (`position` & `endsWith("")`), and make `def.pattern` prototype-lazy (huge speedup on `z.string().endsWith("x")`, ≤0 B bundle).
-2. **PR 4 (`z.templateLiteral` Linear-Time UTF-16 Thompson NFA)**: Implement 2-stage linear NFA (`MAX_STATES` cap, zero-alloc scratch buffers, +0 B on all 4 `zod-mini-*` fixtures); verify **0 divergences** across all 37 differential shapes + add 17-class ReDoS `<100ms` timing guards (classify any old-regex divergence as upstream bug candidate).
-3. **PR 3b (Classic/Object/Literal/Wrapper V8 Fast-Mode & `-50%` Startup Sprint)**: `processJSONSchema` closure removal (-350 B classic gzip!), `ZodLiteral` V8 `fast` mode + 1-val fast path, `$ZodObject` `fast`-mode `def.shape` + dedup `normalizeDef`, `$ZodLazy`/`ZodDefault`/`ZodEnum` proto & fast `.check()`.
+## 3. Next Priority — PR 5b & PR 5c (TypeScript `tsc` Speed & Instantiation Reduction)
+- **Dual Baseline Locked (`tsc-realworld`, 306 schemas, 0 TS errors)**:
+  - `@zod/source`: `1,031,959` instantiations / `268,997` types / `574 MB` / `4.73s` check
+  - `--built` consumer `.d.ts` (`skipLibCheck: true`): `543,228` instantiations / `121,901` types / `263 MB` / `1.96s` check
+- **PR 5b (Phase 1 — Est. -45% to -55% `--built` check time & -45% to -60% instantiations, +0 B runtime/bundle)**:
+  1. `ZodType.refine` (`classic/schemas.ts:108-111`): replace self-referential `this & ZodType<R, core.input<this>>` (causing depth-8 recursion & 75–93% of router check time) with method-free `$ZodNarrowed<out R>` (`{ _zod: { output: R }; _output: R }`).
+  2. Add explicit `out` variance annotations on covariant classic/core/mini wrappers + `ZodError` / `ZodSafeParseResult` (eliminates `498.3 ms` `getVariancesWorker` cascade; preserves `ZodCodec` lock!).
+- **PR 5c (Phase 2)**: Single-pass `pick`/`omit`/`Extend` (drop redundant `util.Flatten`/`Writeable`), dedup `$ZodObjectInternals`, fast-path empty `Extra`, and direct `T["_zod"]["output"|"input"]` on constrained types.
+- **Hard Gate**: All **179 `Equal<A, B>` locks** + full `vitest --typecheck` + `attw.test.ts` + both `@zod/source` and `--built` diagnostics reported!

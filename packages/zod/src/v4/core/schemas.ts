@@ -8,6 +8,7 @@ import type * as JSONSchema from "./json-schema.js";
 import { parse, parseAsync } from "./parse.js";
 import * as regexes from "./regexes.js";
 import type { StandardSchemaV1 } from "./standard-schema.js";
+import { makeTemplateMatcher } from "./template-nfa.js";
 import type { ProcessParams, ToJSONSchemaContext } from "./to-json-schema.js";
 import * as util from "./util.js";
 import type { version } from "./versions.js";
@@ -4725,8 +4726,8 @@ export interface $ZodTemplateLiteralDef extends $ZodTypeDef {
 export interface $ZodTemplateLiteralInternals<Template extends string = string>
   extends $ZodTypeInternals<Template, Template> {
   pattern: RegExp;
-  /** @internal `pattern` rewritten to match the same strings without polynomial backtracking. */
-  matcher: RegExp;
+  /** @internal `pattern` or linear-time matcher agreeing with `pattern` on every input. */
+  matcher: { test(input: string): boolean };
   def: $ZodTemplateLiteralDef;
   isst: errors.$ZodIssueInvalidType;
 }
@@ -4883,8 +4884,9 @@ export const $ZodTemplateLiteral: core.$constructor<$ZodTemplateLiteral> = /*@__
   (inst, def) => {
     $ZodType.init(inst, def);
     const [source, fast] = templateSources(def.parts);
-    inst._zod.pattern = new RegExp(`^${source}$`);
-    inst._zod.matcher = fast === source ? inst._zod.pattern : new RegExp(`^${fast}$`);
+    const pattern = new RegExp(`^${source}$`);
+    inst._zod.pattern = pattern;
+    inst._zod.matcher = makeTemplateMatcher(pattern, source, fast);
 
     inst._zod.parse = (payload, _ctx) => {
       if (typeof payload.value !== "string") {

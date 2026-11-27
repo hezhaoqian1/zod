@@ -844,21 +844,46 @@ test("catch-all parts separated by literals match exactly what the public patter
 
 test("catch-all parts separated by literals reject a backtracking payload in linear time", () => {
   // main backtracked polynomially here: ~4s for the two-part payloads and ~6s for the three-part one
+  const union25 = z.templateLiteral([
+    ...Array.from({ length: 25 }, () => z.union([z.literal("a"), z.literal("aa")])),
+    "!",
+  ]);
   const cases: [z.ZodType, string][] = [
     [z.templateLiteral([z.string(), ".", z.string(), ".com"]), ".".repeat(50_000)],
     [z.templateLiteral([z.string(), "@", z.string(), ".", z.string().min(1)]), "@".repeat(50_000)],
     [z.templateLiteral([z.string(), "-", z.string(), "-", z.string(), "!"]), "-".repeat(2_000)],
+    [z.templateLiteral([z.number(), z.number(), z.number(), "Z"]), "1".repeat(2_000)],
+    [z.templateLiteral([z.string().regex(/(?:a+)+/), "!"]), "a".repeat(500)],
+    [z.templateLiteral([z.string().regex(/((a|aa))+/), "!"]), "a".repeat(60)],
+    [union25, "a".repeat(35)],
   ];
   for (const [schema, payload] of cases) {
-    // warm up, then best of three
-    expect(schema.safeParse(payload).success).toBe(false);
-    let best = Number.POSITIVE_INFINITY;
-    for (let i = 0; i < 3; i++) {
-      const start = performance.now();
-      schema.safeParse(payload);
-      best = Math.min(best, performance.now() - start);
+    for (const target of [schema, z.compile(schema, { strict: true })]) {
+      // warm up, then best of three
+      expect(target.safeParse(payload).success).toBe(false);
+      let best = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < 3; i++) {
+        const start = performance.now();
+        target.safeParse(payload);
+        best = Math.min(best, performance.now() - start);
+      }
+      // the linear match takes well under a millisecond, leaving orders of magnitude of headroom for contention
+      expect(best).toBeLessThan(100);
     }
-    // the linear match takes well under a millisecond, leaving orders of magnitude of headroom for contention
-    expect(best).toBeLessThan(100);
   }
+
+  // simple patterns stay on native RegExp; risky patterns route to the linear NFA
+  const simple = z.templateLiteral(["prefix_", z.string().regex(/^[0-9]+$/)]);
+  expect(simple._zod.matcher).toBe(simple._zod.pattern);
+  expect(simple.parse("prefix_42")).toBe("prefix_42");
+  const enumTpl = z.templateLiteral(["role_", z.enum(["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"])]);
+  expect(enumTpl._zod.matcher).toBe(enumTpl._zod.pattern);
+  expect(enumTpl.parse("role_j")).toBe("role_j");
+  const num2 = z.templateLiteral([z.number(), z.number(), "Z"]);
+  expect(num2._zod.matcher).not.toBe(num2._zod.pattern);
+  const nested = z.templateLiteral([z.string().regex(/(?:a+)+/), "!"]);
+  expect(nested._zod.matcher).not.toBe(nested._zod.pattern);
+  const nestedAlt = z.templateLiteral([z.string().regex(/((a|aa))+/), "!"]);
+  expect(nestedAlt._zod.matcher).not.toBe(nestedAlt._zod.pattern);
+  expect(union25._zod.matcher).not.toBe(union25._zod.pattern);
 }, 120_000);
