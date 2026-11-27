@@ -1,0 +1,41 @@
+# MEMORY — Zod Lab Persistent State & Subagent Registry
+
+- **Workspace**: `D:\oss-labs\zod`
+- **Branch**: `ai-lab/zod-perf-hardening` (from `main` @ `d40c329`, `zod@4.6.7`)
+- **Session Start**: 2026-11-27 12:17 +08:00
+- **Heartbeat Task**: `f610c870-b28f-479c-aac5-a545efc3477e/task-3` (`*/5 * * * *`, `IsDaemon: true`)
+
+---
+
+## Persistent Subagent Roster (NEVER recreate unless hard limit; ALWAYS reuse via `send_message`)
+
+| Slot | TypeName | Conversation ID | Permissions | Current Assignment |
+| :--- | :--- | :--- | :--- | :--- |
+| **Slot 1** | `zod-core-agent` | `877bf4ea-a613-4a43-a034-742ddcddc234` | Write (`packages/` only) | **PR 1** — Fix `z.stringFormat` async `Promise<false>` bypass, `/g` `lastIndex`, `compile.ts` `addUserConstant` (`definite` soundness) |
+| **Slot 2** | `zod-fuzz-bench-agent` | `890b167f-e83c-4bc2-b6da-850283410a77` | Write (`lab-tests/`, `lab-benchmarks/` only) | **Round 1** — Build `lab-benchmarks/{hot-paths,three-axes}.ts` + `lab-tests/{security-fuzz,type-runtime-consistency,error-jsonschema-roundtrip}.test.ts` & capture baseline |
+| **Slot 3** | `reviewer-agent` | `80248b9e-211b-41b9-85c4-28f1cedcd676` | **READ-ONLY** | Idle / primed after completing Round 1 + Round 1B Maintainer Audits; next up: red-team diff review of PR 0/1 |
+
+---
+
+## Critical Environment & Engineering Facts
+
+1. **Nub Toolchain**: `nub v0.8.3` installed at `D:\oss-labs\.nub\bin\nub.exe` with `%USERPROFILE%\.local\bin\nub.cmd` shim on PATH.
+2. **Windows PowerShell 5.1**: Use `;` (never `&&`). For circular check, invoke `node node_modules/madge/bin/cli.js --circular --extensions ts --exclude "(v4/core|v3)" packages/zod/src` directly so `cmd.exe` does not split on `|`.
+3. **Line Endings (`core.autocrlf = true`)**: Never run `biome check --write .` on the whole repo (rewrites 463 untouched files CRLF->LF). Run `nub exec --node biome check <touched-files>` instead, and `nub run lint:check` + `nub run check:comments` repo-wide.
+4. **Native Bundle Ceilings (`packages/treeshake/bundle-size.test.ts`, built gzip9)**:
+   - `zod-mini-boolean`: baseline **3,056 B** / ceiling **3,062 B** (+6 B headroom!)
+   - `zod-mini-string`: baseline **3,449 B** / ceiling **3,466 B** (+17 B headroom!)
+   - `zod-mini-object`: baseline **4,661 B** / ceiling **4,682 B** (+21 B headroom!)
+   - `MUST_NOT_APPEAR`: `["canParse", "constantCatch"]`
+5. **Running `packages/bench/*.ts` on Windows**: Invoke directly (`nub --conditions @zod/source packages/bench/<name>.ts`), not via `packages/bench/index.ts` (which prepends `/` to `D:` via `URL.pathname`).
+6. **Commit Counter**: 0 commits landed so far (PR 0 in red-team review, PR 1 finishing). Last `HOURLY_BRIEF.md` update: 2026-11-27 13:30 +08:00.
+7. **CRITICAL RESOURCE LOCK (2026-11-27 13:06 Human Directive)**: Host at ~93% RAM / 100% CPU. ALWAYS pass `--maxWorkers=2` to Vitest; NEVER run >1 `tsc`/`biome`/`zshy` at once; ONLY 1 heavy task (full test / benchmark / build) at a time, serialized by Director; keep benchmarks lightweight/compact; no watch/dev/browser processes.
+8. **HOURLY HUMAN DIRECTIVE (2026-11-27 13:29)**: Zero external deps, minimal bundle, 100% `issue.path` compatibility. **HARD PERF GATE**: perf optimizations require verified speedup AND ≤0 B bundle delta.
+9. **STRATEGIC PIVOT (2026-11-27 16:33 Human Directive)**: STOP polishing benchmark/gate tooling (`compare.ts`/`hot-paths.ts`/`three-axes.ts` are frozen & approved). Land PR 1 (`zod-mini` ≤ 0 B), then go ALL-IN on: (1) **Schema Construction Performance — Target: cut construction time by ≥50%, restore `ZodLiteral` from V8 dict-mode to `fast`, ≤ 0 B bundle growth**; (2) **Fix `z.templateLiteral` $O(n^3)$ ReDoS** (plus compiled `endsWith` ReDoS). Keep strict single heavy-task lock (`--maxWorkers=2`).
+
+---
+
+## Audit Finding Index (from `reviewer-agent` Round 1 & 1B)
+- **Performance**: `P1` (`normalizeDef` dedup + dead `optionalKeys` + lazy `keySet`), `P2` (`$ZodRecord` regex order/`Reflect.ownKeys`, lazy `proms`/`results`, `handlePipeResult`/`handleIntersectionResults`/`$ZodTuple`), `P3` (`ZodLiteral` dict-mode + duplicate Set, wrapper proto migration, `core.ts` `deferred` removal), `P4` (`parse` `{callee}` hoist, double-async removal, `_safeEncode`/`_safeDecode` hoist), `P5` (`compile.ts` IIFE/`switch`/string methods/$O(1)$ `addConstant`), `P6` (`$ZodError` prototype `message`, `finalizeIssue`, `pushPrefixed`), `P7` (lazy `def.pattern`, `isLuhnAlgo`, `Number.isNaN`, `getEnumValues`).
+- **Security & Correctness**: `S1` (`stringFormat` async bypass + `/g` + `compile.ts` `addUserConstant`), `S2` (`endsWith`/`includes` $O(N^2)$ ReDoS & compile divergence), `S3` (`compile.ts` `generatePropertyCheck` TOCTOU & `generateLazyCheck` async crash), `S4` (`zod/mini` `check()` getter corruption), `S5` (`treeifyError` & `stringifyPrimitive` Symbol crashes), `S6` (`isValidJWT` base64url/`alg` type), `S7` (`fromJSONSchema`/`toJSONSchema` drops & crashes), `S8` (`mergeValues` NaN/Symbol, `$ZodCodec` memoizer guard, `normalizeParams`, `getEnumValues`, `parsedType`).
+- **Type & Diagnostics (Round 1B)**: `T1` (`$ZodIntersection` runtime `optin`/`optout`), `T2` (`$ZodTuple` `rest` `optinStart`), `T3` (`$ZodLazy` `values` + `$ZodRecord` `exactOptional`), `T4` (`getDiscriminatedOption` input vs output), `T5` (`MakeReadonly` empty/optional tuples), `T6` (mini `z.custom`, `nonoptional(default)`), `E1` (cyclic `reportInput` `error.message` crash + Symbol path `[null]`), `E2` (`toDotPath` `""`/`null`, `divisor: number | bigint`), `E3` (locale Symbol crash + `Infinity`/`exact`/`invalid_union` parity).
