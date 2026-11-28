@@ -1578,6 +1578,191 @@ type _LockFlatPickDepthGuard = [
   >,
 ];
 
+// 14. Multi-param tuple inference locks (N=60 optional/partial/mixed previously hit TS2589 at N=47)
+type Repeat60<T> = [
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+];
+type Repeat50<T> = [
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+  T,
+];
+type Repeat10<T> = [T, T, T, T, T, T, T, T, T, T];
+type Repeat60Opt<T> = Partial<Repeat60<T>>;
+type Repeat50Opt<T> = Partial<Repeat50<T>>;
+
+const TupleReq60 = z.tuple(Array.from({ length: 60 }, () => z.string()) as unknown as Repeat60<z.ZodString>);
+const TupleOpt60 = z.tuple(
+  Array.from({ length: 60 }, () => z.string().optional()) as unknown as Repeat60<z.ZodOptional<z.ZodString>>
+);
+const TuplePartial60 = TupleReq60.partial();
+const MiniTuplePartial60 = zm.partial(
+  zm.tuple(Array.from({ length: 60 }, () => zm.string()) as unknown as Repeat60<zm.ZodMiniString<string>>)
+);
+const TupleMixed60 = z.tuple([
+  ...Array.from({ length: 10 }, () => z.number()),
+  ...Array.from({ length: 50 }, () => z.string().optional()),
+] as unknown as [...Repeat10<z.ZodNumber>, ...Repeat50<z.ZodOptional<z.ZodString>>]);
+const TupleMixedMod = z.tuple(
+  [z.string(), z.number().default(1), z.boolean().prefault(true), z.string().optional(), z.number().optional()],
+  z.bigint()
+);
+const TupleOptBeforeReq = z.tuple([z.string().optional(), z.number()]);
+
+type _LockMultiParamTuple = [
+  Expect<Equal<z.output<typeof TupleReq60>, Repeat60<string>>>,
+  Expect<Equal<z.input<typeof TupleReq60>, Repeat60<string>>>,
+  Expect<Equal<z.output<typeof TupleOpt60>, Repeat60Opt<string | undefined>>>,
+  Expect<Equal<z.input<typeof TupleOpt60>, Repeat60Opt<string | undefined>>>,
+  Expect<Equal<z.output<typeof TuplePartial60>, Repeat60Opt<string | undefined>>>,
+  Expect<Equal<z.input<typeof TuplePartial60>, Repeat60Opt<string | undefined>>>,
+  Expect<Equal<zm.output<typeof MiniTuplePartial60>, Repeat60Opt<string | undefined>>>,
+  Expect<Equal<zm.input<typeof MiniTuplePartial60>, Repeat60Opt<string | undefined>>>,
+  Expect<Equal<z.output<typeof TupleMixed60>, [...Repeat10<number>, ...Repeat50Opt<string | undefined>]>>,
+  Expect<Equal<z.input<typeof TupleMixed60>, [...Repeat10<number>, ...Repeat50Opt<string | undefined>]>>,
+  Expect<
+    Equal<
+      z.output<typeof TupleMixedMod>,
+      [string, number, boolean, (string | undefined)?, (number | undefined)?, ...bigint[]]
+    >
+  >,
+  Expect<
+    Equal<
+      z.input<typeof TupleMixedMod>,
+      [string, (number | undefined)?, (boolean | undefined)?, (string | undefined)?, (number | undefined)?, ...bigint[]]
+    >
+  >,
+  Expect<Equal<z.output<typeof TupleOptBeforeReq>, [string | undefined, number]>>,
+  Expect<Equal<z.input<typeof TupleOptBeforeReq>, [string | undefined, number]>>,
+  // empty, readonly, open-array default, union-rest, exactOptional, any, and never parity
+  Expect<Equal<z.core.$InferTupleOutputType<readonly [z.ZodString, z.ZodNumber], null>, [string, number]>>,
+  Expect<Equal<z.core.$InferTupleOutputType<readonly z.core.$ZodType[], z.core.$ZodType | null>, unknown[] | []>>,
+  Expect<
+    Equal<z.core.$InferTupleInputType<[z.ZodString, z.core.$ZodExactOptional<z.ZodNumber>], null>, [string, number?]>
+  >,
+  Expect<
+    Equal<
+      z.core.$InferTupleOutputType<[z.ZodString] | [z.ZodNumber, z.ZodOptional<z.ZodBoolean>], null>,
+      [string] | [number, (boolean | undefined)?]
+    >
+  >,
+  Expect<
+    Equal<
+      z.core.$InferTupleInputType<[any, z.ZodOptional<z.ZodString>], null>,
+      [any?, (string | undefined)?] | [any, (string | undefined)?]
+    >
+  >,
+  Expect<
+    Equal<z.core.$InferTupleInputType<[never, z.ZodOptional<z.ZodString>], null>, [never?, (string | undefined)?]>
+  >,
+];
+
 type AllLocks = [
   _LockSanity,
   _LockCommon,
@@ -1592,6 +1777,7 @@ type AllLocks = [
   _LockBug1ExtendAndShape,
   _LockPR5cObjectAndEnum,
   _LockFlatPickDepthGuard,
+  _LockMultiParamTuple,
 ];
 
 function retainTypeLocks(_locks?: AllLocks): boolean {
@@ -1639,5 +1825,11 @@ describe("tsc exact type equality lock", () => {
     expect(Override12Schema._zod.def.type).toBe("object");
     expect(ReadonlyContainerSchema._zod.def.type).toBe("readonly");
     expect(PrefaultExactOptSchema._zod.def.type).toBe("object");
+    expect(TupleOpt60.parse([])).toEqual([]);
+    expect(TuplePartial60.parse(["a"])).toEqual(["a"]);
+    expect(MiniTuplePartial60.parse(["a"])).toEqual(["a"]);
+    expect(TupleMixed60.parse([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(TupleMixedMod.parse(["a"])).toEqual(["a", 1, true]);
+    expect(TupleOptBeforeReq.parse([undefined, 7])).toEqual([undefined, 7]);
   });
 });

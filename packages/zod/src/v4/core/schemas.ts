@@ -3033,35 +3033,128 @@ export interface $ZodTupleDef<
   rest: Rest;
 }
 
-export type $InferTupleInputType<T extends util.TupleItems, Rest extends SomeType | null> = [
-  ...TupleInputTypeWithOptionals<T>,
-  ...(Rest extends SomeType ? core.input<Rest>[] : []),
-];
-type TupleInputTypeNoOptionals<T extends util.TupleItems> = {
-  [k in keyof T]: core.input<T[k]>;
+export type $InferTupleInputType<T extends util.TupleItems, Rest extends SomeType | null> = Rest extends SomeType
+  ? [...TupleInputTypeWithOptionals<T>, ...core.input<Rest>[]]
+  : TupleInputTypeWithOptionals<T>;
+type TupleInputTypeNoOptionals<T extends readonly any[]> = {
+  -readonly [k in keyof T]: core.input<T[k]>;
 };
-type TupleInputTypeWithOptionals<T extends util.TupleItems> = T extends readonly [
-  ...infer Prefix extends SomeType[],
+type TupleInputTypeAllOptionals<T extends readonly any[]> = {
+  -readonly [k in keyof T]?: core.input<T[k]>;
+};
+type TupleInputTail1<T extends readonly any[], Acc extends any[] = []> = T extends readonly [
+  ...infer Prefix,
   infer Tail extends SomeType,
 ]
   ? Tail["_zod"]["optin"] extends "optional" | "defaulted"
-    ? [...TupleInputTypeWithOptionals<Prefix>, core.input<Tail>?]
+    ? TupleInputTail1<Prefix, [core.input<Tail>?, ...Acc]>
+    : [...TupleInputTypeNoOptionals<T>, ...Acc]
+  : Acc;
+// 4-way chunked tail recursion cuts intermediate tuple slices ~4x and lifts the TS2589 ceiling past 46 items
+type TupleInputTail4<T extends readonly any[], Acc extends any[] = []> = T extends readonly [
+  ...infer Prefix,
+  infer A extends SomeType,
+  infer B extends SomeType,
+  infer C extends SomeType,
+  infer D extends SomeType,
+]
+  ? D["_zod"]["optin"] extends "optional" | "defaulted"
+    ? C["_zod"]["optin"] extends "optional" | "defaulted"
+      ? B["_zod"]["optin"] extends "optional" | "defaulted"
+        ? A["_zod"]["optin"] extends "optional" | "defaulted"
+          ? TupleInputTail4<Prefix, [core.input<A>?, core.input<B>?, core.input<C>?, core.input<D>?, ...Acc]>
+          : [
+              ...TupleInputTypeNoOptionals<Prefix>,
+              core.input<A>,
+              core.input<B>?,
+              core.input<C>?,
+              core.input<D>?,
+              ...Acc,
+            ]
+        : [...TupleInputTypeNoOptionals<Prefix>, core.input<A>, core.input<B>, core.input<C>?, core.input<D>?, ...Acc]
+      : [...TupleInputTypeNoOptionals<Prefix>, core.input<A>, core.input<B>, core.input<C>, core.input<D>?, ...Acc]
+    : [...TupleInputTypeNoOptionals<T>, ...Acc]
+  : TupleInputTail1<T, Acc>;
+type TupleInputTypeWithOptionals<T extends util.TupleItems> = T extends readonly [...any[], infer Tail extends SomeType]
+  ? Tail["_zod"]["optin"] extends "optional" | "defaulted"
+    ? T extends readonly [infer First extends SomeType, ...any[]]
+      ? First["_zod"]["optin"] extends "optional" | "defaulted"
+        ? T extends readonly (infer Elem extends SomeType)[]
+          ? 0 extends 1 & Elem
+            ? TupleInputTail1<T>
+            : [Elem["_zod"]["optin"]] extends ["optional" | "defaulted"]
+              ? TupleInputTypeAllOptionals<T>
+              : TupleInputTail4<T>
+          : TupleInputTail4<T>
+        : TupleInputTail4<T>
+      : TupleInputTail4<T>
     : TupleInputTypeNoOptionals<T>
   : [];
 
-export type $InferTupleOutputType<T extends util.TupleItems, Rest extends SomeType | null> = [
-  ...TupleOutputTypeWithOptionals<T>,
-  ...(Rest extends SomeType ? core.output<Rest>[] : []),
-];
-type TupleOutputTypeNoOptionals<T extends util.TupleItems> = {
-  [k in keyof T]: core.output<T[k]>;
+export type $InferTupleOutputType<T extends util.TupleItems, Rest extends SomeType | null> = Rest extends SomeType
+  ? [...TupleOutputTypeWithOptionals<T>, ...core.output<Rest>[]]
+  : TupleOutputTypeWithOptionals<T>;
+type TupleOutputTypeNoOptionals<T extends readonly any[]> = {
+  -readonly [k in keyof T]: core.output<T[k]>;
 };
-type TupleOutputTypeWithOptionals<T extends util.TupleItems> = T extends readonly [
-  ...infer Prefix extends SomeType[],
+type TupleOutputTypeAllOptionals<T extends readonly any[]> = {
+  -readonly [k in keyof T]?: core.output<T[k]>;
+};
+type TupleOutputTail1<T extends readonly any[], Acc extends any[] = []> = T extends readonly [
+  ...infer Prefix,
   infer Tail extends SomeType,
 ]
   ? Tail["_zod"]["optout"] extends "optional"
-    ? [...TupleOutputTypeWithOptionals<Prefix>, core.output<Tail>?]
+    ? TupleOutputTail1<Prefix, [core.output<Tail>?, ...Acc]>
+    : [...TupleOutputTypeNoOptionals<T>, ...Acc]
+  : Acc;
+type TupleOutputTail4<T extends readonly any[], Acc extends any[] = []> = T extends readonly [
+  ...infer Prefix,
+  infer A extends SomeType,
+  infer B extends SomeType,
+  infer C extends SomeType,
+  infer D extends SomeType,
+]
+  ? D["_zod"]["optout"] extends "optional"
+    ? C["_zod"]["optout"] extends "optional"
+      ? B["_zod"]["optout"] extends "optional"
+        ? A["_zod"]["optout"] extends "optional"
+          ? TupleOutputTail4<Prefix, [core.output<A>?, core.output<B>?, core.output<C>?, core.output<D>?, ...Acc]>
+          : [
+              ...TupleOutputTypeNoOptionals<Prefix>,
+              core.output<A>,
+              core.output<B>?,
+              core.output<C>?,
+              core.output<D>?,
+              ...Acc,
+            ]
+        : [
+            ...TupleOutputTypeNoOptionals<Prefix>,
+            core.output<A>,
+            core.output<B>,
+            core.output<C>?,
+            core.output<D>?,
+            ...Acc,
+          ]
+      : [...TupleOutputTypeNoOptionals<Prefix>, core.output<A>, core.output<B>, core.output<C>, core.output<D>?, ...Acc]
+    : [...TupleOutputTypeNoOptionals<T>, ...Acc]
+  : TupleOutputTail1<T, Acc>;
+type TupleOutputTypeWithOptionals<T extends util.TupleItems> = T extends readonly [
+  ...any[],
+  infer Tail extends SomeType,
+]
+  ? Tail["_zod"]["optout"] extends "optional"
+    ? T extends readonly [infer First extends SomeType, ...any[]]
+      ? First["_zod"]["optout"] extends "optional"
+        ? T extends readonly (infer Elem extends SomeType)[]
+          ? 0 extends 1 & Elem
+            ? TupleOutputTail1<T>
+            : [Elem["_zod"]["optout"]] extends ["optional"]
+              ? TupleOutputTypeAllOptionals<T>
+              : TupleOutputTail4<T>
+          : TupleOutputTail4<T>
+        : TupleOutputTail4<T>
+      : TupleOutputTail4<T>
     : TupleOutputTypeNoOptionals<T>
   : [];
 
