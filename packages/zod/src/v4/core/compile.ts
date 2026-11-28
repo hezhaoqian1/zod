@@ -69,6 +69,7 @@ export class ZodCompileUnsupportedError extends Error {
 
 interface CompileContext {
   constants: Map<string, unknown>;
+  constantNames: Map<unknown, string>;
   constantCounter: number;
   varCounter: number;
   /** Cleared when a construct can return INVALID for something the interpreter throws on, so `validate` keeps its fallback. */
@@ -249,6 +250,7 @@ export function compileFn<T extends SomeType>(schema: T, options?: CompileFnOpti
 
   const ctx: CompileContext = {
     constants: new Map(),
+    constantNames: new Map(),
     constantCounter: 0,
     varCounter: 0,
     definite: true,
@@ -290,12 +292,11 @@ export function compileFn<T extends SomeType>(schema: T, options?: CompileFnOpti
 }
 
 function addConstant(ctx: CompileContext, value: unknown): string {
-  // Check if we already have this constant
-  for (const [name, v] of ctx.constants) {
-    if (v === value) return name;
-  }
+  const existing = ctx.constantNames.get(value);
+  if (existing !== undefined) return existing;
   const name = `c${ctx.constantCounter++}`;
   ctx.constants.set(name, value);
+  ctx.constantNames.set(value, name);
   return name;
 }
 
@@ -362,8 +363,11 @@ function compileChild(
     if (!(err instanceof ZodCompileUnsupportedError) || !err.islandable) throw err;
     doc.content.length = contentLen;
     if (ctx.constants.size > constantCount) {
-      const trailing = Array.from(ctx.constants.keys()).slice(constantCount);
-      for (const k of trailing) ctx.constants.delete(k);
+      const trailing = Array.from(ctx.constants.entries()).slice(constantCount);
+      for (const [k, v] of trailing) {
+        ctx.constants.delete(k);
+        ctx.constantNames.delete(v);
+      }
     }
     ctx.constantCounter = constantCounter;
     ctx.varCounter = varCounter;
@@ -1094,7 +1098,7 @@ function generateCheck(
       typeAccessor = generateIntersectionCheck(doc, ctx, schema, accessor);
       break;
     case "record":
-      typeAccessor = generateRecordCheck(doc, ctx, schema, accessor);
+      typeAccessor = generateRecordCheck(doc, ctx, schema, accessor, buildsValue);
       break;
     case "map":
       typeAccessor = generateMapCheck(doc, ctx, schema, accessor);
@@ -2003,82 +2007,113 @@ function generateIntersectionCheck(doc: Doc, ctx: CompileContext, schema: SomeTy
   return `${mergedVar}.data`;
 }
 
-function generateRecordCheck(doc: Doc, ctx: CompileContext, schema: SomeType, accessor: string): string {
+function generateRecordCheck(
+  doc: Doc,
+  ctx: CompileContext,
+  schema: SomeType,
+  accessor: string,
+  buildsValue = true
+): string | null {
   const def = schema._zod.def as unknown as { keyType: SomeType; valueType: SomeType };
 
-  // Use util.isPlainObject (rejects Date, Map, Set, class instances, etc.) to match runtime behavior. Hoisted call instead of inline so this stays a single source of truth with the runtime parser.
+  // use util.isPlainObject to reject Date, Map, Set, and class instances identically to runtime
   const isPlainObjectConst = addConstant(ctx, util.isPlainObject);
   doc.write(`if (!${isPlainObjectConst}(${accessor})) return INVALID;`);
 
-  const outputVar = newVar(ctx);
+  const outputVar = buildsValue ? newVar(ctx) : null;
   const kVar = newVar(ctx);
   const valVar = newVar(ctx);
 
-  doc.write(`const ${outputVar} = {};`);
+  if (outputVar) doc.write(`const ${outputVar} = {};`);
 
-  // Exhaustive record. The runtime gates this on `values && !def.partial`, since z.partialRecord keeps its value set but makes every key optional; a loose record passes unrecognized keys through, which the per-key scan cannot express.
+  // exhaustive record gated on `values && !def.partial` to match runtime
   const recordDef = def as unknown as { mode?: string; partial?: boolean };
+  const isLoose = recordDef.mode === "loose";
   const keyValues = recordDef.partial ? undefined : (def.keyType._zod as unknown as { values?: Set<unknown> }).values;
   if (keyValues) {
+    const rawKeys: Array<string | number | symbol> = [];
     const inputKeys: Array<string | symbol> = [];
+    let keysMatch = true;
     for (const key of keyValues) {
       if (!(typeof key === "string" || typeof key === "number" || typeof key === "symbol")) {
         throw new ZodCompileUnsupportedError(`record key value ${String(key)}`);
       }
-
       const inputKey = typeof key === "number" ? key.toString() : key;
       if (inputKey === "__proto__") {
-        // `out["__proto__"] = v` would hit the prototype setter on the output.
+        // out["__proto__"] = v would hit the prototype setter on the output
         throw new ZodCompileUnsupportedError('record key "__proto__"');
       }
+      rawKeys.push(key);
       inputKeys.push(inputKey);
-
-      const keyConst = addConstant(ctx, key);
-      const outKey = generateCheck(doc, ctx, def.keyType, keyConst);
-      // Read the property once. Passing the raw expression let compileChild validate one read while the output write performed a second, so a getter could hand back a value nothing had checked.
-      const valueVar = newVar(ctx);
-      doc.write(`const ${valueVar} = ${accessor}[${literalPropertyKey(ctx, inputKey)}];`);
-      const valOutput = compileChild(doc, ctx, def.valueType, valueVar);
-      if (outKey === keyConst) {
-        doc.write(`${outputVar}[${outKey}] = ${valOutput};`);
-      } else {
-        // a transformed key can come out as __proto__, as the runtime skips it
-        const outKeyVar = newVar(ctx);
-        doc.write(`const ${outKeyVar} = ${addConstant(ctx, util.toPropertyKey)}(${outKey});`);
-        doc.write(`if (${outKeyVar} !== "__proto__") ${outputVar}[${outKeyVar}] = ${valOutput};`);
-      }
+      if (typeof key === "number") keysMatch = false;
     }
 
-    // `mode: "loose"` changes only what happens to unrecognized keys, so it belongs here rather than the per-present-key scan. Passing them through matches the runtime, which skips `__proto__`.
-    const knownKeysConst = addConstant(ctx, new Set(inputKeys));
-    doc.write(`for (const ${kVar} in ${accessor}) {`);
-    doc.indented((d) => {
-      d.write(`if (${knownKeysConst}.has(${kVar})) continue;`);
-      if (recordDef.mode === "loose") {
-        d.write(`if (${kVar} !== "__proto__") ${outputVar}[${kVar}] = ${accessor}[${kVar}];`);
+    const emitEntry = (d: Doc, rawExpr: string, inKeyExpr: string) => {
+      const outKey = generateCheck(d, ctx, def.keyType, rawExpr, true);
+      const emitValue = (target: Doc, targetKey: string) => {
+        // read property once so a getter cannot return a different unchecked value
+        const valueVar = newVar(ctx);
+        target.write(`const ${valueVar} = ${accessor}[${inKeyExpr}];`);
+        const valOutput = compileChild(target, ctx, def.valueType, valueVar, buildsValue);
+        if (outputVar && valOutput !== null) target.write(`${outputVar}[${targetKey}] = ${valOutput};`);
+      };
+      if (outKey !== rawExpr) {
+        // a transformed key can come out as __proto__, which runtime skips before reading value
+        const outKeyVar = newVar(ctx);
+        d.write(`const ${outKeyVar} = ${addConstant(ctx, util.toPropertyKey)}(${outKey});`);
+        d.write(`if (${outKeyVar} !== "__proto__") {`);
+        d.indented((d2) => emitValue(d2, outKeyVar));
+        d.write(`}`);
       } else {
-        d.write(`return INVALID;`);
+        emitValue(d, inKeyExpr);
       }
-    });
-    doc.write(`}`);
+    };
+
+    if (rawKeys.length > 0 && rawKeys.length <= 16) {
+      // unroll small key sets to preserve monomorphic literal property ICs
+      for (let i = 0; i < rawKeys.length; i++) {
+        const inputKey = inputKeys[i]!;
+        const inKeyExpr = typeof inputKey === "string" ? util.esc(inputKey) : addConstant(ctx, inputKey);
+        emitEntry(doc, addConstant(ctx, rawKeys[i]), inKeyExpr);
+      }
+    } else if (rawKeys.length > 16) {
+      const rawKeysConst = addConstant(ctx, rawKeys);
+      const inputKeysConst = keysMatch ? rawKeysConst : addConstant(ctx, inputKeys);
+      const idxVar = newVar(ctx);
+      const rawKeyVar = newVar(ctx);
+      const inKeyVar = keysMatch ? rawKeyVar : newVar(ctx);
+      doc.write(`for (let ${idxVar} = 0; ${idxVar} < ${rawKeysConst}.length; ${idxVar}++) {`);
+      doc.indented((d) => {
+        d.write(`const ${rawKeyVar} = ${rawKeysConst}[${idxVar}];`);
+        if (!keysMatch) d.write(`const ${inKeyVar} = ${inputKeysConst}[${idxVar}];`);
+        emitEntry(d, rawKeyVar, inKeyVar);
+      });
+      doc.write(`}`);
+    }
+
+    // strict rejects unrecognized keys; loose passes them through only when building output
+    if (!isLoose || outputVar) {
+      const knownKeysConst = addConstant(ctx, new Set(inputKeys));
+      doc.write(`for (const ${kVar} in ${accessor}) {`);
+      doc.indented((d) => {
+        d.write(`if (${knownKeysConst}.has(${kVar})) continue;`);
+        if (isLoose) {
+          d.write(`if (${kVar} !== "__proto__") ${outputVar}[${kVar}] = ${accessor}[${kVar}];`);
+        } else {
+          d.write(`return INVALID;`);
+        }
+      });
+      doc.write(`}`);
+    }
     return outputVar;
   }
 
-  // The bare-string shortcut below only tests `typeof key === "string"`, so it
-  // is correct exclusively for a `z.string()` carrying nothing else. A string
-  // *format* lives on the def rather than in `checks` — `z.record(z.email(), …)`
-  // reads as a plain string here — and coercion rewrites the key, so both have
-  // to take the general path or the shortcut accepts keys the runtime rejects.
+  // bare-string shortcut applies only to plain z.string() with no format, coercion, or checks
   const keyDef = def.keyType._zod.def as { type: string; format?: string; coerce?: boolean; checks?: unknown[] };
   const keyIsBareString =
     keyDef.type === "string" && keyDef.format === undefined && !keyDef.coerce && (keyDef.checks?.length ?? 0) === 0;
   if (!keyIsBareString) {
-    // A key schema with no value set is a constraint every key must satisfy
-    // (`z.email()`, `z.string().min(3)`, `z.number()`, a template literal).
-    // The runtime runs it against each own enumerable key and writes the value
-    // under the key it produced, so compile it once and call it per key.
-    const isLoose = (def as { mode?: string }).mode === "loose";
-    // the key compiles in its own context, so carry its verdict out: a key schema that can answer INVALID undecidably makes this validator undecidable too
+    // key compiles in its own context so propagate definite/bails flags to parent
     const keyFn = compileFn(def.keyType);
     if (keyFn.definite === false) ctx.definite = false;
     if (keyFn.bails) ctx.bails = true;
@@ -2086,20 +2121,22 @@ function generateRecordCheck(doc: Doc, ctx: CompileContext, schema: SomeType, ac
     const numericConst = addConstant(ctx, regexes.number);
     const outKeyVar = newVar(ctx);
 
-    // the body runs once per string key and once per symbol key, since a key schema can accept symbols
+    // body runs for both string and symbol keys since keyType may accept symbols
     emitOwnKeys(doc, ctx, accessor, kVar, (d) => {
       d.write(`let ${outKeyVar} = ${keyFast}(${kVar});`);
-      // the numeric retry and the loose pass-through both read INVALID as a miss, which a bail-out is not
+      // numeric retry and loose pass-through read INVALID as a miss, which a bail-out is not
       if (!keyFn.bails) {
-        // Numeric-string retry, mirroring the runtime: a key the schema rejects as a string is tried again as a number, so z.record(z.number(), …) matches the numeric keys JavaScript stringified on the way in.
+        // retry numeric strings as numbers to mirror runtime numeric key support
         d.write(
           `if (${outKeyVar} === INVALID && typeof ${kVar} === "string" && ${numericConst}.test(${kVar})) ${outKeyVar} = ${keyFast}(Number(${kVar}));`
         );
       }
       if (isLoose && !keyFn.bails) {
-        // A loose record keeps a key its schema rejects, copying the value across unvalidated rather than failing the parse, except __proto__, which would replace the output prototype.
+        // loose record keeps non-matching keys unchanged except __proto__
         d.write(
-          `if (${outKeyVar} === INVALID) { if (${kVar} !== "__proto__") ${outputVar}[${kVar}] = ${accessor}[${kVar}]; continue; }`
+          outputVar
+            ? `if (${outKeyVar} === INVALID) { if (${kVar} !== "__proto__") ${outputVar}[${kVar}] = ${accessor}[${kVar}]; continue; }`
+            : `if (${outKeyVar} === INVALID) continue;`
         );
       } else {
         d.write(`if (${outKeyVar} === INVALID) return INVALID;`);
@@ -2109,16 +2146,16 @@ function generateRecordCheck(doc: Doc, ctx: CompileContext, schema: SomeType, ac
       );
       // never write an input __proto__, even renamed, nor a key normalized into __proto__
       d.write(`if (${kVar} === "__proto__" || ${outKeyVar} === "__proto__") continue;`);
-      // Read once: the raw expression would be evaluated again by the output write below, so an accessor could return an unvalidated second value.
+      // read once so an accessor cannot return an unvalidated second value
       const valueVar = newVar(ctx);
       d.write(`const ${valueVar} = ${accessor}[${kVar}];`);
-      const valOutput = compileChild(d, ctx, def.valueType, valueVar);
-      d.write(`${outputVar}[${outKeyVar}] = ${valOutput};`);
+      const valOutput = compileChild(d, ctx, def.valueType, valueVar, buildsValue);
+      if (outputVar && valOutput !== null) d.write(`${outputVar}[${outKeyVar}] = ${valOutput};`);
     });
     return outputVar;
   }
 
-  // Plain z.string() keys: every own enumerable string key's value is validated, and an own enumerable symbol key fails the string key schema, as it does in the runtime's Reflect.ownKeys walk.
+  // plain z.string() keys: strict rejects own enumerable symbols, loose passes them through unchanged
   emitOwnKeys(
     doc,
     ctx,
@@ -2127,29 +2164,29 @@ function generateRecordCheck(doc: Doc, ctx: CompileContext, schema: SomeType, ac
     (d) => {
       d.write(`if (${kVar} === "__proto__") continue;`);
       d.write(`const ${valVar} = ${accessor}[${kVar}];`);
-      const valOutput = compileChild(d, ctx, def.valueType, valVar);
-      d.write(`${outputVar}[${kVar}] = ${valOutput};`);
+      const valOutput = compileChild(d, ctx, def.valueType, valVar, buildsValue);
+      if (outputVar && valOutput !== null) d.write(`${outputVar}[${kVar}] = ${valOutput};`);
     },
-    `return INVALID;`
+    isLoose ? (outputVar ? `${outputVar}[${kVar}] = ${accessor}[${kVar}];` : null) : `return INVALID;`
   );
 
   return outputVar;
 }
 
-// Walks the own enumerable keys of a plain object in Reflect.ownKeys order — strings from getOwnPropertyNames, then symbols — instead of Reflect.ownKeys, whose accumulator made that walk 3–6x the cost of the loop it fed. Both snapshots are taken before any value is read and every key is rechecked with propertyIsEnumerable when visited, exactly the runtime's walk, so a getter that adds, deletes, hides or reveals a key mid-walk sees the runtime's verdict; for-in and Object.keys were no faster and each lost a case (for-in enumerates the prototype chain after the own keys, Object.keys drops a key that is non-enumerable at snapshot time). `body` is written once for the string loop and once for the symbol loop unless `onSymbol` replaces the latter.
+// walks own enumerable keys in Reflect.ownKeys order via getOwnPropertyNames + getOwnPropertySymbols; pass null onSymbol to skip symbols
 function emitOwnKeys(
   doc: Doc,
   ctx: CompileContext,
   accessor: string,
   kVar: string,
   body: (d: Doc) => void,
-  onSymbol?: string
+  onSymbol?: string | null
 ): void {
   const propIsEnumerableConst = addConstant(ctx, Object.prototype.propertyIsEnumerable);
-  const symsVar = newVar(ctx);
+  const symsVar = onSymbol === null ? null : newVar(ctx);
   const keysVar = newVar(ctx);
   const iVar = newVar(ctx);
-  doc.write(`const ${symsVar} = Object.getOwnPropertySymbols(${accessor});`);
+  if (symsVar) doc.write(`const ${symsVar} = Object.getOwnPropertySymbols(${accessor});`);
   doc.write(`const ${keysVar} = Object.getOwnPropertyNames(${accessor});`);
   doc.write(`for (let ${iVar} = 0; ${iVar} < ${keysVar}.length; ${iVar}++) {`);
   doc.indented((d) => {
@@ -2158,19 +2195,16 @@ function emitOwnKeys(
     body(d);
   });
   doc.write(`}`);
-  doc.write(`for (let ${iVar} = 0; ${iVar} < ${symsVar}.length; ${iVar}++) {`);
-  doc.indented((d) => {
-    d.write(`const ${kVar} = ${symsVar}[${iVar}];`);
-    d.write(`if (!${propIsEnumerableConst}.call(${accessor}, ${kVar})) continue;`);
-    if (onSymbol) d.write(onSymbol);
-    else body(d);
-  });
-  doc.write(`}`);
-}
-
-function literalPropertyKey(ctx: CompileContext, key: string | symbol): string {
-  if (typeof key === "string") return util.esc(key);
-  return addConstant(ctx, key);
+  if (symsVar) {
+    doc.write(`for (let ${iVar} = 0; ${iVar} < ${symsVar}.length; ${iVar}++) {`);
+    doc.indented((d) => {
+      d.write(`const ${kVar} = ${symsVar}[${iVar}];`);
+      d.write(`if (!${propIsEnumerableConst}.call(${accessor}, ${kVar})) continue;`);
+      if (typeof onSymbol === "string") d.write(onSymbol);
+      else body(d);
+    });
+    doc.write(`}`);
+  }
 }
 
 function generateMapCheck(doc: Doc, ctx: CompileContext, schema: SomeType, accessor: string): string {

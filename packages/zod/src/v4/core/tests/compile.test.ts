@@ -2168,3 +2168,84 @@ test("compiled tuple gates rest maxLength, supports assert-only validate, and tr
   expect(assertRest.safeParse(sparse).success).toBe(false);
   expect(z.validate(assertRest, sparse)).toBe(false);
 });
+
+test("compiled record preserves loose symbol keys, skips output in assertOnly, and compiles large exhaustive enums in O(K)", () => {
+  // looseRecord(z.string(), ...) must keep enumerable symbols in parse, union, and validate
+  const sym = Symbol("keep");
+  const hidden = Symbol("hidden");
+  const looseRec = z.looseRecord(z.string(), z.number());
+  const compiledLoose = compile(looseRec, { strict: true });
+  const input: Record<PropertyKey, unknown> = { a: 1, [sym]: "x" };
+  Object.defineProperty(input, hidden, { value: "skip", enumerable: false });
+
+  const parsed = compiledLoose.parse(input) as Record<PropertyKey, unknown>;
+  expect(parsed).toEqual({ a: 1, [sym]: "x" });
+  expect(hidden in parsed).toBe(false);
+  expect(z.validate(compiledLoose, input)).toBe(true);
+  // inside a union, looseRecord must not bail to a later branch that strips [sym]
+  const unionRec = compile(z.union([looseRec, z.object({ a: z.any() })]), { strict: true });
+  expect((unionRec.parse(input) as Record<PropertyKey, unknown>)[sym]).toBe("x");
+
+  // assertOnly skips output allocation and skips symbol scan on loose string records
+  const looseAssertCode = compileFn(looseRec, { assertOnly: true, debug: true }).code!;
+  expect(looseAssertCode).not.toMatch(/= \{\}|getOwnPropertySymbols/);
+  const strictStrRec = compile(z.record(z.string(), z.number()), { strict: true });
+  expect(compileFn(z.record(z.string(), z.number()), { assertOnly: true, debug: true }).code).not.toMatch(/= \{\}/);
+  expect(z.validate(strictStrRec, { a: 1, [sym]: 2 })).toBe(false);
+  expect(compileFn(z.record(z.number(), z.number()), { assertOnly: true, debug: true }).code).not.toMatch(/= \{\}/);
+  const looseNumRec = compile(z.looseRecord(z.number(), z.number()), { strict: true });
+  expect(z.validate(looseNumRec, { 1: 10, extra: "ok" })).toBe(true);
+  expect(z.validate(looseNumRec, { 1: "bad", extra: "ok" })).toBe(false);
+  expect(compileFn(z.record(z.enum(["a", "b"]), z.number()), { assertOnly: true, debug: true }).code).not.toMatch(
+    /= \{\}/
+  );
+  const looseEnumRec = compile(z.looseRecord(z.enum(["a", "b"]), z.number()), { strict: true });
+  expect(z.validate(looseEnumRec, { a: 1, b: 2, extra: "ok" })).toBe(true);
+  expect(z.validate(looseEnumRec, { a: 1, b: "bad", extra: "ok" })).toBe(false);
+
+  // exhaustive key transformed to __proto__ skips property read and valueType
+  let protoReads = 0;
+  const protoKeyRec = compile(
+    z.record(
+      z.enum(["a", "b"]).transform((k) => (k === "a" ? "__proto__" : k)),
+      z.number()
+    ),
+    { strict: true }
+  );
+  const protoInput = {
+    get a() {
+      protoReads++;
+      return "not-a-number";
+    },
+    b: 2,
+  };
+  expect(protoKeyRec.parse(protoInput)).toEqual({ b: 2 });
+  expect(z.validate(protoKeyRec, protoInput)).toBe(true);
+  expect(protoReads).toBe(0);
+
+  // large exhaustive enum compiles in O(K) with O(1) loop code instead of unrolling K copies
+  const bigKeys = Array.from({ length: 2000 }, (_, i) => `k${i}`) as [string, ...string[]];
+  const bigEnumRec = z.record(z.enum(bigKeys), z.number());
+  const bigCode = compileFn(bigEnumRec, { debug: true }).code!;
+  expect(bigCode.length).toBeLessThan(2000);
+  const compiledBig = compile(bigEnumRec, { strict: true });
+  const bigInput = Object.fromEntries(bigKeys.map((k, i) => [k, i]));
+  expect(compiledBig.parse(bigInput).k1999).toBe(1999);
+  expect(z.validate(compiledBig, bigInput)).toBe(true);
+  expect(z.validate(compiledBig, { ...bigInput, extra: 1 })).toBe(false);
+
+  // numeric literal exhaustive record with islanded valueType (!keysMatch)
+  const numLit = compile(z.record(z.literal([1, 2]), z.coerce.number()), { strict: true });
+  expect(numLit.parse({ 1: "10", 2: "20" })).toEqual({ 1: 10, 2: 20 });
+  expect(z.validate(numLit, { 1: "10", 2: "20" })).toBe(true);
+
+  // union child compiles via generateCheck so failure rolls back hoisted regexes.email before sibling b reuses it
+  const islandSibling = compile(
+    z.object({
+      a: z.union([z.string().email(), z.coerce.number()]),
+      b: z.string().email(),
+    }),
+    { strict: true }
+  );
+  expect(islandSibling.parse({ a: "3", b: "c@d.com" })).toEqual({ a: 3, b: "c@d.com" });
+});
