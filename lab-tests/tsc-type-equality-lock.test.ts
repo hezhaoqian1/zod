@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type * as zm from "zod/mini";
+import * as zm from "zod/mini";
 import * as z from "zod/v4";
 import {
   AppRouter,
@@ -856,6 +856,142 @@ type _LockBug1ExtendAndShape = [
   Expect<Equal<OptionalLooseInput, { a?: unknown; b: number }>>,
 ];
 
+// 11. PR 5c single-pass WriteableExtend and FlatPick locks
+const ChainedRecordExtended = z
+  .object(DynamicRecordShape)
+  .extend({ a: z.string(), b: z.boolean() })
+  .extend({ a: z.number() });
+const ConstExtended = z.object({ a: z.string() }).extend({ b: z.number() } as const);
+const ConstSafeExtended = z.object({ a: z.string() }).safeExtend({ a: z.literal("ok"), b: z.number() } as const);
+
+type ReadonlyOptShape = { readonly a: z.ZodString; b?: z.ZodNumber; readonly c?: z.ZodBoolean };
+const ReadonlyOptObj = z.object({
+  a: z.string(),
+  b: z.number(),
+  c: z.boolean(),
+}) as unknown as z.ZodObject<ReadonlyOptShape>;
+const ReadonlyOptPicked = ReadonlyOptObj.pick({ a: true, b: true });
+const ReadonlyOptOmitted = ReadonlyOptObj.omit({ c: true });
+
+type MiniReadonlyOptShape = { readonly a: zm.ZodMiniString; b?: zm.ZodMiniNumber; readonly c?: zm.ZodMiniBoolean };
+const MiniReadonlyOptObj = zm.object({
+  a: zm.string(),
+  b: zm.number(),
+  c: zm.boolean(),
+}) as unknown as zm.ZodMiniObject<MiniReadonlyOptShape>;
+const MiniReadonlyOptPicked = zm.pick(MiniReadonlyOptObj, { a: true, b: true });
+const MiniReadonlyOptOmitted = zm.omit(MiniReadonlyOptObj, { c: true });
+
+const ClassicRecordWithAShape: Record<string, z.ZodString> = { a: z.string(), x: z.string() };
+const MiniRecordWithAShape: Record<string, zm.ZodMiniString> = { a: zm.string(), x: zm.string() };
+const ClassicRecordPicked = z.object(ClassicRecordWithAShape).pick({ a: true });
+const MiniRecordPicked = zm.pick(zm.object(MiniRecordWithAShape), { a: true });
+
+enum NumericLockEnum {
+  Zero = 0,
+  One = 1,
+  Two = 2,
+}
+const NumericEnumExtracted = z.enum(NumericLockEnum).extract(["Zero", "One"]);
+const NumericEnumExcluded = z.enum(NumericLockEnum).exclude(["Two"]);
+
+const GenericEnumLike: z.core.util.EnumLike = { a: "a", b: 2 };
+const EnumLikeExtracted = z.enum(GenericEnumLike).extract(["a"]);
+const EnumLikeExcluded = z.enum(GenericEnumLike).exclude(["b"]);
+
+const MiniOptRecordShape: Record<string, zm.ZodMiniOptional<zm.ZodMiniString>> = { a: zm.optional(zm.string()) };
+const MiniOptRecordRequired = zm.required(zm.object(MiniOptRecordShape), { a: true });
+
+function wrapIn<T extends z.core.$ZodType>(schema: T): z.ZodType<z.input<T>, z.input<T>> {
+  return z.input(schema);
+}
+function wrapOut<T extends z.core.$ZodType>(schema: T): z.ZodType<z.output<T>, z.output<T>> {
+  return z.output(schema);
+}
+function miniWrapIn<T extends z.core.$ZodType>(schema: T): zm.ZodMiniType<zm.input<T>, zm.input<T>> {
+  return zm.input(schema);
+}
+function miniWrapOut<T extends z.core.$ZodType>(schema: T): zm.ZodMiniType<zm.output<T>, zm.output<T>> {
+  return zm.output(schema);
+}
+
+const StrNumCodec = z.codec(z.string(), z.number(), { decode: Number, encode: String });
+const WrappedIn = wrapIn(StrNumCodec);
+const WrappedOut = wrapOut(StrNumCodec);
+const MiniWrappedIn = miniWrapIn(StrNumCodec);
+const MiniWrappedOut = miniWrapOut(StrNumCodec);
+
+type UnionConfigObjectOut = z.core.$InferObjectOutput<{ a: z.ZodString }, (z.core.$strip | z.core.$loose)["out"]>;
+type UnionConfigObjectInfer = z.infer<z.ZodObject<{ a: z.ZodString }, z.core.$strip | z.core.$loose>>;
+
+const ContextualPipeTransform = z.string().pipe(z.transform((v) => v.toUpperCase()));
+
+type _LockPR5cObjectAndEnum = [
+  Expect<
+    Equal<
+      z.core.util.Extend<{ readonly a: string }, { readonly b: number }>,
+      { readonly a: string; readonly b: number }
+    >
+  >,
+  Expect<
+    Equal<
+      z.core.util.Extend<{ readonly a: string; readonly c: boolean }, { readonly a: number }>,
+      { readonly c: boolean; readonly a: number }
+    >
+  >,
+  Expect<Equal<z.core.util.WriteableExtend<{ readonly a: string }, { readonly b: number }>, { a: string; b: number }>>,
+  Expect<
+    Equal<
+      z.core.util.WriteableExtend<{ readonly a: string; readonly c: boolean }, { readonly a: number }>,
+      { c: boolean; a: number }
+    >
+  >,
+  Expect<
+    Equal<
+      z.core.util.FlatPick<{ readonly a: string; b?: number; c: boolean }, "a" | "b">,
+      { readonly a: string; b?: number }
+    >
+  >,
+  Expect<Equal<z.core.util.ToEnum<"a" | "b">, { a: "a"; b: "b" }>>,
+  Expect<Equal<typeof ConstExtended.shape, { a: z.ZodString; b: z.ZodNumber }>>,
+  Expect<Equal<typeof ConstSafeExtended.shape, { a: z.ZodLiteral<"ok">; b: z.ZodNumber }>>,
+  Expect<Equal<(typeof ChainedRecordExtended.shape)[string], z.ZodString>>,
+  Expect<Equal<typeof ChainedRecordExtended.shape.a, z.ZodNumber>>,
+  Expect<Equal<typeof ChainedRecordExtended.shape.b, z.ZodBoolean>>,
+  Expect<Equal<typeof ReadonlyOptPicked.shape, { readonly a: z.ZodString; b?: z.ZodNumber }>>,
+  Expect<Equal<typeof ReadonlyOptOmitted.shape, { readonly a: z.ZodString; b?: z.ZodNumber }>>,
+  Expect<Equal<typeof MiniReadonlyOptPicked.shape, { readonly a: zm.ZodMiniString; b?: zm.ZodMiniNumber }>>,
+  Expect<Equal<typeof MiniReadonlyOptOmitted.shape, { readonly a: zm.ZodMiniString; b?: zm.ZodMiniNumber }>>,
+  Expect<Equal<typeof ClassicRecordPicked.shape, { a: z.ZodString }>>,
+  Expect<Equal<typeof MiniRecordPicked.shape, { a: zm.ZodMiniString }>>,
+  Expect<Equal<z.infer<typeof ClassicRecordPicked>, { a: string }>>,
+  Expect<Equal<zm.infer<typeof MiniRecordPicked>, { a: string }>>,
+  Expect<Equal<z.infer<typeof ClassicRecordPicked>, zm.infer<typeof MiniRecordPicked>>>,
+  Expect<
+    Equal<typeof NumericEnumExtracted.enum, { readonly Zero: NumericLockEnum.Zero; readonly One: NumericLockEnum.One }>
+  >,
+  Expect<
+    Equal<typeof NumericEnumExcluded.enum, { readonly Zero: NumericLockEnum.Zero; readonly One: NumericLockEnum.One }>
+  >,
+  Expect<Equal<z.infer<typeof NumericEnumExtracted>, NumericLockEnum.Zero | NumericLockEnum.One>>,
+  Expect<Equal<z.infer<typeof NumericEnumExcluded>, NumericLockEnum.Zero | NumericLockEnum.One>>,
+  Expect<Equal<typeof EnumLikeExtracted.enum, { a: z.core.util.EnumValue }>>,
+  Expect<Equal<typeof EnumLikeExtracted.enum, z.core.util.Flatten<Pick<z.core.util.EnumLike, "a">>>>,
+  Expect<Equal<typeof EnumLikeExcluded.enum, { readonly [x: string]: z.core.util.EnumValue }>>,
+  Expect<Equal<z.infer<typeof EnumLikeExtracted>, z.core.util.EnumValue>>,
+  Expect<Equal<z.infer<typeof EnumLikeExcluded>, z.core.util.EnumValue>>,
+  Expect<Equal<typeof MiniOptRecordRequired.shape.a, zm.ZodMiniNonOptional<zm.ZodMiniOptional<zm.ZodMiniString>>>>,
+  Expect<Equal<(typeof MiniOptRecordRequired.shape)[string], zm.ZodMiniOptional<zm.ZodMiniString>>>,
+  Expect<Equal<typeof WrappedIn, z.ZodType<string, string>>>,
+  Expect<Equal<typeof WrappedOut, z.ZodType<number, number>>>,
+  Expect<Equal<typeof MiniWrappedIn, zm.ZodMiniType<string, string>>>,
+  Expect<Equal<typeof MiniWrappedOut, zm.ZodMiniType<number, number>>>,
+  Expect<Equal<UnionConfigObjectOut, { a: string } | { [x: string]: unknown; a: string }>>,
+  Expect<Equal<UnionConfigObjectInfer, { a: string } | { [x: string]: unknown; a: string }>>,
+  Expect<Equal<z.input<typeof ContextualPipeTransform>, string>>,
+  Expect<Equal<z.output<typeof ContextualPipeTransform>, string>>,
+];
+
 type AllLocks = [
   _LockSanity,
   _LockCommon,
@@ -868,6 +1004,7 @@ type AllLocks = [
   _LockExtraModifiers,
   _LockRefineAndVariance,
   _LockBug1ExtendAndShape,
+  _LockPR5cObjectAndEnum,
 ];
 
 function retainTypeLocks(_locks?: AllLocks): boolean {
@@ -878,6 +1015,19 @@ describe("tsc exact type equality lock", () => {
   test("locked schemas load cleanly across all tsc-realworld modules", () => {
     expect(retainTypeLocks()).toBe(true);
     expect(DynamicRecordExtended.parse({ x: "ok", a: 1 })).toEqual({ x: "ok", a: 1 });
+    expect(ChainedRecordExtended.parse({ x: "ok", a: 1, b: true })).toEqual({ x: "ok", a: 1, b: true });
+    expect(ClassicRecordPicked.parse({ a: "ok" })).toEqual({ a: "ok" });
+    expect(MiniRecordPicked.parse({ a: "ok" })).toEqual({ a: "ok" });
+    expect(NumericEnumExtracted.parse(NumericLockEnum.Zero)).toBe(0);
+    expect(NumericEnumExcluded.parse(NumericLockEnum.One)).toBe(1);
+    expect(EnumLikeExtracted.parse("a")).toBe("a");
+    expect(EnumLikeExcluded.parse("a")).toBe("a");
+    expect(MiniOptRecordRequired.parse({ a: "ok" })).toEqual({ a: "ok" });
+    expect(WrappedIn.parse("42")).toBe("42");
+    expect(WrappedOut.parse(42)).toBe(42);
+    expect(MiniWrappedIn.parse("42")).toBe("42");
+    expect(MiniWrappedOut.parse(42)).toBe(42);
+    expect(ContextualPipeTransform.parse("abc")).toBe("ABC");
     expect(readWithId(WithIdOverridden.extended.parse({ name: "u", id: "id-1" }))).toBe("id-1");
     expect(MapWithSize.parse(new Map([["k", 1]]))).toBeInstanceOf(Map);
     expect(NarrowedUnion.parse("ok")).toBe("ok");

@@ -970,7 +970,7 @@ export function looseObject<T extends core.$ZodLooseShape>(
 export function extend<T extends ZodMiniObject, U extends core.$ZodLooseShape>(
   schema: T,
   shape: U
-): ZodMiniObject<util.Extend<T["shape"], util.Writeable<U>>, T["_zod"]["config"]> {
+): ZodMiniObject<util.WriteableExtend<T["shape"], U>, T["_zod"]["config"]> {
   return util.extend(schema, shape);
 }
 
@@ -988,7 +988,7 @@ export type SafeExtendShape<Base extends core.$ZodShape, Ext extends core.$ZodLo
 export function safeExtend<T extends ZodMiniObject, U extends core.$ZodLooseShape>(
   schema: T,
   shape: SafeExtendShape<T["shape"], U>
-): ZodMiniObject<util.Extend<T["shape"], util.Writeable<U>>, T["_zod"]["config"]> {
+): ZodMiniObject<util.WriteableExtend<T["shape"], U>, T["_zod"]["config"]> {
   return util.safeExtend(schema, shape as any);
 }
 
@@ -1007,7 +1007,7 @@ export function merge<T extends ZodMiniObject, U extends ZodMiniObject>(
 export function pick<T extends ZodMiniObject, M extends util.Mask<keyof T["shape"]>>(
   schema: T,
   mask: M & Record<Exclude<keyof M, keyof T["shape"]>, never>
-): ZodMiniObject<util.Flatten<Pick<T["shape"], keyof T["shape"] & keyof M>>, T["_zod"]["config"]> {
+): ZodMiniObject<util.FlatPick<T["shape"], keyof T["shape"] & keyof M>, T["_zod"]["config"]> {
   return util.pick(schema, mask as any);
 }
 
@@ -1017,7 +1017,7 @@ export function pick<T extends ZodMiniObject, M extends util.Mask<keyof T["shape
 export function omit<T extends ZodMiniObject, M extends util.Mask<keyof T["shape"]>>(
   schema: T,
   mask: M & Record<Exclude<keyof M, keyof T["shape"]>, never>
-): ZodMiniObject<util.Flatten<Omit<T["shape"], keyof M>>, T["_zod"]["config"]> {
+): ZodMiniObject<util.FlatPick<T["shape"], Exclude<keyof T["shape"], keyof M>>, T["_zod"]["config"]> {
   return util.omit(schema, mask);
 }
 

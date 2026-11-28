@@ -162,7 +162,8 @@ export type LoosePartial<T extends object> = InexactPartial<T> & {
   [k: string]: unknown;
 };
 export type Mask<Keys extends PropertyKey> = { [K in Keys]?: true };
-export type Writeable<T> = { -readonly [P in keyof T]: T[P] } & {};
+export type Writeable<T> = Identity<{ -readonly [P in keyof T]: T[P] }>;
+export type FlatPick<T, K extends keyof T> = Identity<{ [P in K]: T[P] }>;
 export type InexactPartial<T> = {
   [P in keyof T]?: T[P] | undefined;
 };
@@ -207,9 +208,15 @@ export type Extend<A extends SomeObject, B extends SomeObject> = Flatten<
     ? A & B
     : {
         [K in keyof A as K extends keyof B ? never : K]: A[K];
-      } & {
-        [K in keyof B]: B[K];
-      }
+      } & B
+>;
+export type WriteableExtend<A extends SomeObject, B extends SomeObject> = Writeable<
+  // fast path when there is no keys overlap
+  keyof A & keyof B extends never
+    ? A & B
+    : {
+        [K in keyof A as K extends keyof B ? never : K]: A[K];
+      } & B
 >;
 
 export type TupleItems = ReadonlyArray<schemas.SomeType>;
@@ -230,7 +237,7 @@ export type SchemaClass<T extends schemas.SomeType> = {
 };
 export type EnumValue = string | number; // | bigint | boolean | symbol;
 export type EnumLike = Readonly<Record<string, EnumValue>>;
-export type ToEnum<T extends EnumValue> = Flatten<{ [k in T]: k }>;
+export type ToEnum<T extends EnumValue> = Identity<{ [k in T]: k }>;
 export type KeysEnum<T extends object> = ToEnum<Exclude<keyof T, symbol>>;
 export type KeysArray<T extends object> = Flatten<(keyof T & string)[]>;
 export type Literal = string | number | bigint | boolean | null | undefined;

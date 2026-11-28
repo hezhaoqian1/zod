@@ -3,7 +3,7 @@
 - **Workspace**: `D:\oss-labs\zod`
 - **Branch**: `ai-lab/zod-perf-hardening` (from `main` @ `d40c329`, `zod@4.6.7`)
 - **Remote Push Target**: `github` (`https://github.com/hezhaoqian1/zod.git`), **never** `origin`, **never** `--no-verify`, **never** force-push.
-- **Heartbeat Task**: `f610c870-b28f-479c-aac5-a545efc3477e/task-1808` (`*/15 * * * *`, `IsDaemon: true`) — silent exit if no actionable work; update `HOURLY_BRIEF.md` only on commits, milestones, or new decisions.
+- **Heartbeat Task**: `f610c870-b28f-479c-aac5-a545efc3477e/task-1940` (`*/15 * * * *`, `IsDaemon: true`) — silent exit if no actionable work; update `HOURLY_BRIEF.md` only on commits, milestones, or new decisions.
 - **Subagent Model (2026-11-28 18:39 Directive)**: Ephemeral task-scoped subagents via `invoke_subagent` with `Model: "inherit"` — `DeepCoder` (implementation/tests/benchmarks) and `DeepInvestigator` (read-only research/profiling/pre-commit diff review requiring `VERDICT: APPROVE`). Do NOT reuse retired long-lived sessions.
 
 ---

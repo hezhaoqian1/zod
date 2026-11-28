@@ -1599,11 +1599,11 @@ export interface ZodObject<
   /** This is the default behavior. This method call is likely unnecessary. */
   strip(): ZodObject<Shape, core.$strip>;
 
-  extend<U extends core.$ZodLooseShape>(shape: U): ZodObject<util.Extend<Shape, util.Writeable<U>>, Config>;
+  extend<U extends core.$ZodLooseShape>(shape: U): ZodObject<util.WriteableExtend<Shape, U>, Config>;
 
   safeExtend<U extends core.$ZodLooseShape>(
     shape: SafeExtendShape<Shape, U> & Partial<Record<keyof Shape, core.SomeType>>
-  ): ZodObject<util.Extend<Shape, util.Writeable<U>>, Config>;
+  ): ZodObject<util.WriteableExtend<Shape, U>, Config>;
 
   /**
    * @deprecated Use [`A.extend(B.shape)`](https://zod.dev/api?id=extend) instead.
@@ -1612,11 +1612,11 @@ export interface ZodObject<
 
   pick<M extends util.Mask<keyof Shape>>(
     mask: M & Record<Exclude<keyof M, keyof Shape>, never>
-  ): ZodObject<util.Flatten<Pick<Shape, Extract<keyof Shape, keyof M>>>, Config>;
+  ): ZodObject<util.FlatPick<Shape, keyof Shape & keyof M>, Config>;
 
   omit<M extends util.Mask<keyof Shape>>(
     mask: M & Record<Exclude<keyof M, keyof Shape>, never>
-  ): ZodObject<util.Flatten<Omit<Shape, Extract<keyof Shape, keyof M>>>, Config>;
+  ): ZodObject<util.FlatPick<Shape, Exclude<keyof Shape, keyof M>>, Config>;
 
   partial(): ZodObject<
     {
@@ -2102,11 +2102,11 @@ export interface ZodEnum<
   extract<const U extends readonly (keyof T)[]>(
     values: U,
     params?: string | core.$ZodEnumParams
-  ): ZodEnum<util.Flatten<Pick<T, U[number]>>>;
+  ): ZodEnum<util.FlatPick<T, U[number]>>;
   exclude<const U extends readonly (keyof T)[]>(
     values: U,
     params?: string | core.$ZodEnumParams
-  ): ZodEnum<util.Flatten<Omit<T, U[number]>>>;
+  ): ZodEnum<util.FlatPick<T, Exclude<keyof T, U[number]>>>;
 }
 export const ZodEnum: core.$constructor<ZodEnum> = /*@__PURE__*/ core.$constructor("ZodEnum", (inst, def) => {
   core.$ZodEnum.init(inst, def);
