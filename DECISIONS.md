@@ -110,3 +110,33 @@ Records all human maintainer guidance (highest priority) and architectural decis
 - **Why**: `Equal<z.infer<S>, Expected>` proves inferred value types didn't drift, but ~100 explicit `out` variance annotations change **schema-to-schema subtyping / assignability**.
 - **Mandatory Lock (`lab-tests/tsc-variance-assignability-lock.test.ts`)**: Must lock (1) positive assignability across `ZodType` / all wrappers / `ZodError` / `ZodSafeParseResult` / `zod/mini`, (2) negative assignability via `// @ts-expect-error` (so loosening variance falsely triggers TS2578), and (3) real-world ecosystem signatures (generic helpers, tRPC procedure builder, react-hook-form `zodResolver`, Standard Schema V1).
 - **Procedure**: Verify **0 errors on unmodified `44b5e8a` FIRST**, commit & push the assignability lock BEFORE PR 5b, then verify PR 5b passes BOTH `@zod/source` and `--built` `.d.ts` lock suites and include dual-mode (`@zod/source` + `--built`) Instantiations & Check time deltas in PR 5b's commit message!
+
+---
+
+## 2026-11-28 03:52 — [HUMAN DIRECTIVE — ADD REAL VS CODE `tsserver` HOVER & AUTOCOMPLETE LATENCY METRICS]
+- **Why**: Developers experience Zod's TypeScript performance most acutely via VS Code hover (`quickinfo`) and autocomplete (`completionInfo`) latency rather than batch `tsc` runs alone.
+- **Requirement (`lab-benchmarks/tsc-realworld/tsserver-bench.ts`)**: Spawn real `tsserver` protocol over stdio against the heaviest `tsc-realworld` files (`api-router.ts`, `extend-depth.ts`, `events.ts`, `users.ts`, `common.ts`) in both `--built` and `@zod/source` modes, measuring real `quickinfo` (hover) and `completionInfo` (autocomplete) latency before and after optimization, and include those numbers directly in PR 5c / PR 5d commit messages!
+- **Next Optimization Queue**: PR 5c (object single-pass `pick`/`omit`/`Extend` + `$ZodObjectInternals` dedup + empty `Extra` + direct `["_zod"]["output"|"input"]`) → PR 5d (`ZodType.refine` `unknown extends R` default-constraint short-circuit eliminating 329ms `api-router` + 43.6ms `z.lazy` `refine` re-entry). Push after every commit!
+
+---
+
+## 2026-11-28 04:52 & 05:22 — [HUMAN RED-TEAM SPOT-CHECK + HOURLY STEERING DIRECTIVE]
+- **Outage Note**: API region blip (`FAILED_PRECONDITION 400`) paused execution from `04:16` to `05:41` (+08:00); resumed cleanly at `05:41` with all 3 persistent subagent slots intact.
+- **04:52 Mandatory Red-Team Audit & Fix-First Gate**:
+  1. Surface the 2 most critical recent diffs (`44b5e8a` `templateLiteral` NFA + `a0ef7c6` surgical `out` variance) with exact `Equal<A, B>` / variance lock coverage and benchmark deltas.
+  2. Dispatch `reviewer-agent` to audit ALL recent commits + PR 5c WIP and surface **≥3 real, reproducible bugs** with exact `file:line` (TS generic widening, `__proto__`/circular-ref/Symbol gaps, ReDoS, `issue.path`/code shifts, benchmark anti-DCE flaws).
+  3. **Pause new features** until those ≥3 real bugs have regression tests, complete fixes, fresh `reviewer-agent` `VERDICT: APPROVE`, and are pushed cleanly to `github`.
+- **05:22 Next-Hour Steering & Retention Gate**:
+  - **Hard Invariants**: Zero external dependencies, minimal bundle size (`≤ 0 B` bloat across all 8/8 classic + `zod/mini` fixtures), 100% `issue.path` & error structure compatibility.
+  - **Next-Hour Focus** (immediately after closing the ≥3 red-team bugs + PR 5c/5d with `tsserver` hover/autocomplete numbers):
+    1. Large Array / Deep Object / Discriminated Union hot-path allocation reduction & speedup (**≥10% verified speedup AND ≤ 0 B bundle growth** required to keep); AND/OR
+    2. Complex `transform`/`pipe`/`lazy` runtime-vs-static type consistency + JSON Schema round-trip tests & fixes.
+  - **GitHub Fork Push Discipline**: Push `ai-lab/zod-perf-hardening` to `github` (`hezhaoqian1/zod`) after every single commit via real `.husky/pre-push` (**never `--no-verify`, never force-push, never push to `origin`**).
+  - **Synced**: Broadcast to all 3 persistent subagents (`zod-core-agent`, `zod-fuzz-bench-agent`, `reviewer-agent`).
+
+---
+
+## 2026-11-28 18:39 — [HUMAN WORKFLOW UPDATE — 15-MIN SILENT HEARTBEAT + EPHEMERAL `DeepCoder`/`DeepInvestigator`]
+- **Heartbeat**: Replaced 5-minute cron with 15-minute daemon cron (`*/15 * * * *`, `task-1808`). On idle heartbeats with nothing actionable, end the turn silently with zero tool calls and zero progress repetition. Update `HOURLY_BRIEF.md` ONLY on commits, milestones, or new decisions.
+- **Ephemeral Task-Scoped Subagents**: Retired the 3 long-lived subagent sessions (progress archived in `MEMORY.md`). Spawn fresh task-scoped `DeepCoder` (implementation) and `DeepInvestigator` (read-only research & pre-commit diff review requiring `VERDICT: APPROVE`) with `Model: "inherit"` per task; fan out independent work in parallel.
+- **Immediate Queue**: Trim & land the completed Red-Team fixes (Bugs #2–#6 + approved `tsserver-bench.ts` + 283 type locks) → capture clean BEFORE-PR-5c `tsserver` hover/autocomplete + `tsc` baselines → fix Bug #1 & land PR 5c with full BEFORE/AFTER `tsc` + `tsserver` numbers → PR 5d (`ZodType.refine` + `pipe`) → push every commit to `github`.

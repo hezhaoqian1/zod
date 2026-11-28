@@ -767,7 +767,7 @@ for (let r = 0; r < WARM_ROUNDS; r++) {
 
 // warm retained heap per full API tree (pre-filled sink before baseline snapshot)
 const MEM_TREES = 8;
-const memSink: unknown[] = new Array(MEM_TREES).fill(null);
+const memSink: Array<ReturnType<typeof buildBackendApiCatalogue> | null> = new Array(MEM_TREES).fill(null);
 collectGc(6);
 const memBefore = process.memoryUsage().heapUsed;
 for (let i = 0; i < MEM_TREES; i++) {
@@ -775,7 +775,11 @@ for (let i = 0; i < MEM_TREES; i++) {
 }
 collectGc(6);
 const memAfter = process.memoryUsage().heapUsed;
-if (memSink.length !== MEM_TREES) throw new Error("unreachable");
+let memLiveness = 0;
+for (let i = 0; i < MEM_TREES; i++) {
+  memLiveness += memSink[i]!.schemas.length;
+}
+if (memLiveness === 0) throw new Error("unreachable");
 const warmRetainedBytesPerTree = Math.max(0, (memAfter - memBefore) / MEM_TREES);
 
 const sortNum = (arr: number[]) => [...arr].sort((a, b) => a - b);
@@ -816,7 +820,7 @@ const report = {
     runtimeResolvedFromSource,
     rounds: WARM_ROUNDS,
     coldRuns: COLD_RUNS,
-    sink: warmSink + coldSamples.reduce((a, b) => a + b.sink, 0),
+    sink: warmSink + memLiveness + coldSamples.reduce((a, b) => a + b.sink, 0),
   },
   cold: coldSummary,
   warm: warmSummary,

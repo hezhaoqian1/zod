@@ -417,7 +417,74 @@ type _EcosystemLocks = [
   >,
 ];
 
-function retainLocks(_locks?: _EcosystemLocks): boolean {
+// 4. PR 5d locks: ZodType.refine() type-guard narrowing and ZodType.pipe() concrete + generic targets
+function refineUnconstrained<T>(s: z.ZodType, g: (x: unknown) => x is T) {
+  return s.refine(g);
+}
+function refineConstrained<T extends string>(s: z.ZodString, g: (x: string) => x is T) {
+  return s.refine(g);
+}
+function pipeGenericStr<T extends z.core.$ZodType<any, string>>(target: T) {
+  return z.string().pipe(target);
+}
+
+const RefineAnyGuard = z.string().refine((_x: unknown): _x is any => true);
+const RefineUnknownGuard = z.string().refine((_x: unknown): _x is unknown => true);
+const RefineBoolThis = z.string().refine((x) => x.length > 0);
+const unionGuard = ((x: string) => x === "a") as ((x: string) => x is "a") | ((x: string) => x is "b");
+const RefineUnionGuards = z.string().refine(unionGuard);
+const LazyRefineBool = z.lazy(() => z.string()).refine((x) => x.length > 0);
+const LazyRefineGuard = z
+  .lazy(() => z.union([z.string(), z.number()]))
+  .refine((x): x is string => typeof x === "string");
+const PipeConcreteSame = z.string().pipe(z.string().min(1));
+const PipeConcreteTransform = z
+  .string()
+  .transform((s) => s.length)
+  .pipe(z.number().int());
+const PipeGenericResult = pipeGenericStr(z.string().transform((s) => s.length));
+
+function _checkPR5dRefineAndPipe(): void {
+  const _preservesMin: z.ZodString = refineConstrained(z.string(), (x): x is "a" => x === "a").min(1);
+  const _boolMin: z.ZodString = RefineBoolThis.min(1);
+  const _unkMin: z.ZodString = RefineUnknownGuard.min(1);
+
+  // @ts-expect-error refine callback parameter mismatch
+  z.string().refine((x: number) => x > 0);
+  // @ts-expect-error refine predicate target incompatible with string
+  z.string().refine((x): x is number => typeof x === "number");
+  // @ts-expect-error pipe target input mismatch (number cannot accept string)
+  z.string().pipe(z.number());
+  // @ts-expect-error generic pipe target constraint rejects ZodNumber
+  pipeGenericStr(z.number());
+
+  void [_preservesMin, _boolMin, _unkMin];
+}
+
+type _PR5dLocks = [
+  Expect<Equal<z.output<ReturnType<typeof refineUnconstrained<number>>>, number>>,
+  Expect<Equal<z.input<ReturnType<typeof refineUnconstrained<number>>>, unknown>>,
+  Expect<Equal<z.output<ReturnType<typeof refineConstrained<"a" | "b">>>, "a" | "b">>,
+  Expect<Equal<z.input<ReturnType<typeof refineConstrained<"a" | "b">>>, string>>,
+  Expect<Equal<z.output<typeof RefineAnyGuard>, any>>,
+  Expect<Equal<z.input<typeof RefineAnyGuard>, string>>,
+  Expect<Equal<z.output<typeof RefineUnknownGuard>, string>>,
+  Expect<Equal<z.input<typeof RefineUnknownGuard>, string>>,
+  Expect<Equal<typeof RefineBoolThis, z.ZodString>>,
+  Expect<Equal<z.output<typeof RefineUnionGuards>, "a" | "b">>,
+  Expect<Equal<z.input<typeof RefineUnionGuards>, string>>,
+  Expect<Equal<typeof LazyRefineBool, z.ZodLazy<z.ZodString>>>,
+  Expect<Equal<z.output<typeof LazyRefineGuard>, string>>,
+  Expect<Equal<z.input<typeof LazyRefineGuard>, string | number>>,
+  Expect<Equal<z.input<typeof PipeConcreteSame>, string>>,
+  Expect<Equal<z.output<typeof PipeConcreteSame>, string>>,
+  Expect<Equal<z.input<typeof PipeConcreteTransform>, string>>,
+  Expect<Equal<z.output<typeof PipeConcreteTransform>, number>>,
+  Expect<Equal<z.input<typeof PipeGenericResult>, string>>,
+  Expect<Equal<z.output<typeof PipeGenericResult>, number>>,
+];
+
+function retainLocks(_locks?: [_EcosystemLocks, _PR5dLocks]): boolean {
   return _locks === undefined;
 }
 
@@ -427,6 +494,15 @@ describe("tsc variance and assignability lock", () => {
     expect(typeof _checkPositiveAssignability).toBe("function");
     expect(typeof _checkNegativeAssignability).toBe("function");
     expect(typeof _checkEcosystemNegatives).toBe("function");
+    expect(typeof _checkPR5dRefineAndPipe).toBe("function");
+    expect(RefineAnyGuard.parse("x")).toBe("x");
+    expect(RefineUnknownGuard.parse("x")).toBe("x");
+    expect(RefineUnionGuards.parse("a")).toBe("a");
+    expect(LazyRefineBool.parse("ok")).toBe("ok");
+    expect(LazyRefineGuard.parse("ok")).toBe("ok");
+    expect(PipeConcreteSame.parse("ok")).toBe("ok");
+    expect(PipeConcreteTransform.parse("abc")).toBe(3);
+    expect(PipeGenericResult.parse("abc")).toBe(3);
 
     expect(parseWith(ExtendedUser, { id: "u1" })).toEqual({ id: "u1", count: 1 });
     expect(acceptExtended({ id: "u1" })).toEqual({ id: "u1", count: 1 });

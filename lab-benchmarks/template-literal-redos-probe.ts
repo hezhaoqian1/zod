@@ -40,6 +40,7 @@ function readNumberFlag(flag: string, fallback: number): number {
 
 const POLY_N = readNumberFlag("--n", 400);
 const EXP_N = readNumberFlag("--exp-n", 22);
+const ROUNDS = readNumberFlag("--rounds", 3);
 
 const zodResolved = import.meta.resolve("zod");
 const runtimeResolvedFromSource = /\/packages\/zod\/src\/.+\.ts$/.test(zodResolved.replace(/\\/g, "/"));
@@ -171,17 +172,27 @@ const PROBES: readonly ProbeCase[] = [
   },
 ];
 
-function timeReject(schema: z.ZodTemplateLiteral<string>, input: string, label: string): number {
-  // warmup on tiny failing string so JIT compiles the parse path before measuring adversarial input
-  const warm = schema.safeParse("?");
-  if (warm.success) throw new Error(`Expected warmup rejection on ${label}`);
+function median(nums: number[]): number {
+  const sorted = [...nums].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+}
+
+function warmupReject(schema: z.ZodTemplateLiteral<string>, warmInputs: string[], label: string): void {
+  for (const sample of warmInputs) {
+    const warm = schema.safeParse(sample);
+    if (warm.success) throw new Error(`Expected warmup rejection on ${label}`);
+  }
+}
+
+function timeRejectOnce(schema: z.ZodTemplateLiteral<string>, input: string, label: string): number {
   const t0 = process.hrtime.bigint();
   const res = schema.safeParse(input);
   const elapsedMs = Number(process.hrtime.bigint() - t0) / 1e6;
   if (res.success !== false) {
     throw new Error(`Expected rejection on adversarial input for ${label}`);
   }
-  return Number(elapsedMs.toFixed(3));
+  return elapsedMs;
 }
 
 const results: ProbeResult[] = [];
@@ -190,9 +201,26 @@ for (const probe of PROBES) {
   const schema = probe.buildSchema(len);
   const compiled = z.compile(schema, { strict: true });
   const input = probe.buildInput(len);
+  const warmInputs = ["?", probe.buildInput(Math.min(len, 12))];
 
-  const runtimeMs = timeReject(schema, input, `${probe.name}:runtime`);
-  const compiledMs = timeReject(compiled, input, `${probe.name}:compiled`);
+  // warm both runtime and compiled paths before timing to avoid cold-first bias
+  warmupReject(schema, warmInputs, `${probe.name}:runtime`);
+  warmupReject(compiled, warmInputs, `${probe.name}:compiled`);
+
+  const rtSamples: number[] = [];
+  const cmpSamples: number[] = [];
+  for (let r = 0; r < ROUNDS; r++) {
+    if (r % 2 === 0) {
+      rtSamples.push(timeRejectOnce(schema, input, `${probe.name}:runtime`));
+      cmpSamples.push(timeRejectOnce(compiled, input, `${probe.name}:compiled`));
+    } else {
+      cmpSamples.push(timeRejectOnce(compiled, input, `${probe.name}:compiled`));
+      rtSamples.push(timeRejectOnce(schema, input, `${probe.name}:runtime`));
+    }
+  }
+
+  const runtimeMs = Number(median(rtSamples).toFixed(3));
+  const compiledMs = Number(median(cmpSamples).toFixed(3));
 
   results.push({
     id: probe.id,
@@ -218,6 +246,7 @@ const report = {
     runtimeResolvedFromSource,
     polyN: POLY_N,
     expN: EXP_N,
+    rounds: ROUNDS,
     probeCount: results.length,
     maxRuntimeMs,
     maxCompiledMs,
@@ -231,7 +260,7 @@ if (jsonMode) {
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 } else {
   console.log(
-    `Zod v4 templateLiteral ReDoS Probe (17 classes) | node=${report.meta.node} | source=${runtimeResolvedFromSource} | polyN=${POLY_N} | expN=${EXP_N}\n`
+    `Zod v4 templateLiteral ReDoS Probe (17 classes) | node=${report.meta.node} | source=${runtimeResolvedFromSource} | polyN=${POLY_N} | expN=${EXP_N} | rounds=${ROUNDS}\n`
   );
   const w = Math.max(22, ...results.map((r) => r.name.length));
   const head = [

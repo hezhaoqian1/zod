@@ -823,6 +823,39 @@ type _LockRefineAndVariance = [
   >,
 ];
 
+// 10. Bug #1 locks: dynamic Record shape .extend(), generic z.ZodObject<S>.extend(), instanceof.properties(), optional $ZodLooseShape
+const DynamicRecordShape: Record<string, z.ZodString> = { x: z.string() };
+const DynamicRecordExtended = z.object(DynamicRecordShape).extend({ a: z.number() });
+
+function withId<S extends z.ZodRawShape>(schema: z.ZodObject<S>) {
+  const extended = schema.extend({ id: z.string() });
+  const idSchema: z.ZodString = extended.shape.id;
+  return { extended, idSchema };
+}
+const WithIdAdded = withId(z.object({ name: z.string() }));
+const WithIdOverridden = withId(z.object({ name: z.string(), id: z.number() }));
+const readWithId = (v: z.infer<typeof WithIdOverridden.extended>): string => v.id;
+const MapWithSize = z.instanceof(Map).properties({ size: z.number() });
+
+type OptionalLooseShape = { a?: z.ZodString; b: z.ZodNumber };
+type OptionalLooseOutput = z.core.$InferObjectOutput<OptionalLooseShape, {}>;
+type OptionalLooseInput = z.core.$InferObjectInput<OptionalLooseShape, {}>;
+
+type _LockBug1ExtendAndShape = [
+  Expect<Equal<(typeof DynamicRecordExtended.shape)[string], z.ZodString>>,
+  Expect<Equal<typeof DynamicRecordExtended.shape.a, z.ZodNumber>>,
+  Expect<Equal<z.infer<typeof DynamicRecordExtended>, { [x: string]: string }>>,
+  Expect<Equal<z.input<typeof DynamicRecordExtended>, { [x: string]: string }>>,
+  Expect<Equal<z.infer<typeof WithIdAdded.extended>, { name: string; id: string }>>,
+  Expect<Equal<z.infer<typeof WithIdOverridden.extended>, { name: string; id: string }>>,
+  Expect<Equal<typeof WithIdOverridden.extended.shape.id, z.ZodString>>,
+  Expect<Equal<ReturnType<typeof readWithId>, string>>,
+  Expect<Equal<z.infer<typeof MapWithSize>, Map<unknown, unknown> & { size: number }>>,
+  Expect<Equal<z.input<typeof MapWithSize>, Map<unknown, unknown> & { size: number }>>,
+  Expect<Equal<OptionalLooseOutput, { a?: unknown; b: number }>>,
+  Expect<Equal<OptionalLooseInput, { a?: unknown; b: number }>>,
+];
+
 type AllLocks = [
   _LockSanity,
   _LockCommon,
@@ -834,6 +867,7 @@ type AllLocks = [
   _LockExtendDepth,
   _LockExtraModifiers,
   _LockRefineAndVariance,
+  _LockBug1ExtendAndShape,
 ];
 
 function retainTypeLocks(_locks?: AllLocks): boolean {
@@ -843,6 +877,9 @@ function retainTypeLocks(_locks?: AllLocks): boolean {
 describe("tsc exact type equality lock", () => {
   test("locked schemas load cleanly across all tsc-realworld modules", () => {
     expect(retainTypeLocks()).toBe(true);
+    expect(DynamicRecordExtended.parse({ x: "ok", a: 1 })).toEqual({ x: "ok", a: 1 });
+    expect(readWithId(WithIdOverridden.extended.parse({ name: "u", id: "id-1" }))).toBe("id-1");
+    expect(MapWithSize.parse(new Map([["k", 1]]))).toBeInstanceOf(Map);
     expect(NarrowedUnion.parse("ok")).toBe("ok");
     expect(NarrowedUnknown.parse({ id: "x" })).toEqual({ id: "x" });
     expect(RefinedStrChained.parse("ok")).toBe("ok");

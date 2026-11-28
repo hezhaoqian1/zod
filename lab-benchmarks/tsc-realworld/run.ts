@@ -147,7 +147,11 @@ function median(nums: number[]): number {
 
 const samples: ExtendedDiagnostics[] = [];
 for (let r = 0; r < RUNS; r++) {
-  samples.push(runOnce(r === RUNS - 1 ? resolvedTraceDir : undefined));
+  samples.push(runOnce());
+}
+if (resolvedTraceDir) {
+  // run trace capture outside timed samples so trace I/O never contaminates timing or memory
+  runOnce(resolvedTraceDir);
 }
 
 const first = samples[0]!;
