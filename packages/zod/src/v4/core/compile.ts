@@ -660,8 +660,12 @@ function generatePropertyCheck(
   def: checks.$ZodCheckPropertyDef,
   accessor: string
 ): void {
-  const propAccessor = `${accessor}[${JSON.stringify(def.property)}]`;
-  generateCheck(doc, ctx, def.schema as SomeType, propAccessor);
+  const key = def.property as string | symbol;
+  const keyExpr = typeof key === "symbol" ? addConstant(ctx, key) : util.esc(key);
+  // cache the property read so a getter runs once, matching the runtime
+  const inputVar = newVar(ctx);
+  doc.write(`const ${inputVar} = ${accessor}[${keyExpr}];`);
+  compileChild(doc, ctx, def.schema as SomeType, inputVar, false);
 }
 
 function generateOverwriteCheck(

@@ -2079,3 +2079,50 @@ test("withParser rejects a parser whose output contradicts the schema", () => {
   withParser(z.string(), () => 123);
   expectTypeOf(withParser(z.string(), () => "ok")).toEqualTypeOf<z.ZodString>();
 });
+
+test("compiled z.property reads getters once, supports symbols, and islands non-compilable inner schemas", () => {
+  // single getter read prevents double-read TOCTOU
+  const propSchema = z.any().check(z.property("x", z.string().min(1).max(5)));
+  const compiledProp = compile(propSchema, { strict: true });
+  let reads = 0;
+  const flakey = {
+    get x() {
+      reads++;
+      return reads === 1 ? "ok" : 123;
+    },
+  };
+  expect(compiledProp.safeParse(flakey).success).toBe(true);
+  expect(reads).toBe(1);
+
+  // symbol property key hoisted as constant
+  const sym = Symbol("k");
+  const symSchema = z.any().check(z.property(sym as unknown as string, z.number().min(2)));
+  const compiledSym = compile(symSchema, { strict: true });
+  expect(compiledSym.safeParse({ [sym]: 5 }).success).toBe(true);
+  const badSym = compiledSym.safeParse({ [sym]: 1, undefined: 5 });
+  expect(badSym.success).toBe(false);
+  expect(badSym.error!.issues[0].path).toEqual([sym]);
+
+  // non-compilable inner schema islands cleanly without mutating the outer value
+  const islandSchema = z.object({ n: z.any() }).check(z.property("n", z.coerce.number()));
+  const compiledIsland = compile(islandSchema, { strict: true });
+  expect(compiledIsland.parse({ n: "42" })).toEqual({ n: "42" });
+  const badIsland = compiledIsland.safeParse({ n: "abc" });
+  expect(badIsland.success).toBe(false);
+  expect(badIsland.error!.issues[0].path).toEqual(["n"]);
+
+  // primitive, missing property, and eager null-throw parity
+  const primCompiled = compile(z.string().check(z.property("length", z.number().min(3))), { strict: true });
+  expect(primCompiled.safeParse("abc").success).toBe(true);
+  const badPrim = primCompiled.safeParse("hi");
+  expect(badPrim.success).toBe(false);
+  expect(badPrim.error!.issues[0].path).toEqual(["length"]);
+
+  const missCompiled = compile(z.any().check(z.property("missing", z.string())), { strict: true });
+  const badMiss = missCompiled.safeParse({});
+  expect(badMiss.success).toBe(false);
+  expect(badMiss.error!.issues[0].path).toEqual(["missing"]);
+
+  const anyPropCompiled = compile(z.any().check(z.property("a", z.any())), { strict: true });
+  expect(() => anyPropCompiled.safeParse(null)).toThrow(TypeError);
+});

@@ -2123,7 +2123,7 @@ export const ZodEnum: core.$constructor<ZodEnum> = /*@__PURE__*/ core.$construct
     const newEntries: Record<string, any> = {};
     for (const value of values) {
       if (keys.has(value)) {
-        newEntries[value] = def.entries[value];
+        util.own(newEntries, value, def.entries[value]);
       } else throw new Error(`Key ${value} not found in enum`);
     }
     return new ZodEnum({

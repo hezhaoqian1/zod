@@ -75,15 +75,21 @@ export const ZodMiniType: core.$constructor<ZodMiniType> = /*@__PURE__*/ core.$c
     check(...checks) {
       const def = this.def;
       return this.clone(
-        {
-          ...def,
-          checks: [
-            ...(def.checks ?? []),
-            ...checks.map((ch) =>
-              typeof ch === "function" ? { _zod: { check: ch, def: { check: "custom" }, onattach: [] } } : ch
-            ),
-          ],
-        },
+        // preserve def getters without pulling util.mergeDefs into mini
+        Object.defineProperties(
+          {},
+          {
+            ...Object.getOwnPropertyDescriptors(def),
+            ...Object.getOwnPropertyDescriptors({
+              checks: [
+                ...(def.checks ?? []),
+                ...checks.map((ch) =>
+                  typeof ch === "function" ? { _zod: { check: ch, def: { check: "custom" }, onattach: [] } } : ch
+                ),
+              ],
+            }),
+          }
+        ) as typeof def,
         { parent: true }
       );
     },

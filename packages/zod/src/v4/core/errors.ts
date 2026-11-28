@@ -271,7 +271,7 @@ const initializer = (inst: $ZodError, def: $ZodIssue[]): void => {
    * prototype; on first access it caches a per-instance closure so
    * detached usage still works. */
   const proto = Object.getPrototypeOf(inst);
-  if (!_installedToString.has(proto)) {
+  if (proto && !_installedToString.has(proto)) {
     _installedToString.add(proto);
     Object.defineProperty(proto, "toString", {
       configurable: true,
@@ -447,13 +447,13 @@ export function treeifyError<T, U>(error: $ZodError<T>, mapper = (issue: $ZodIss
           const el = fullpath[i]!;
 
           const terminal = i === fullpath.length - 1;
-          if (typeof el === "string") {
+          if (typeof el === "number") {
+            curr.items ??= [];
+            curr.items[el] ??= { errors: [] };
+            curr = curr.items[el];
+          } else {
             curr.properties ??= {};
-            // el may collide with an inherited property name ("__proto__",
-            // "constructor", ...); ??= reads the prototype so the node is never
-            // created and curr.errors.push throws. Guard with hasOwnProperty and
-            // create the node with defineProperty so "__proto__" becomes a real
-            // own key rather than invoking the prototype setter.
+            // guard inherited keys ("__proto__", "constructor", Symbol.iterator) with hasOwnProperty and defineProperty
             if (!Object.prototype.hasOwnProperty.call(curr.properties, el)) {
               Object.defineProperty(curr.properties, el, {
                 value: { errors: [] },
@@ -463,10 +463,6 @@ export function treeifyError<T, U>(error: $ZodError<T>, mapper = (issue: $ZodIss
               });
             }
             curr = curr.properties[el];
-          } else {
-            curr.items ??= [];
-            curr.items[el] ??= { errors: [] };
-            curr = curr.items[el];
           }
 
           if (terminal) {

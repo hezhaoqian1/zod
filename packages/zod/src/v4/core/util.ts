@@ -1070,9 +1070,9 @@ export function parsedType(data: unknown): errors.$ZodInvalidTypeExpected {
         return "array";
       }
 
-      const obj = data as object;
-      if (obj && Object.getPrototypeOf(obj) !== Object.prototype && "constructor" in obj && obj.constructor) {
-        return (obj.constructor as { name: string }).name;
+      if (Object.getPrototypeOf(data) !== Object.prototype) {
+        const name = (data as { constructor?: { name?: unknown } }).constructor?.name;
+        if (typeof name === "string") return name;
       }
     }
   }

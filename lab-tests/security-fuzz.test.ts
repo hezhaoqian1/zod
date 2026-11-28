@@ -471,3 +471,156 @@ describe("ReDoS time-bounded fuzzing", () => {
     }
   });
 });
+
+describe("red-team regression locks (bugs #2-#5)", () => {
+  test("bug #2: treeifyError routes symbol paths to properties and $ZodError.init handles null-proto objects", () => {
+    const customSym = Symbol("k");
+    const symObj = z.object({
+      [Symbol.iterator]: z.number(),
+      [Symbol.unscopables]: z.number(),
+      [customSym]: z.number(),
+    });
+    const res = symObj.safeParse({
+      [Symbol.iterator]: "x",
+      [Symbol.unscopables]: "y",
+      [customSym]: "z",
+    });
+    expect(res.success).toBe(false);
+    if (!res.success) {
+      const tree = z.treeifyError(res.error) as {
+        errors: string[];
+        items?: unknown[];
+        properties?: Record<PropertyKey, { errors: string[] }>;
+      };
+      expect(tree.items).toBeUndefined();
+      expect(tree.properties?.[Symbol.iterator]?.errors.length).toBeGreaterThan(0);
+      expect(tree.properties?.[Symbol.unscopables]?.errors.length).toBeGreaterThan(0);
+      expect(tree.properties?.[customSym]?.errors.length).toBeGreaterThan(0);
+    }
+
+    const arrRes = z.array(z.number()).safeParse([1, "bad"]);
+    expect(arrRes.success).toBe(false);
+    if (!arrRes.success) {
+      const tree = z.treeifyError(arrRes.error);
+      expect(tree.items?.[1]?.errors.length).toBeGreaterThan(0);
+    }
+
+    const nullProtoErr = Object.create(null) as z.core.$ZodError;
+    expect(() => z.core.$ZodError.init(nullProtoErr, [])).not.toThrow();
+    expect(nullProtoErr.issues).toEqual([]);
+    expect(typeof nullProtoErr.message).toBe("string");
+  });
+
+  test("bug #3: ZodMiniType.check preserves lazy shape getters and defaultValue factory getters", () => {
+    type MiniNode = { name: string; next?: MiniNode | undefined };
+    const MiniNodeSchema: zm.ZodMiniType<MiniNode> = zm
+      .object({
+        name: zm.string(),
+        get next() {
+          return zm.optional(MiniNodeSchema);
+        },
+      })
+      .check(zm.refine((v) => v.name.length > 0));
+    expect(MiniNodeSchema.parse({ name: "a", next: { name: "b" } })).toEqual({ name: "a", next: { name: "b" } });
+    expect(MiniNodeSchema.safeParse({ name: "" }).success).toBe(false);
+
+    let calls = 0;
+    const miniDef = zm._default(zm.number(), () => ++calls).check(zm.gt(0));
+    expect([miniDef.parse(undefined), miniDef.parse(undefined)]).toEqual([1, 2]);
+  });
+
+  test("bug #4: prototype-key error messages, symbol constructor.name, and ZodEnum.extract __proto__", () => {
+    for (const fmt of ["toString", "__proto__", "constructor"] as const) {
+      const r = z.stringFormat(fmt, /^a$/).safeParse("b");
+      expect(r.success).toBe(false);
+      if (!r.success) {
+        const msg = r.error.issues[0]!.message;
+        expect(msg).not.toContain("native code");
+        expect(msg).not.toContain("[object Object]");
+      }
+    }
+
+    const protoNameObj = Object.create({ constructor: { name: "toString" } });
+    const rProto = z.string().safeParse(protoNameObj);
+    expect(rProto.success).toBe(false);
+    if (!rProto.success) {
+      expect(rProto.error.issues[0]!.message).not.toContain("native code");
+    }
+
+    const symNameObj = Object.create({ constructor: { name: Symbol("x") } });
+    const rSym = z.string().safeParse(symNameObj);
+    expect(rSym.success).toBe(false);
+    if (!rSym.success) {
+      expect(typeof rSym.error.issues[0]!.message).toBe("string");
+    }
+
+    const protoEnum = z.enum(["__proto__", "a"]).extract(["__proto__"]);
+    expect(protoEnum.options).toEqual(["__proto__"]);
+    expect(protoEnum.parse("__proto__")).toBe("__proto__");
+    expect(protoEnum.safeParse("a").success).toBe(false);
+  });
+
+  test("bug #5: compiled z.property reads getters once, islands coercion, supports symbol keys, and matches runtime on nullish/primitives", () => {
+    const propSchema = z.any().check(z.property("a", z.string().min(1)));
+    const compiledProp = z.compile(propSchema, { strict: true });
+
+    let rtReads = 0;
+    const rtObj = {
+      get a() {
+        rtReads++;
+        return "ok";
+      },
+    };
+    let cmpReads = 0;
+    const cmpObj = {
+      get a() {
+        cmpReads++;
+        return "ok";
+      },
+    };
+    expect(propSchema.safeParse(rtObj).success).toBe(true);
+    expect(compiledProp.safeParse(cmpObj).success).toBe(true);
+    expect(rtReads).toBe(1);
+    expect(cmpReads).toBe(1);
+
+    let flipReads = 0;
+    const flipObj = {
+      get a() {
+        flipReads++;
+        return flipReads === 1 ? "ok" : "";
+      },
+    };
+    expect(compiledProp.safeParse(flipObj).success).toBe(true);
+    expect(flipReads).toBe(1);
+
+    const coerceProp = z.any().check(z.property("a", z.coerce.number()));
+    const compiledCoerceProp = z.compile(coerceProp, { strict: true });
+    expect(compiledCoerceProp.safeParse({ a: "42" }).success).toBe(coerceProp.safeParse({ a: "42" }).success);
+    expect(compiledCoerceProp.safeParse({ a: "nope" }).success).toBe(coerceProp.safeParse({ a: "nope" }).success);
+
+    const symKey = Symbol("k");
+    const symProp = z.any().check(z.property(symKey as unknown as string, z.string()));
+    const compiledSymProp = z.compile(symProp, { strict: true });
+    expect(compiledSymProp.safeParse({ [symKey]: "hi" }).success).toBe(symProp.safeParse({ [symKey]: "hi" }).success);
+    expect(compiledSymProp.safeParse({ [symKey]: 123 }).success).toBe(symProp.safeParse({ [symKey]: 123 }).success);
+
+    for (const val of [null, undefined, 42, "str", true]) {
+      let rtOk = false;
+      let rtThrew = false;
+      try {
+        rtOk = propSchema.safeParse(val).success;
+      } catch {
+        rtThrew = true;
+      }
+      let cmpOk = false;
+      let cmpThrew = false;
+      try {
+        cmpOk = compiledProp.safeParse(val).success;
+      } catch {
+        cmpThrew = true;
+      }
+      expect(cmpThrew).toBe(rtThrew);
+      expect(cmpOk).toBe(rtOk);
+    }
+  });
+});

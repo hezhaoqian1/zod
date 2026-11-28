@@ -915,3 +915,21 @@ test("error walkers handle path elements named after inherited methods", () => {
     }
   }
 });
+
+test("treeifyError routes symbol path keys to properties and $ZodError.init tolerates null prototype", () => {
+  const sym = Symbol("k");
+  const err = new z.ZodError([
+    { code: "custom", path: [Symbol.iterator], message: "iter" },
+    { code: "custom", path: [Symbol.unscopables], message: "unscop" },
+    { code: "custom", path: [sym, 0], message: "sym0" },
+  ]);
+  const tree = z.treeifyError(err) as any;
+  expect(tree.items).toBeUndefined();
+  expect(tree.properties[Symbol.iterator].errors).toEqual(["iter"]);
+  expect(tree.properties[Symbol.unscopables].errors).toEqual(["unscop"]);
+  expect(tree.properties[sym].items[0].errors).toEqual(["sym0"]);
+
+  const nullProto = Object.create(null);
+  expect(() => z.core.$ZodError.init(nullProto, [])).not.toThrow();
+  expect(nullProto.issues).toEqual([]);
+});

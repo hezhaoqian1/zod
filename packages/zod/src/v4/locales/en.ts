@@ -10,9 +10,10 @@ const error: () => errors.$ZodErrorMap = () => {
     set: { unit: "items", verb: "to have" },
     map: { unit: "entries", verb: "to have" },
   };
+  const sizable: Record<string, { unit: string; verb: string }> = Object.assign(Object.create(null), Sizable);
 
   function getSizing(origin: string): { unit: string; verb: string } | null {
-    return Sizable[origin] ?? null;
+    return sizable[origin] ?? null;
   }
 
   const FormatDictionary: {
@@ -51,21 +52,13 @@ const error: () => errors.$ZodErrorMap = () => {
     jwt: "JWT",
     template_literal: "input",
   };
-
-  // type names: missing keys = do not translate (use raw value via ?? fallback)
-  const TypeDictionary: {
-    [k in errors.$ZodInvalidTypeExpected | (string & {})]?: string;
-  } = {
-    // Compatibility: "nan" -> "NaN" for display
-    nan: "NaN",
-    // All other type names omitted - they fall back to raw values via ?? operator
-  };
+  const formatDictionary: Record<string, string | undefined> = Object.assign(Object.create(null), FormatDictionary);
 
   function getTypeName(type: errors.$ZodInvalidTypeExpected, input?: unknown): string {
     if (type === "number" && typeof input === "number" && !Number.isFinite(input)) {
       return String(input);
     }
-    return TypeDictionary[type] ?? type;
+    return type === "nan" ? "NaN" : type;
   }
 
   return (issue) => {
@@ -104,7 +97,7 @@ const error: () => errors.$ZodErrorMap = () => {
         if (_issue.format === "ends_with") return `Invalid string: must end with "${_issue.suffix}"`;
         if (_issue.format === "includes") return `Invalid string: must include "${_issue.includes}"`;
         if (_issue.format === "regex") return `Invalid string: must match pattern ${_issue.pattern}`;
-        return `Invalid ${FormatDictionary[_issue.format] ?? issue.format}`;
+        return `Invalid ${formatDictionary[_issue.format] ?? _issue.format}`;
       }
       case "not_multiple_of":
         return `Invalid number: must be a multiple of ${issue.divisor}`;

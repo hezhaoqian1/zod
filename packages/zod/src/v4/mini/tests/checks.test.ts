@@ -156,3 +156,54 @@ test("abort early", () => {
   const result = z.safeParse(schema, data);
   expect(result.error!.issues.length).toEqual(2);
 });
+
+test("check() preserves def getters without eager evaluation", () => {
+  const Node: z.ZodMiniType = z
+    .object({
+      name: z.string(),
+      get next() {
+        return z.optional(Node);
+      },
+    })
+    .check(z.refine((v) => v.name.length > 0));
+  expect(Node.parse({ name: "a", next: { name: "b" } })).toEqual({ name: "a", next: { name: "b" } });
+  expect(Node.safeParse({ name: "" }).success).toBe(false);
+
+  let calls = 0;
+  const defaulted = z
+    ._default(z.number(), () => ++calls)
+    .check(z.gt(0))
+    .check(z.lt(10));
+  expect(calls).toBe(0);
+  expect(defaulted.parse(undefined)).toBe(1);
+  expect(defaulted.parse(undefined)).toBe(2);
+  expect(defaulted.safeParse(10).success).toBe(false);
+
+  const frozen = z.string().check(z.minLength(2));
+  Object.freeze(frozen.def);
+  const chained = frozen.check(z.maxLength(3));
+  expect(Object.keys(chained.def)).toEqual(["type", "checks"]);
+  expect(chained.safeParse("ab").success).toBe(true);
+  expect(chained.safeParse("a").success).toBe(false);
+  expect(chained.safeParse("abcd").success).toBe(false);
+  expect(frozen.safeParse("abcd").success).toBe(true);
+
+  const base = z.string();
+  const min2 = z.minLength(2);
+  let safe: typeof base;
+  (Object.prototype as any).value = "polluted";
+  (Object.prototype as any).writable = false;
+  try {
+    safe = base.check(min2);
+  } finally {
+    delete (Object.prototype as any).value;
+    delete (Object.prototype as any).writable;
+  }
+  expect(safe.safeParse("ab").success).toBe(true);
+  expect(safe.safeParse("a").success).toBe(false);
+  expect(Object.getOwnPropertyDescriptor(safe.def, "checks")).toMatchObject({
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+});

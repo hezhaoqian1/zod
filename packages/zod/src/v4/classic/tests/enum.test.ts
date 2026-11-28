@@ -303,3 +303,10 @@ test("enum with diagonal keys", () => {
 
   expect(schema_02.safeParse("A")).toMatchObject({ success: true });
 });
+
+test("enum.extract preserves __proto__ key", () => {
+  const extracted = z.enum(["__proto__", "a"]).extract(["__proto__"]);
+  expect(extracted.options).toEqual(["__proto__"]);
+  expect(extracted.safeParse("__proto__").success).toBe(true);
+  expect(extracted.safeParse("a").success).toBe(false);
+});

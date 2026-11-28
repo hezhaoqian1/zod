@@ -1106,3 +1106,28 @@ test("a finalized issue copies the raw issue's own keys only", () => {
   expect(Object.prototype.hasOwnProperty.call(fromJson, "__proto__")).toBe(false);
   expect("polluted" in fromJson).toBe(false);
 });
+
+test("en locale ignores prototype keys and parsedType guards non-string constructor names", () => {
+  const map = z.locales.en().localeError;
+  for (const key of ["toString", "constructor", "__proto__", "valueOf"]) {
+    expect(map({ code: "invalid_format", format: key, input: "x" } as any)).toBe(`Invalid ${key}`);
+    expect(map({ code: "too_small", origin: key, minimum: 2, inclusive: true, input: "x" } as any)).toBe(
+      `Too small: expected ${key} to be >=2`
+    );
+    expect(map({ code: "too_big", origin: key, maximum: 2, inclusive: true, input: "x" } as any)).toBe(
+      `Too big: expected ${key} to be <=2`
+    );
+    expect(map({ code: "invalid_type", expected: key, input: 1 } as any)).toBe(
+      `Invalid input: expected ${key}, received number`
+    );
+  }
+  expect(map({ code: "invalid_type", expected: "string", input: Number.NaN } as any)).toBe(
+    "Invalid input: expected string, received NaN"
+  );
+
+  const symCtor = Object.assign(Object.create(null), { constructor: { name: Symbol("x") } });
+  expect(z.core.util.parsedType(symCtor)).toBe("object");
+  expect(z.string().safeParse(symCtor).error!.issues[0].message).toBe(
+    "Invalid input: expected string, received object"
+  );
+});
