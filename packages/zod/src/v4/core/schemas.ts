@@ -321,7 +321,7 @@ export const $ZodType: core.$constructor<$ZodType> = /*@__PURE__*/ core.$constru
 /** The Standard Schema surface for `inst`. Shared so wrappers can extend it without forcing it. */
 // a Standard Schema result only reports issues, so a failure finalizes them straight off the raw payload: no ZodError, and no lazy result to read through
 const toStandardResult = (r: ParsePayload, ctx: ParseContextInternal) =>
-  r.issues.length ? { issues: r.issues.map((iss) => util.finalizeIssue(iss, ctx, core.config())) } : { value: r.value };
+  r.issues.length ? { issues: util.finalizeIssues(r.issues, ctx) } : { value: r.value };
 
 async function validateAsync(inst: $ZodType, value: unknown) {
   const ctx: ParseContextInternal = { async: true };
@@ -2469,7 +2469,7 @@ function pushUnionIssues(
   inst: $ZodUnion,
   ctx?: ParseContext
 ): ParsePayload {
-  const lists = results.map((result) => result.issues.map((iss) => util.finalizeIssue(iss, ctx, core.config())));
+  const lists = results.map((result) => util.finalizeIssues(result.issues, ctx));
   const shared: errors.$ZodRawIssue[] = [];
   let matched: Set<errors.$ZodIssue> | undefined;
   // a shared issue is necessarily among the first option's
@@ -3440,11 +3440,11 @@ export const $ZodRecord: core.$constructor<$ZodRecord> = /*@__PURE__*/ core.$con
             payload.issues.push({
               code: "invalid_key",
               origin: "record",
-              issues: keyResult.issues.map((iss) => util.finalizeIssue(iss, ctx, core.config())),
+              _issues: keyResult.issues,
               input: key,
               path: [key],
               inst,
-            });
+            } as any);
             continue;
           }
           const outKey = util.toPropertyKey(keyResult.value);
@@ -3532,11 +3532,11 @@ export const $ZodRecord: core.$constructor<$ZodRecord> = /*@__PURE__*/ core.$con
             payload.issues.push({
               code: "invalid_key",
               origin: "record",
-              issues: keyResult.issues.map((iss) => util.finalizeIssue(iss, ctx, core.config())),
+              _issues: keyResult.issues,
               input: key,
               path: [key],
               inst,
-            });
+            } as any);
           }
           continue;
         }
@@ -3643,11 +3643,11 @@ export const $ZodMap: core.$constructor<$ZodMap> = /*@__PURE__*/ core.$construct
       if (keyResult instanceof Promise || valueResult instanceof Promise) {
         proms.push(
           Promise.all([keyResult, valueResult]).then(([keyResult, valueResult]) => {
-            handleMapResult(keyResult, valueResult, payload, key, input, inst, ctx);
+            handleMapResult(keyResult, valueResult, payload, key, input, inst);
           })
         );
       } else {
-        handleMapResult(keyResult as ParsePayload, valueResult as ParsePayload, payload, key, input, inst, ctx);
+        handleMapResult(keyResult as ParsePayload, valueResult as ParsePayload, payload, key, input, inst);
       }
     }
 
@@ -3663,8 +3663,7 @@ function handleMapResult(
   final: ParsePayload<Map<unknown, unknown>>,
   key: unknown,
   input: Map<any, any>,
-  inst: $ZodMap,
-  ctx?: ParseContext | undefined
+  inst: $ZodMap
 ): void {
   if (keyResult.issues.length) {
     if (util.propertyKeyTypes.has(typeof key)) {
@@ -3676,8 +3675,8 @@ function handleMapResult(
         origin: "map",
         input,
         inst,
-        issues: keyResult.issues.map((iss) => util.finalizeIssue(iss, ctx, core.config())),
-      });
+        _issues: keyResult.issues,
+      } as any);
     }
   }
   if (valueResult.issues.length) {
@@ -3691,8 +3690,8 @@ function handleMapResult(
         input,
         inst,
         key: key,
-        issues: valueResult.issues.map((iss) => util.finalizeIssue(iss, ctx, core.config())),
-      });
+        _issues: valueResult.issues,
+      } as any);
     }
   }
   final.value.set(keyResult.value, valueResult.value);
@@ -4500,7 +4499,7 @@ function handleCatchResult(payload: ParsePayload, result: ParsePayload, def: $Zo
     ...result,
     value: payload.value,
     error: {
-      issues: result.issues.map((iss) => util.finalizeIssue(iss, ctx, core.config())),
+      issues: util.finalizeIssues(result.issues, ctx),
     },
     input: payload.value,
   });

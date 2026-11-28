@@ -1,4 +1,4 @@
-import * as core from "./core.js";
+import type * as core from "./core.js";
 import * as errors from "./errors.js";
 import type * as schemas from "./schemas.js";
 import * as util from "./util.js";
@@ -27,7 +27,7 @@ export const _parse: (_Err: $ZodErrorClass) => $Parse = (_Err) => {
       util.throwAsync(result);
     }
     if (result.issues.length) {
-      const e = new (_params?.Err ?? _Err)(result.issues.map((iss) => util.finalizeIssue(iss, ctx, core.config())));
+      const e = new (_params?.Err ?? _Err)(util.finalizeIssues(result.issues, ctx));
       util.captureStackTrace(e, _params?.callee ?? fn);
       throw e;
     }
@@ -51,7 +51,7 @@ export const _parseAsync: (_Err: $ZodErrorClass) => $ParseAsync = (_Err) => {
     let result = schema._zod.run({ value, issues: [] }, ctx);
     if (result instanceof Promise) result = await result;
     if (result.issues.length) {
-      const e = new (params?.Err ?? _Err)(result.issues.map((iss) => util.finalizeIssue(iss, ctx, core.config())));
+      const e = new (params?.Err ?? _Err)(util.finalizeIssues(result.issues, ctx));
       util.captureStackTrace(e, params?.callee ?? fn);
       throw e;
     }
@@ -86,7 +86,7 @@ function failure(Err: $ZodErrorClass, issues: errors.$ZodRawIssue[], ctx: schema
     success: false,
     get error() {
       if (!error) {
-        error = new Err(issues.map((iss) => util.finalizeIssue(iss, ctx, core.config())));
+        error = new Err(util.finalizeIssues(issues, ctx));
         // finalizeIssue drops `input`, so the built error holds nothing; keeping the raw issues past this point pins the parsed value for the life of the result
         issues = undefined as any;
         ctx = undefined as any;

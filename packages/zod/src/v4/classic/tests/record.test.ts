@@ -927,3 +927,171 @@ test("cached exhaustive recordKeys survives mid-loop throws and handles numeric/
     { code: "unrecognized_keys", keys: ["c"] },
   ]);
 });
+
+test("invalid_key and invalid_element sub-issues finalize lazily across safeParse, intersection, union, catch, and standard schema", () => {
+  let calls = 0;
+  const error = () => {
+    calls++;
+    return "custom";
+  };
+
+  // safeParse().success skips sub-issue finalization until .error is read
+  const recEmail = z.record(z.email(), z.number());
+  const lazy = recEmail.safeParse({ bad1: 1, bad2: 2 }, { error });
+  expect(lazy.success).toBe(false);
+  expect(calls).toBe(0);
+  const lazyIssues = lazy.error!.issues;
+  expect(calls).toBe(4);
+  const first = lazyIssues[0];
+  expect(first).toMatchObject({
+    code: "invalid_key",
+    origin: "record",
+    path: ["bad1"],
+    message: "custom",
+    issues: [{ code: "invalid_format", format: "email", path: [], message: "custom" }],
+  });
+  if (first.code !== "invalid_key") throw new Error("expected invalid_key");
+  expect("inst" in first.issues[0]).toBe(false);
+  expect("input" in first.issues[0]).toBe(false);
+
+  // reportInput flows through into nested sub-issues
+  const withInput = recEmail.safeParse({ bad1: 1 }, { reportInput: true });
+  expect(withInput.error!.issues[0]).toMatchObject({ input: "bad1", issues: [{ input: "bad1" }] });
+
+  // exhaustive record invalid_key defers finalization too
+  calls = 0;
+  const exhaustiveBad = z.record(
+    z.enum(["a"]).refine(() => false),
+    z.number()
+  );
+  const exRes = exhaustiveBad.safeParse({ a: 1 }, { error });
+  expect(exRes.success).toBe(false);
+  expect(calls).toBe(0);
+  expect(exRes.error!.issues[0]).toMatchObject({
+    code: "invalid_key",
+    issues: [{ code: "custom", message: "custom" }],
+  });
+
+  // reconciled intersection and union fallback never finalize discarded invalid_key sub-issues
+  calls = 0;
+  const inter = z.intersection(
+    z.record(z.string().regex(/^a_/), z.number()),
+    z.record(z.string().regex(/^b_/), z.number())
+  );
+  expect(inter.parse({ a_1: 1, b_1: 2 }, { error })).toEqual({ a_1: 1, b_1: 2 });
+  expect(calls).toBe(0);
+  expect(z.union([recEmail, z.record(z.string(), z.number())]).parse({ bad: 1 }, { error })).toEqual({ bad: 1 });
+  expect(calls).toBe(0);
+
+  // union shared invalid_key is not double-finalized (nor are its sub-issues even when an error map returns "")
+  calls = 0;
+  const sharedRes = z.union([recEmail, z.record(z.email(), z.string())]).safeParse({ bad: true }, { error });
+  expect(sharedRes.error!.issues[0]).toMatchObject({
+    code: "invalid_key",
+    message: "custom",
+    issues: [{ code: "invalid_format", message: "custom" }],
+  });
+  expect(calls).toBe(4);
+  let emptyCalls = 0;
+  const sharedEmpty = z.union([recEmail, z.record(z.email(), z.string())]).safeParse(
+    { bad: true },
+    {
+      error: () => {
+        emptyCalls++;
+        return "";
+      },
+    }
+  );
+  expect(sharedEmpty.error!.issues[0]).toMatchObject({
+    code: "invalid_key",
+    message: "",
+    issues: [{ code: "invalid_format", message: "" }],
+  });
+  // 2 per branch + 1 outer pass-2 re-check for falsy "", and 0 sub-issue re-finalizations because inst was stripped
+  expect(emptyCalls).toBe(5);
+
+  // record-level error map sees already-finalized sub-issues
+  let seenSubMsg: string | undefined;
+  const withRecErr = z.record(z.email(), z.number(), {
+    error: (iss) => {
+      if (iss.code === "invalid_key") seenSubMsg = iss.issues[0]?.message;
+      return "outer";
+    },
+  });
+  expect(withRecErr.safeParse({ bad: 1 }).error!.issues[0].message).toBe("outer");
+  expect(seenSubMsg).toBe("Invalid email address");
+
+  // catch and Standard Schema both receive finalized nested sub-issues
+  let caughtSub: unknown;
+  recEmail
+    .catch((ctx) => {
+      caughtSub = (ctx.error.issues[0] as any).issues[0];
+      return {};
+    })
+    .parse({ bad: 1 });
+  expect(caughtSub).toMatchObject({
+    code: "invalid_format",
+    format: "email",
+    message: "Invalid email address",
+    path: [],
+  });
+  const std = recEmail["~standard"].validate({ bad: 1 }) as { issues: any[] };
+  expect(std.issues[0]).toMatchObject({
+    code: "invalid_key",
+    issues: [{ code: "invalid_format", message: "Invalid email address" }],
+  });
+
+  // nested map invalid_key (containing record invalid_key) and invalid_element finalize lazily through all levels
+  calls = 0;
+  const nestedMap = z.map(recEmail, z.number());
+  const mapRes = nestedMap.safeParse(new Map([[{ bad: 1 }, "nope"]]), { error });
+  expect(mapRes.success).toBe(false);
+  expect(calls).toBe(0);
+  expect(mapRes.error!.issues).toMatchObject([
+    {
+      code: "invalid_key",
+      origin: "map",
+      issues: [{ code: "invalid_key", origin: "record", issues: [{ code: "invalid_format", message: "custom" }] }],
+    },
+    { code: "invalid_element", origin: "map", issues: [{ code: "invalid_type", message: "custom" }] },
+  ]);
+
+  // memoized recursive record replayed across sibling fields keeps _issues unmutated and preserves "" sub-issue messages
+  const recDag: z.ZodType = z.record(z.email({ error: () => "" }), z.union([z.number(), z.lazy(() => recDag)]));
+  const sharedObj = { bad: 1 };
+  const dagRes = z.object({ a: z.union([recDag, z.string()]), b: recDag }).safeParse({ a: sharedObj, b: sharedObj });
+  expect(dagRes.success).toBe(false);
+  expect(dagRes.error!.issues[1]).toMatchObject({
+    code: "invalid_key",
+    path: ["b", "bad"],
+    issues: [{ code: "invalid_format", message: "" }],
+  });
+  expect("_issues" in dagRes.error!.issues[1]).toBe(false);
+
+  // superRefine user-pushed invalid_key and custom issues with arbitrary .issues arrays are never re-finalized or mutated
+  const preFinalized = z.email({ error: () => "" }).safeParse("bad", { reportInput: true }).error!.issues;
+  let outerErrCalls = 0;
+  const userIssuesSchema = z.unknown().superRefine((val, ctx) => {
+    ctx.addIssue({ code: "invalid_key", origin: "record", input: val, issues: preFinalized });
+    ctx.addIssue({ code: "custom", message: "m", issues: ["raw-meta", null] } as any);
+  });
+  const userRes = userIssuesSchema.safeParse(
+    {},
+    {
+      error: () => {
+        outerErrCalls++;
+        return "OUTER";
+      },
+    }
+  );
+  expect(userRes.success).toBe(false);
+  expect(outerErrCalls).toBe(0);
+  const userIssues = userRes.error!.issues;
+  expect(outerErrCalls).toBe(1);
+  expect(userIssues[0]).toMatchObject({
+    code: "invalid_key",
+    message: "OUTER",
+    issues: [{ code: "invalid_format", input: "bad", message: "" }],
+  });
+  expect((userIssues[1] as any).issues).toEqual(["raw-meta", null]);
+});

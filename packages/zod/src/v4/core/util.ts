@@ -997,23 +997,37 @@ export function ownPaths(issues: errors.$ZodRawIssue[], start: number): void {
   }
 }
 
+export function finalizeIssues(
+  issues: errors.$ZodRawIssue[],
+  ctx: schemas.ParseContextInternal | undefined,
+  config: $ZodConfig = globalConfig
+): errors.$ZodIssue[] {
+  return issues.map((iss) => finalizeIssue(iss, ctx, config));
+}
+
 export function finalizeIssue(
   iss: errors.$ZodRawIssue,
   ctx: schemas.ParseContextInternal | undefined,
   config: $ZodConfig
 ): errors.$ZodIssue {
+  // finalize deferred record/map sub-issues lazily without mutating the raw issue (which memoizer may replay)
+  if ((iss as any)._issues) {
+    const { _issues, path, ...rest } = iss as any;
+    iss = { ...rest, issues: finalizeIssues(_issues, ctx, config), path };
+  }
+
   // A schema that raised an issue itself owns it outright, and outranks any stamp an enclosing check left in `attachSchema`. String formats and z.custom() are schema and check at once, so when they act as a check they defer to that stamp instead.
-  const traits: Set<string> | undefined = (iss.inst as any)?._zod?.traits;
+  const inst = iss.inst;
+  const traits: Set<string> | undefined = (inst as any)?._zod?.traits;
   if (traits?.has("$ZodType")) {
-    if (traits.has("$ZodCheck")) (iss as any).schema ??= iss.inst;
-    else (iss as any).schema = iss.inst;
+    (iss as any).schema = traits.has("$ZodCheck") ? (iss.schema ?? inst) : inst;
   }
 
   // Decreasing specificity, first map to return a message wins. `inst` is whatever raised the issue, so a check's own map outranks the owning schema's.
-  const schemaError = iss.schema !== iss.inst ? iss.schema?._zod.def?.error : undefined;
+  const schemaError = iss.schema !== inst ? iss.schema?._zod.def?.error : undefined;
   const message = iss.message
     ? iss.message
-    : (unwrapMessage(iss.inst?._zod.def?.error?.(iss as never)) ??
+    : (unwrapMessage(inst?._zod.def?.error?.(iss as never)) ??
       unwrapMessage(schemaError?.(iss as never)) ??
       unwrapMessage(ctx?.error?.(iss as never)) ??
       unwrapMessage(config.customError?.(iss)) ??

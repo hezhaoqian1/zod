@@ -308,6 +308,17 @@ test("the validate method takes a params argument", () => {
   // a ctx defeats the compiled definite shortcut, so this is the fallback answering
   expect(z.compile(z.string()).validate(12, { error })).toBe(false);
   expect(z.string().validate("ok", { jitless: true })).toBe(true);
+  // record invalid_key (open and exhaustive) and map invalid_key/invalid_element defer sub-issue finalization too
+  expect(z.record(z.email(), z.number()).validate({ bad1: 1, bad2: 2 }, { error })).toBe(false);
+  expect(
+    z
+      .record(
+        z.enum(["a"]).refine(() => false),
+        z.number()
+      )
+      .validate({ a: 1 }, { error })
+  ).toBe(false);
+  expect(z.map(z.object({ a: z.string() }), z.number()).validate(new Map([[{ a: 1 }, "bad"]]), { error })).toBe(false);
   // no issue is ever finalized, so an error map never runs
   expect(calls).toBe(0);
 });
