@@ -219,3 +219,57 @@ test("a getter member answers a bare read without a receiver", () => {
   expect(get.call(undefined)).toBeUndefined();
   expect(schema.spa).toBe(schema.safeParseAsync);
 });
+
+test("chained builders do not materialize check or clone onto retained parents", () => {
+  const s = z.string().min(3).max(20);
+  const p1 = s._zod.parent!;
+  const p0 = p1._zod.parent!;
+  for (const parent of [p1, p0]) {
+    expect(Object.prototype.hasOwnProperty.call(parent, "check")).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(parent, "clone")).toBe(false);
+  }
+  const d = z.string().describe("x");
+  expect(Object.prototype.hasOwnProperty.call(d._zod.parent!, "clone")).toBe(false);
+});
+
+test("mergeDefs preserves descriptors, symbols, __proto__, and overrides without invoking getters", () => {
+  const sym = Symbol("k");
+  let reads = 0;
+  const a: Record<PropertyKey, any> = { plain: 1, [sym]: "s" };
+  Object.defineProperty(a, "lazy", {
+    get() {
+      reads++;
+      return 42;
+    },
+    enumerable: true,
+    configurable: true,
+  });
+  Object.defineProperty(a, "locked", { value: "old", writable: false, enumerable: false, configurable: false });
+  Object.defineProperty(a, "ro", { value: 1, writable: false, enumerable: true, configurable: true });
+  Object.defineProperty(a, "__proto__", { value: "own", writable: true, enumerable: true, configurable: true });
+
+  const b: Record<PropertyKey, any> = { locked: "new", ro: 2 };
+  const merged = z.core.util.mergeDefs(a, b);
+  expect(reads).toBe(0);
+  expect(Object.getPrototypeOf(merged)).toBe(Object.prototype);
+  expect(Object.getOwnPropertyDescriptor(merged, "__proto__")?.value).toBe("own");
+  expect(merged[sym]).toBe("s");
+  expect(merged.locked).toBe("new");
+  expect(merged.ro).toBe(2);
+  expect(Object.getOwnPropertyDescriptor(merged, "ro")?.writable).toBe(true);
+  expect(merged.lazy).toBe(42);
+  expect(reads).toBe(1);
+
+  // overriding a getter on an earlier def never invokes it
+  let boom = 0;
+  const g = Object.defineProperty({}, "x", {
+    get() {
+      boom++;
+      return 1;
+    },
+    configurable: true,
+  });
+  const over = z.core.util.mergeDefs(g, { x: 2 });
+  expect(boom).toBe(0);
+  expect(over.x).toBe(2);
+});

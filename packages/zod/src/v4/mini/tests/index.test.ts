@@ -1173,3 +1173,18 @@ test("a path reused across parses isn't prefixed in place", async () => {
     expect(P).toEqual(["k"]);
   }
 });
+
+test("check preserves def getters without invoking them and skips parent clone materialization", () => {
+  let reads = 0;
+  const base = z.object({
+    get a() {
+      reads++;
+      return z.string();
+    },
+  });
+  const checked = base.check(z.refine((v) => v.a.length > 0));
+  expect(reads).toBe(0);
+  expect(Object.prototype.hasOwnProperty.call(checked._zod.parent!, "clone")).toBe(false);
+  expect(z.safeParse(checked, { a: "ok" }).success).toBe(true);
+  expect(reads).toBe(1);
+});

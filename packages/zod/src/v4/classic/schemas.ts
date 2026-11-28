@@ -170,6 +170,23 @@ export interface ZodType<
 export interface _ZodType<out Internals extends core.$ZodTypeInternals = core.$ZodTypeInternals>
   extends ZodType<any, any, Internals> {}
 
+function _check<T extends ZodType>(inst: T, chks: readonly any[]): T {
+  const def = inst.def;
+  const prev = def.checks;
+  const next = prev ? [...prev] : [];
+  for (let i = 0; i < chks.length; i++) {
+    const ch = chks[i];
+    next.push(typeof ch === "function" ? { _zod: { check: ch, def: { check: "custom" }, onattach: [] } } : ch);
+  }
+  return core.clone(inst, util.mergeDefs(def, { checks: next }), { parent: true });
+}
+
+function _addCheck<T extends ZodType>(inst: T, ch: any): T {
+  const def = inst.def;
+  const prev = def.checks;
+  return core.clone(inst, util.mergeDefs(def, { checks: prev ? [...prev, ch] : [ch] }), { parent: true });
+}
+
 export const ZodType: core.$constructor<ZodType> = /*@__PURE__*/ core.$constructor<ZodType>(
   "ZodType",
   (inst, def) => {
@@ -183,21 +200,10 @@ export const ZodType: core.$constructor<ZodType> = /*@__PURE__*/ core.$construct
   },
   {
     check(...chks) {
-      const def = this.def;
-      return this.clone(
-        util.mergeDefs(def, {
-          checks: [
-            ...(def.checks ?? []),
-            ...chks.map((ch) =>
-              typeof ch === "function" ? { _zod: { check: ch, def: { check: "custom" }, onattach: [] } } : ch
-            ),
-          ],
-        }),
-        { parent: true }
-      );
+      return _check(this, chks);
     },
     with(...chks) {
-      return this.check(...chks);
+      return _check(this, chks);
     },
     clone(def, params) {
       return core.clone(this, def, params);
@@ -210,13 +216,13 @@ export const ZodType: core.$constructor<ZodType> = /*@__PURE__*/ core.$construct
       return this;
     },
     refine(check, params) {
-      return this.check(refine(check, params));
+      return _addCheck(this, refine(check, params));
     },
     superRefine(refinement, params) {
-      return this.check(superRefine(refinement, params));
+      return _addCheck(this, superRefine(refinement, params));
     },
     overwrite(fn) {
-      return this.check(checks.overwrite(fn));
+      return _addCheck(this, checks.overwrite(fn));
     },
     optional() {
       return optional(this);
@@ -261,14 +267,14 @@ export const ZodType: core.$constructor<ZodType> = /*@__PURE__*/ core.$construct
       return readonly(this);
     },
     describe(description) {
-      const cl = this.clone();
+      const cl = core.clone(this);
       core.globalRegistry.add(cl, { description });
       return cl;
     },
     meta(...args: any[]): any {
       // overloaded: meta() returns the registered metadata, meta(data) returns a clone with `data` registered. The mapped type picks up the second overload, so we accept variadic any-args and return `any` to satisfy both at runtime.
       if (args.length === 0) return core.globalRegistry.get(this);
-      const cl = this.clone();
+      const cl = core.clone(this);
       core.globalRegistry.add(cl, args[0]);
       return cl;
     },
@@ -401,49 +407,49 @@ export const _ZodString: core.$constructor<_ZodString> = /*@__PURE__*/ core.$con
     },
     {
       regex(...args) {
-        return this.check((checks.regex as any)(...args));
+        return _addCheck(this, (checks.regex as any)(...args));
       },
       includes(...args) {
-        return this.check((checks.includes as any)(...args));
+        return _addCheck(this, (checks.includes as any)(...args));
       },
       startsWith(...args) {
-        return this.check((checks.startsWith as any)(...args));
+        return _addCheck(this, (checks.startsWith as any)(...args));
       },
       endsWith(...args) {
-        return this.check((checks.endsWith as any)(...args));
+        return _addCheck(this, (checks.endsWith as any)(...args));
       },
       min(...args) {
-        return this.check((checks.minLength as any)(...args));
+        return _addCheck(this, (checks.minLength as any)(...args));
       },
       max(...args) {
-        return this.check((checks.maxLength as any)(...args));
+        return _addCheck(this, (checks.maxLength as any)(...args));
       },
       length(...args) {
-        return this.check((checks.length as any)(...args));
+        return _addCheck(this, (checks.length as any)(...args));
       },
       nonempty(...args) {
-        return this.check((checks.minLength as any)(1, ...args));
+        return _addCheck(this, (checks.minLength as any)(1, ...args));
       },
       lowercase(params) {
-        return this.check(checks.lowercase(params));
+        return _addCheck(this, checks.lowercase(params));
       },
       uppercase(params) {
-        return this.check(checks.uppercase(params));
+        return _addCheck(this, checks.uppercase(params));
       },
       trim() {
-        return this.check(checks.trim());
+        return _addCheck(this, checks.trim());
       },
       normalize(...args) {
-        return this.check(checks.normalize(...args));
+        return _addCheck(this, checks.normalize(...args));
       },
       toLowerCase() {
-        return this.check(checks.toLowerCase());
+        return _addCheck(this, checks.toLowerCase());
       },
       toUpperCase() {
-        return this.check(checks.toUpperCase());
+        return _addCheck(this, checks.toUpperCase());
       },
       slugify() {
-        return this.check(checks.slugify());
+        return _addCheck(this, checks.slugify());
       },
     }
   )
@@ -534,82 +540,82 @@ export const ZodString: core.$constructor<ZodString> = /*@__PURE__*/ core.$const
   },
   {
     email(params) {
-      return this.check(core._email(ZodEmail, params));
+      return _addCheck(this, core._email(ZodEmail, params));
     },
     url(params) {
-      return this.check(core._url(ZodURL, params));
+      return _addCheck(this, core._url(ZodURL, params));
     },
     jwt(params) {
-      return this.check(core._jwt(ZodJWT, params));
+      return _addCheck(this, core._jwt(ZodJWT, params));
     },
     emoji(params) {
-      return this.check(core._emoji(ZodEmoji, params));
+      return _addCheck(this, core._emoji(ZodEmoji, params));
     },
     guid(params) {
-      return this.check(core._guid(ZodGUID, params));
+      return _addCheck(this, core._guid(ZodGUID, params));
     },
     uuid(params) {
-      return this.check(core._uuid(ZodUUID, params));
+      return _addCheck(this, core._uuid(ZodUUID, params));
     },
     uuidv4(params) {
-      return this.check(core._uuidv4(ZodUUID, params));
+      return _addCheck(this, core._uuidv4(ZodUUID, params));
     },
     uuidv6(params) {
-      return this.check(core._uuidv6(ZodUUID, params));
+      return _addCheck(this, core._uuidv6(ZodUUID, params));
     },
     uuidv7(params) {
-      return this.check(core._uuidv7(ZodUUID, params));
+      return _addCheck(this, core._uuidv7(ZodUUID, params));
     },
     nanoid(params) {
-      return this.check(core._nanoid(ZodNanoID, params));
+      return _addCheck(this, core._nanoid(ZodNanoID, params));
     },
     cuid(params) {
-      return this.check(core._cuid(ZodCUID, params));
+      return _addCheck(this, core._cuid(ZodCUID, params));
     },
     cuid2(params) {
-      return this.check(core._cuid2(ZodCUID2, params));
+      return _addCheck(this, core._cuid2(ZodCUID2, params));
     },
     ulid(params) {
-      return this.check(core._ulid(ZodULID, params));
+      return _addCheck(this, core._ulid(ZodULID, params));
     },
     base64(params) {
-      return this.check(core._base64(ZodBase64, params));
+      return _addCheck(this, core._base64(ZodBase64, params));
     },
     base64url(params) {
-      return this.check(core._base64url(ZodBase64URL, params));
+      return _addCheck(this, core._base64url(ZodBase64URL, params));
     },
     xid(params) {
-      return this.check(core._xid(ZodXID, params));
+      return _addCheck(this, core._xid(ZodXID, params));
     },
     ksuid(params) {
-      return this.check(core._ksuid(ZodKSUID, params));
+      return _addCheck(this, core._ksuid(ZodKSUID, params));
     },
     ipv4(params) {
-      return this.check(core._ipv4(ZodIPv4, params));
+      return _addCheck(this, core._ipv4(ZodIPv4, params));
     },
     ipv6(params) {
-      return this.check(core._ipv6(ZodIPv6, params));
+      return _addCheck(this, core._ipv6(ZodIPv6, params));
     },
     cidrv4(params) {
-      return this.check(core._cidrv4(ZodCIDRv4, params));
+      return _addCheck(this, core._cidrv4(ZodCIDRv4, params));
     },
     cidrv6(params) {
-      return this.check(core._cidrv6(ZodCIDRv6, params));
+      return _addCheck(this, core._cidrv6(ZodCIDRv6, params));
     },
     e164(params) {
-      return this.check(core._e164(ZodE164, params));
+      return _addCheck(this, core._e164(ZodE164, params));
     },
     datetime(params) {
-      return this.check(core._isoDateTime(ZodISODateTime, params as any));
+      return _addCheck(this, core._isoDateTime(ZodISODateTime, params as any));
     },
     date(params) {
-      return this.check(core._isoDate(ZodISODate, params as any));
+      return _addCheck(this, core._isoDate(ZodISODate, params as any));
     },
     time(params) {
-      return this.check(core._isoTime(ZodISOTime, params as any));
+      return _addCheck(this, core._isoTime(ZodISOTime, params as any));
     },
     duration(params) {
-      return this.check(core._isoDuration(ZodISODuration, params as any));
+      return _addCheck(this, core._isoDuration(ZodISODuration, params as any));
     },
   }
 );
@@ -1171,46 +1177,46 @@ export const ZodNumber: core.$constructor<ZodNumber> = /*@__PURE__*/ core.$const
     },
     {
       gt(value, params) {
-        return this.check(checks.gt(value, params));
+        return _addCheck(this, checks.gt(value, params));
       },
       gte(value, params) {
-        return this.check(checks.gte(value, params));
+        return _addCheck(this, checks.gte(value, params));
       },
       min(value, params) {
-        return this.check(checks.gte(value, params));
+        return _addCheck(this, checks.gte(value, params));
       },
       lt(value, params) {
-        return this.check(checks.lt(value, params));
+        return _addCheck(this, checks.lt(value, params));
       },
       lte(value, params) {
-        return this.check(checks.lte(value, params));
+        return _addCheck(this, checks.lte(value, params));
       },
       max(value, params) {
-        return this.check(checks.lte(value, params));
+        return _addCheck(this, checks.lte(value, params));
       },
       int(params) {
-        return this.check(int(params));
+        return _addCheck(this, int(params));
       },
       safe(params) {
-        return this.check(int(params));
+        return _addCheck(this, int(params));
       },
       positive(params) {
-        return this.check(checks.gt(0, params));
+        return _addCheck(this, checks.gt(0, params));
       },
       nonnegative(params) {
-        return this.check(checks.gte(0, params));
+        return _addCheck(this, checks.gte(0, params));
       },
       negative(params) {
-        return this.check(checks.lt(0, params));
+        return _addCheck(this, checks.lt(0, params));
       },
       nonpositive(params) {
-        return this.check(checks.lte(0, params));
+        return _addCheck(this, checks.lte(0, params));
       },
       multipleOf(value, params) {
-        return this.check(checks.multipleOf(value, params));
+        return _addCheck(this, checks.multipleOf(value, params));
       },
       step(value, params) {
-        return this.check(checks.multipleOf(value, params));
+        return _addCheck(this, checks.multipleOf(value, params));
       },
       finite() {
         return this;
@@ -1315,37 +1321,37 @@ export const ZodBigInt: core.$constructor<ZodBigInt> = /*@__PURE__*/ core.$const
     },
     {
       gte(value, params) {
-        return this.check(checks.gte(value, params));
+        return _addCheck(this, checks.gte(value, params));
       },
       min(value, params) {
-        return this.check(checks.gte(value, params));
+        return _addCheck(this, checks.gte(value, params));
       },
       gt(value, params) {
-        return this.check(checks.gt(value, params));
+        return _addCheck(this, checks.gt(value, params));
       },
       lt(value, params) {
-        return this.check(checks.lt(value, params));
+        return _addCheck(this, checks.lt(value, params));
       },
       lte(value, params) {
-        return this.check(checks.lte(value, params));
+        return _addCheck(this, checks.lte(value, params));
       },
       max(value, params) {
-        return this.check(checks.lte(value, params));
+        return _addCheck(this, checks.lte(value, params));
       },
       positive(params) {
-        return this.check(checks.gt(BigInt(0), params));
+        return _addCheck(this, checks.gt(BigInt(0), params));
       },
       negative(params) {
-        return this.check(checks.lt(BigInt(0), params));
+        return _addCheck(this, checks.lt(BigInt(0), params));
       },
       nonpositive(params) {
-        return this.check(checks.lte(BigInt(0), params));
+        return _addCheck(this, checks.lte(BigInt(0), params));
       },
       nonnegative(params) {
-        return this.check(checks.gte(BigInt(0), params));
+        return _addCheck(this, checks.gte(BigInt(0), params));
       },
       multipleOf(value, params) {
-        return this.check(checks.multipleOf(value, params));
+        return _addCheck(this, checks.multipleOf(value, params));
       },
     }
   )
@@ -1536,16 +1542,16 @@ export const ZodArray: core.$constructor<ZodArray> = /*@__PURE__*/ core.$constru
   },
   {
     min(n, params) {
-      return this.check(checks.minLength(n, params));
+      return _addCheck(this, checks.minLength(n, params));
     },
     nonempty(params) {
-      return this.check(checks.minLength(1, params));
+      return _addCheck(this, checks.minLength(1, params));
     },
     max(n, params) {
-      return this.check(checks.maxLength(n, params));
+      return _addCheck(this, checks.maxLength(n, params));
     },
     length(n, params) {
-      return this.check(checks.length(n, params));
+      return _addCheck(this, checks.length(n, params));
     },
     unwrap() {
       return this.element;
@@ -1687,19 +1693,19 @@ export const ZodObject: core.$constructor<ZodObject> = /*@__PURE__*/ core.$const
     },
     catchall(catchall) {
       // `mergeDefs` rather than a spread: spreading reads `shape`, and resolving it can mint a whole fresh subtree
-      return this.clone(util.mergeDefs(this._zod.def, { catchall: catchall as any }));
+      return core.clone(this, util.mergeDefs(this._zod.def, { catchall: catchall as any }));
     },
     passthrough() {
-      return this.clone(util.mergeDefs(this._zod.def, { catchall: unknown() }));
+      return core.clone(this, util.mergeDefs(this._zod.def, { catchall: unknown() }));
     },
     loose() {
-      return this.clone(util.mergeDefs(this._zod.def, { catchall: unknown() }));
+      return core.clone(this, util.mergeDefs(this._zod.def, { catchall: unknown() }));
     },
     strict() {
-      return this.clone(util.mergeDefs(this._zod.def, { catchall: never() }));
+      return core.clone(this, util.mergeDefs(this._zod.def, { catchall: never() }));
     },
     strip() {
-      return this.clone(util.mergeDefs(this._zod.def, { catchall: undefined }));
+      return core.clone(this, util.mergeDefs(this._zod.def, { catchall: undefined }));
     },
     extend(incoming) {
       return util.extend(this, incoming);
@@ -1905,7 +1911,7 @@ export const ZodTuple: core.$constructor<ZodTuple> = /*@__PURE__*/ core.$constru
   },
   {
     rest(rest) {
-      return this.clone({
+      return core.clone(this, {
         ...this._zod.def,
         rest: rest as any as core.$ZodType,
       }) as any;
@@ -1914,7 +1920,7 @@ export const ZodTuple: core.$constructor<ZodTuple> = /*@__PURE__*/ core.$constru
       const def = this._zod.def;
       // a refinement was authored against the full arity; partialing would run it on a shorter array
       if (def.checks?.length) throw new Error(".partial() cannot be used on tuple schemas containing refinements");
-      return this.clone({
+      return core.clone(this, {
         ...def,
         items: def.items.map((item) => new ZodOptional({ type: "optional", innerType: item })),
       }) as any;
@@ -2862,7 +2868,7 @@ export const ZodInstanceOf: core.$constructor<ZodInstanceOf> = /*@__PURE__*/ cor
   {
     properties(shape: core.$ZodShape, params?: string | core.$ZodCheckPropertiesParams) {
       // asserts in place, so the narrowed output type is truthful without a wrapper
-      return this.check(core._properties(shape, params)) as any;
+      return _addCheck(this, core._properties(shape, params)) as any;
     },
   }
 );

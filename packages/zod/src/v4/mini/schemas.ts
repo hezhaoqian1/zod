@@ -74,20 +74,24 @@ export const ZodMiniType: core.$constructor<ZodMiniType> = /*@__PURE__*/ core.$c
     },
     check(...checks) {
       const def = this.def;
-      return this.clone(
+      return core.clone(
+        this,
         // preserve def getters without pulling util.mergeDefs into mini
         Object.defineProperties(
           {},
           {
             ...Object.getOwnPropertyDescriptors(def),
-            ...Object.getOwnPropertyDescriptors({
-              checks: [
+            checks: {
+              value: [
                 ...(def.checks ?? []),
                 ...checks.map((ch) =>
                   typeof ch === "function" ? { _zod: { check: ch, def: { check: "custom" }, onattach: [] } } : ch
                 ),
               ],
-            }),
+              writable: true,
+              enumerable: true,
+              configurable: true,
+            },
           }
         ) as typeof def,
         { parent: true }
@@ -1124,7 +1128,7 @@ export function catchall<T extends ZodMiniObject, U extends SomeType>(
   catchall: U
 ): ZodMiniObject<T["shape"], core.$catchall<U>> {
   // `mergeDefs` rather than a spread: spreading reads `shape`, and resolving it can mint a whole fresh subtree
-  return inst.clone(util.mergeDefs(inst._zod.def, { catchall: catchall as any })) as any;
+  return core.clone(inst, util.mergeDefs(inst._zod.def, { catchall: catchall as any })) as any;
 }
 
 // ZodMiniUnion

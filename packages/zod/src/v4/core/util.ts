@@ -486,14 +486,39 @@ function mirrorProps(target: object, source: Record<PropertyKey, any>): void {
 }
 
 export function mergeDefs(...defs: Record<string, any>[]): any {
-  const mergedDescriptors: Record<string, PropertyDescriptor> = {};
-
-  for (const def of defs) {
-    const descriptors = Object.getOwnPropertyDescriptors(def);
-    Object.assign(mergedDescriptors, descriptors);
+  const out: Record<PropertyKey, any> = {};
+  let hasSpecial = false;
+  for (let i = 0; i < defs.length; i++) {
+    const def = defs[i]!;
+    for (const k of Reflect.ownKeys(def)) {
+      const d = Object.getOwnPropertyDescriptor(def, k)!;
+      if (!d.configurable) {
+        let overridden = false;
+        for (let m = i + 1; m < defs.length; m++) {
+          if (Object.prototype.hasOwnProperty.call(defs[m]!, k)) {
+            overridden = true;
+            break;
+          }
+        }
+        if (overridden) continue;
+      }
+      if (
+        d.get ||
+        d.set ||
+        !d.enumerable ||
+        !d.writable ||
+        !d.configurable ||
+        k in Object.prototype ||
+        (hasSpecial && k in out)
+      ) {
+        hasSpecial = true;
+        Object.defineProperty(out, k, d);
+      } else {
+        out[k] = d.value;
+      }
+    }
   }
-
-  return Object.defineProperties({}, mergedDescriptors);
+  return out;
 }
 
 export function cloneDef(schema: schemas.$ZodType): any {
