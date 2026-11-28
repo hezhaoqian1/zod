@@ -410,3 +410,30 @@ test("a recursive union reports a failing chain in linear size", () => {
   expect(error.issues[40].path.length).toBe(40);
   expect(error.message.length).toBeLessThan(100_000);
 });
+
+test("union handles 150k shared issues without stack overflow and buckets distinct symbols in linear time", () => {
+  // 150k shared issues previously blew the JS stack in pushUnionIssues (`push(...shared)`)
+  const big = z.union([z.array(z.number()), z.array(z.number()).min(200_000)]);
+  const bigRes = big.safeParse(new Array(150_000).fill("x"));
+  expect(bigRes.success).toBe(false);
+  expect(bigRes.error!.issues.length).toBe(150_000);
+
+  // distinct Symbol() keys all stringify to "Symbol()" and must stay distinct in bucketing
+  const symUnion = z.union([z.record(z.string(), z.number()), z.record(z.string(), z.string())]);
+  const obj: Record<PropertyKey, unknown> = {};
+  const syms: symbol[] = [];
+  for (let i = 0; i < 2000; i++) {
+    const s = Symbol("k");
+    syms.push(s);
+    obj[s] = i;
+  }
+  const t0 = performance.now();
+  const symRes = symUnion.safeParse(obj);
+  const elapsed = performance.now() - t0;
+  expect(symRes.success).toBe(false);
+  expect(symRes.error!.issues.length).toBe(2000);
+  expect(symRes.error!.issues[0]!.path).toEqual([syms[0]]);
+  expect(symRes.error!.issues[1999]!.path).toEqual([syms[1999]]);
+  // previously ~1,500-1,900ms quadratic; linear bucketing finishes in well under 500ms even under load
+  expect(elapsed).toBeLessThan(500);
+});

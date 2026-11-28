@@ -2462,16 +2462,6 @@ function sameIssue(x: any, y: any, depth = 16): boolean {
   return true;
 }
 
-type IssueBucket = errors.$ZodIssue[] | Record<string, errors.$ZodIssue[]>;
-
-const pathKey = (iss: errors.$ZodIssue): string => iss.path.map(String).join("\0");
-
-function findIssue(bucket: IssueBucket, iss: errors.$ZodIssue): errors.$ZodIssue | undefined {
-  const list = Array.isArray(bucket) ? bucket : bucket[pathKey(iss)];
-  if (list) for (const other of list) if (other.message === iss.message && sameIssue(other, iss)) return other;
-  return undefined;
-}
-
 // an issue every option reports is reported once, beside the union, so options sharing a child don't each carry its errors; if an option is left with nothing else, it is the closest match and the shared issues alone explain the failure
 function pushUnionIssues(
   results: ParsePayload[],
@@ -2480,33 +2470,78 @@ function pushUnionIssues(
   ctx?: ParseContext
 ): ParsePayload {
   const lists = results.map((result) => result.issues.map((iss) => util.finalizeIssue(iss, ctx, core.config())));
-  // a long list is bucketed by path, so it isn't scanned once per issue
-  const buckets: IssueBucket[] = lists.some((list) => list.length > 15)
-    ? lists.map((list) => {
-        const map: Record<string, errors.$ZodIssue[]> = Object.create(null);
-        for (const iss of list) {
-          const key = pathKey(iss);
-          if (map[key]) map[key].push(iss);
-          else map[key] = [iss];
-        }
-        return map;
-      })
-    : lists;
   const shared: errors.$ZodRawIssue[] = [];
   let matched: Set<errors.$ZodIssue> | undefined;
   // a shared issue is necessarily among the first option's
-  lists[0]?.forEach((iss, i) => {
-    for (let o = 1; o < buckets.length; o++) if (!findIssue(buckets[o]!, iss)) return;
-    matched ??= new Set();
-    for (let o = 1; o < buckets.length; o++) matched.add(findIssue(buckets[o]!, iss)!);
-    matched.add(iss);
-    // already finalized, so an error map runs once per issue; the abort flag still has to reach the parent
-    shared.push({ ...iss, continue: results[0]!.issues[i]!.continue } as errors.$ZodRawIssue);
-  });
+  const list0 = lists[0];
+  if (list0) {
+    // bucket long lists by path so shared detection stays linear instead of quadratic
+    const useBuckets = lists.length > 1 && lists.some((list) => list.length > 15);
+    let symIds: Map<symbol, number> | undefined;
+    // distinguish distinct symbols with per-call ids so Symbol() keys don't collide into one bucket
+    const getPathKey = (iss: errors.$ZodIssue): string =>
+      iss.path
+        .map((seg) => {
+          if (typeof seg !== "symbol") return String(seg);
+          symIds ??= new Map();
+          let id = symIds.get(seg);
+          if (id === undefined) {
+            id = symIds.size;
+            symIds.set(seg, id);
+          }
+          return `\x01${id}`;
+        })
+        .join("\0");
+    // only options 1..n-1 are probed against list0, so option 0 needs no bucket map
+    const buckets: Array<errors.$ZodIssue[] | Record<string, errors.$ZodIssue[]>> = useBuckets
+      ? lists.map((list, idx) => {
+          if (idx === 0) return list;
+          const map: Record<string, errors.$ZodIssue[]> = Object.create(null);
+          for (const iss of list) {
+            const key = getPathKey(iss);
+            if (map[key]) map[key].push(iss);
+            else map[key] = [iss];
+          }
+          return map;
+        })
+      : lists;
+    const hits: errors.$ZodIssue[] = new Array(buckets.length - 1);
+    for (let i = 0; i < list0.length; i++) {
+      const iss = list0[i]!;
+      const key = useBuckets ? getPathKey(iss) : "";
+      let allFound = true;
+      for (let o = 1; o < buckets.length; o++) {
+        const list = useBuckets
+          ? (buckets[o] as Record<string, errors.$ZodIssue[]>)[key]
+          : (buckets[o] as errors.$ZodIssue[]);
+        let hit: errors.$ZodIssue | undefined;
+        if (list) {
+          for (const other of list) {
+            if (other.message === iss.message && sameIssue(other, iss)) {
+              hit = other;
+              break;
+            }
+          }
+        }
+        if (!hit) {
+          allFound = false;
+          break;
+        }
+        hits[o - 1] = hit;
+      }
+      if (!allFound) continue;
+      matched ??= new Set();
+      for (let o = 0; o < hits.length; o++) matched.add(hits[o]!);
+      matched.add(iss);
+      // already finalized, so an error map runs once per issue; the abort flag still has to reach the parent
+      shared.push({ ...iss, continue: results[0]!.issues[i]!.continue } as errors.$ZodRawIssue);
+    }
+  }
   const own = matched ? lists.map((list) => list.filter((iss) => !matched!.has(iss))) : lists;
   if (own.every((list) => list.length))
     final.issues.push({ code: "invalid_union", input: final.value, inst, errors: own });
-  final.issues.push(...shared);
+  // loop-push to avoid argument-list stack overflow on large shared issue lists
+  for (const iss of shared) final.issues.push(iss);
   return final;
 }
 

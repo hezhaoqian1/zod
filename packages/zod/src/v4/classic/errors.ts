@@ -62,7 +62,8 @@ const initializer = (inst: ZodError, issues: core.$ZodIssue[]) => {
     self.message = JSON.stringify(self.issues, util.jsonStringifyReplacer, 2);
   });
   _lazyMethod(proto, "addIssues", (self) => (issues: any) => {
-    self.issues.push(...issues);
+    // loop-push to avoid argument-list stack overflow on large issue arrays
+    for (const iss of issues) self.issues.push(iss);
     self.message = JSON.stringify(self.issues, util.jsonStringifyReplacer, 2);
   });
   Object.defineProperty(proto, "isEmpty", {

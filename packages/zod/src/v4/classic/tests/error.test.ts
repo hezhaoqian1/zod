@@ -1175,3 +1175,15 @@ test("toDotPath preserves leading empty segments and error formatters stay proto
   expect(tree.properties[protoKey].properties.constructor.errors).toEqual(["bad key"]);
   expect(tree.properties.toString.properties[sym].errors).toEqual(["union leaf"]);
 });
+
+test("ZodError.addIssues handles 150k issues without stack overflow", () => {
+  const err = new z.ZodError([]);
+  const batch = Array.from({ length: 150_000 }, (_, i) => ({
+    code: "custom" as const,
+    path: [i],
+    message: "e",
+  }));
+  err.addIssues(batch);
+  expect(err.issues.length).toBe(150_000);
+  expect(err.issues[149_999]!.path).toEqual([149_999]);
+});
