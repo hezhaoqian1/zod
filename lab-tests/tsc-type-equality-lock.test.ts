@@ -992,6 +992,592 @@ type _LockPR5cObjectAndEnum = [
   Expect<Equal<z.output<typeof ContextualPipeTransform>, string>>,
 ];
 
+// 12. FlatPick explicit depth-limit & edge-case guards (N=52 strictly above both O(2^N)@18 and 2-frame@47 cliffs)
+const WideObj54 = z.object({
+  k00: z.string(),
+  k01: z.string(),
+  k02: z.string(),
+  k03: z.string(),
+  k04: z.string(),
+  k05: z.string(),
+  k06: z.string(),
+  k07: z.string(),
+  k08: z.string(),
+  k09: z.string(),
+  k10: z.string(),
+  k11: z.string(),
+  k12: z.string(),
+  k13: z.string(),
+  k14: z.string(),
+  k15: z.string(),
+  k16: z.string(),
+  k17: z.string(),
+  k18: z.string(),
+  k19: z.string(),
+  k20: z.string(),
+  k21: z.string(),
+  k22: z.string(),
+  k23: z.string(),
+  k24: z.string(),
+  k25: z.string(),
+  k26: z.string(),
+  k27: z.string(),
+  k28: z.string(),
+  k29: z.string(),
+  k30: z.string(),
+  k31: z.string(),
+  k32: z.string(),
+  k33: z.string(),
+  k34: z.string(),
+  k35: z.string(),
+  k36: z.string(),
+  k37: z.string(),
+  k38: z.string(),
+  k39: z.string(),
+  k40: z.string(),
+  k41: z.string(),
+  k42: z.string(),
+  k43: z.string(),
+  k44: z.string(),
+  k45: z.string(),
+  k46: z.string(),
+  k47: z.string(),
+  k48: z.string(),
+  k49: z.string(),
+  k50: z.string(),
+  k51: z.string(),
+  k52: z.string(),
+  k53: z.string(),
+});
+const ClassicOmit52 = WideObj54.omit({ k00: true })
+  .omit({ k01: true })
+  .omit({ k02: true })
+  .omit({ k03: true })
+  .omit({ k04: true })
+  .omit({ k05: true })
+  .omit({ k06: true })
+  .omit({ k07: true })
+  .omit({ k08: true })
+  .omit({ k09: true })
+  .omit({ k10: true })
+  .omit({ k11: true })
+  .omit({ k12: true })
+  .omit({ k13: true })
+  .omit({ k14: true })
+  .omit({ k15: true })
+  .omit({ k16: true })
+  .omit({ k17: true })
+  .omit({ k18: true })
+  .omit({ k19: true })
+  .omit({ k20: true })
+  .omit({ k21: true })
+  .omit({ k22: true })
+  .omit({ k23: true })
+  .omit({ k24: true })
+  .omit({ k25: true })
+  .omit({ k26: true })
+  .omit({ k27: true })
+  .omit({ k28: true })
+  .omit({ k29: true })
+  .omit({ k30: true })
+  .omit({ k31: true })
+  .omit({ k32: true })
+  .omit({ k33: true })
+  .omit({ k34: true })
+  .omit({ k35: true })
+  .omit({ k36: true })
+  .omit({ k37: true })
+  .omit({ k38: true })
+  .omit({ k39: true })
+  .omit({ k40: true })
+  .omit({ k41: true })
+  .omit({ k42: true })
+  .omit({ k43: true })
+  .omit({ k44: true })
+  .omit({ k45: true })
+  .omit({ k46: true })
+  .omit({ k47: true })
+  .omit({ k48: true })
+  .omit({ k49: true })
+  .omit({ k50: true })
+  .omit({ k51: true });
+
+const ClassicPickBase = z.object({ a: z.string(), b: z.number(), c: z.boolean() });
+const ClassicPick52 = ClassicPickBase.pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true })
+  .pick({ a: true, b: true });
+
+const MiniWide26 = zm.object({
+  m00: zm.string(),
+  m01: zm.string(),
+  m02: zm.string(),
+  m03: zm.string(),
+  m04: zm.string(),
+  m05: zm.string(),
+  m06: zm.string(),
+  m07: zm.string(),
+  m08: zm.string(),
+  m09: zm.string(),
+  m10: zm.string(),
+  m11: zm.string(),
+  m12: zm.string(),
+  m13: zm.string(),
+  m14: zm.string(),
+  m15: zm.string(),
+  m16: zm.string(),
+  m17: zm.string(),
+  m18: zm.string(),
+  m19: zm.string(),
+  m20: zm.string(),
+  m21: zm.string(),
+  m22: zm.string(),
+  m23: zm.string(),
+  m24: zm.string(),
+  m25: zm.string(),
+});
+const mo01 = zm.omit(MiniWide26, { m00: true });
+const mo02 = zm.omit(mo01, { m01: true });
+const mo03 = zm.omit(mo02, { m02: true });
+const mo04 = zm.omit(mo03, { m03: true });
+const mo05 = zm.omit(mo04, { m04: true });
+const mo06 = zm.omit(mo05, { m05: true });
+const mo07 = zm.omit(mo06, { m06: true });
+const mo08 = zm.omit(mo07, { m07: true });
+const mo09 = zm.omit(mo08, { m08: true });
+const mo10 = zm.omit(mo09, { m09: true });
+const mo11 = zm.omit(mo10, { m10: true });
+const mo12 = zm.omit(mo11, { m11: true });
+const mo13 = zm.omit(mo12, { m12: true });
+const mo14 = zm.omit(mo13, { m13: true });
+const mo15 = zm.omit(mo14, { m14: true });
+const mo16 = zm.omit(mo15, { m15: true });
+const mo17 = zm.omit(mo16, { m16: true });
+const mo18 = zm.omit(mo17, { m17: true });
+const mo19 = zm.omit(mo18, { m18: true });
+const mo20 = zm.omit(mo19, { m19: true });
+const mo21 = zm.omit(mo20, { m20: true });
+const mo22 = zm.omit(mo21, { m21: true });
+const mo23 = zm.omit(mo22, { m22: true });
+const MiniOmit24 = zm.omit(mo23, { m23: true });
+
+const MiniPickBase = zm.object({ a: zm.string(), b: zm.number(), c: zm.boolean() });
+const mp01 = zm.pick(MiniPickBase, { a: true, b: true });
+const mp02 = zm.pick(mp01, { a: true, b: true });
+const mp03 = zm.pick(mp02, { a: true, b: true });
+const mp04 = zm.pick(mp03, { a: true, b: true });
+const mp05 = zm.pick(mp04, { a: true, b: true });
+const mp06 = zm.pick(mp05, { a: true, b: true });
+const mp07 = zm.pick(mp06, { a: true, b: true });
+const mp08 = zm.pick(mp07, { a: true, b: true });
+const mp09 = zm.pick(mp08, { a: true, b: true });
+const mp10 = zm.pick(mp09, { a: true, b: true });
+const mp11 = zm.pick(mp10, { a: true, b: true });
+const mp12 = zm.pick(mp11, { a: true, b: true });
+const mp13 = zm.pick(mp12, { a: true, b: true });
+const mp14 = zm.pick(mp13, { a: true, b: true });
+const mp15 = zm.pick(mp14, { a: true, b: true });
+const mp16 = zm.pick(mp15, { a: true, b: true });
+const mp17 = zm.pick(mp16, { a: true, b: true });
+const mp18 = zm.pick(mp17, { a: true, b: true });
+const mp19 = zm.pick(mp18, { a: true, b: true });
+const mp20 = zm.pick(mp19, { a: true, b: true });
+const mp21 = zm.pick(mp20, { a: true, b: true });
+const mp22 = zm.pick(mp21, { a: true, b: true });
+const mp23 = zm.pick(mp22, { a: true, b: true });
+const mp24 = zm.pick(mp23, { a: true, b: true });
+const mp25 = zm.pick(mp24, { a: true, b: true });
+const mp26 = zm.pick(mp25, { a: true, b: true });
+const mp27 = zm.pick(mp26, { a: true, b: true });
+const mp28 = zm.pick(mp27, { a: true, b: true });
+const mp29 = zm.pick(mp28, { a: true, b: true });
+const mp30 = zm.pick(mp29, { a: true, b: true });
+const mp31 = zm.pick(mp30, { a: true, b: true });
+const mp32 = zm.pick(mp31, { a: true, b: true });
+const mp33 = zm.pick(mp32, { a: true, b: true });
+const mp34 = zm.pick(mp33, { a: true, b: true });
+const mp35 = zm.pick(mp34, { a: true, b: true });
+const mp36 = zm.pick(mp35, { a: true, b: true });
+const mp37 = zm.pick(mp36, { a: true, b: true });
+const mp38 = zm.pick(mp37, { a: true, b: true });
+const mp39 = zm.pick(mp38, { a: true, b: true });
+const mp40 = zm.pick(mp39, { a: true, b: true });
+const mp41 = zm.pick(mp40, { a: true, b: true });
+const mp42 = zm.pick(mp41, { a: true, b: true });
+const mp43 = zm.pick(mp42, { a: true, b: true });
+const mp44 = zm.pick(mp43, { a: true, b: true });
+const mp45 = zm.pick(mp44, { a: true, b: true });
+const mp46 = zm.pick(mp45, { a: true, b: true });
+const mp47 = zm.pick(mp46, { a: true, b: true });
+const mp48 = zm.pick(mp47, { a: true, b: true });
+const mp49 = zm.pick(mp48, { a: true, b: true });
+const mp50 = zm.pick(mp49, { a: true, b: true });
+const mp51 = zm.pick(mp50, { a: true, b: true });
+const MiniPick52 = zm.pick(mp51, { a: true, b: true });
+
+// 16 interleaved (.extend + .omit + .pick) rounds = 48 ops (old Flatten<Pick/Omit> hits TS2589 at round 9)
+const Interleaved16 = z
+  .object({ base: z.string(), drop00: z.boolean() })
+  .extend({ a00: z.number(), tmp: z.string() })
+  .omit({ drop00: true })
+  .pick({ base: true, a00: true })
+  .extend({ a01: z.number(), tmp: z.string() })
+  .omit({ a00: true })
+  .pick({ base: true, a01: true })
+  .extend({ a02: z.number(), tmp: z.string() })
+  .omit({ a01: true })
+  .pick({ base: true, a02: true })
+  .extend({ a03: z.number(), tmp: z.string() })
+  .omit({ a02: true })
+  .pick({ base: true, a03: true })
+  .extend({ a04: z.number(), tmp: z.string() })
+  .omit({ a03: true })
+  .pick({ base: true, a04: true })
+  .extend({ a05: z.number(), tmp: z.string() })
+  .omit({ a04: true })
+  .pick({ base: true, a05: true })
+  .extend({ a06: z.number(), tmp: z.string() })
+  .omit({ a05: true })
+  .pick({ base: true, a06: true })
+  .extend({ a07: z.number(), tmp: z.string() })
+  .omit({ a06: true })
+  .pick({ base: true, a07: true })
+  .extend({ a08: z.number(), tmp: z.string() })
+  .omit({ a07: true })
+  .pick({ base: true, a08: true })
+  .extend({ a09: z.number(), tmp: z.string() })
+  .omit({ a08: true })
+  .pick({ base: true, a09: true })
+  .extend({ a10: z.number(), tmp: z.string() })
+  .omit({ a09: true })
+  .pick({ base: true, a10: true })
+  .extend({ a11: z.number(), tmp: z.string() })
+  .omit({ a10: true })
+  .pick({ base: true, a11: true })
+  .extend({ a12: z.number(), tmp: z.string() })
+  .omit({ a11: true })
+  .pick({ base: true, a12: true })
+  .extend({ a13: z.number(), tmp: z.string() })
+  .omit({ a12: true })
+  .pick({ base: true, a13: true })
+  .extend({ a14: z.number(), tmp: z.string() })
+  .omit({ a13: true })
+  .pick({ base: true, a14: true })
+  .extend({ a15: z.number(), tmp: z.string() })
+  .omit({ a14: true })
+  .pick({ base: true, a15: true });
+
+// recursive getter shapes across extend/omit/pick and self-omit getter
+const RecDepthNode = z.object({
+  id: z.string(),
+  extra: z.number(),
+  get next() {
+    return RecDepthNode.optional();
+  },
+});
+const RecDepthEdited = RecDepthNode.extend({ tag: z.boolean() })
+  .omit({ extra: true })
+  .pick({ id: true, tag: true, next: true });
+const RecSelfOmit = z.object({
+  a: z.string(),
+  b: z.number(),
+  get child() {
+    return RecSelfOmit.omit({ b: true }).optional();
+  },
+});
+
+const WideEnum54 = z.enum([
+  "e00",
+  "e01",
+  "e02",
+  "e03",
+  "e04",
+  "e05",
+  "e06",
+  "e07",
+  "e08",
+  "e09",
+  "e10",
+  "e11",
+  "e12",
+  "e13",
+  "e14",
+  "e15",
+  "e16",
+  "e17",
+  "e18",
+  "e19",
+  "e20",
+  "e21",
+  "e22",
+  "e23",
+  "e24",
+  "e25",
+  "e26",
+  "e27",
+  "e28",
+  "e29",
+  "e30",
+  "e31",
+  "e32",
+  "e33",
+  "e34",
+  "e35",
+  "e36",
+  "e37",
+  "e38",
+  "e39",
+  "e40",
+  "e41",
+  "e42",
+  "e43",
+  "e44",
+  "e45",
+  "e46",
+  "e47",
+  "e48",
+  "e49",
+  "e50",
+  "e51",
+  "e52",
+  "e53",
+]);
+const EnumExclude52 = WideEnum54.exclude(["e00"])
+  .exclude(["e01"])
+  .exclude(["e02"])
+  .exclude(["e03"])
+  .exclude(["e04"])
+  .exclude(["e05"])
+  .exclude(["e06"])
+  .exclude(["e07"])
+  .exclude(["e08"])
+  .exclude(["e09"])
+  .exclude(["e10"])
+  .exclude(["e11"])
+  .exclude(["e12"])
+  .exclude(["e13"])
+  .exclude(["e14"])
+  .exclude(["e15"])
+  .exclude(["e16"])
+  .exclude(["e17"])
+  .exclude(["e18"])
+  .exclude(["e19"])
+  .exclude(["e20"])
+  .exclude(["e21"])
+  .exclude(["e22"])
+  .exclude(["e23"])
+  .exclude(["e24"])
+  .exclude(["e25"])
+  .exclude(["e26"])
+  .exclude(["e27"])
+  .exclude(["e28"])
+  .exclude(["e29"])
+  .exclude(["e30"])
+  .exclude(["e31"])
+  .exclude(["e32"])
+  .exclude(["e33"])
+  .exclude(["e34"])
+  .exclude(["e35"])
+  .exclude(["e36"])
+  .exclude(["e37"])
+  .exclude(["e38"])
+  .exclude(["e39"])
+  .exclude(["e40"])
+  .exclude(["e41"])
+  .exclude(["e42"])
+  .exclude(["e43"])
+  .exclude(["e44"])
+  .exclude(["e45"])
+  .exclude(["e46"])
+  .exclude(["e47"])
+  .exclude(["e48"])
+  .exclude(["e49"])
+  .exclude(["e50"])
+  .exclude(["e51"]);
+
+const WideEnum100 = z.enum([
+  "w00",
+  "w01",
+  "w02",
+  "w03",
+  "w04",
+  "w05",
+  "w06",
+  "w07",
+  "w08",
+  "w09",
+  "w10",
+  "w11",
+  "w12",
+  "w13",
+  "w14",
+  "w15",
+  "w16",
+  "w17",
+  "w18",
+  "w19",
+  "w20",
+  "w21",
+  "w22",
+  "w23",
+  "w24",
+  "w25",
+  "w26",
+  "w27",
+  "w28",
+  "w29",
+  "w30",
+  "w31",
+  "w32",
+  "w33",
+  "w34",
+  "w35",
+  "w36",
+  "w37",
+  "w38",
+  "w39",
+  "w40",
+  "w41",
+  "w42",
+  "w43",
+  "w44",
+  "w45",
+  "w46",
+  "w47",
+  "w48",
+  "w49",
+  "w50",
+  "w51",
+  "w52",
+  "w53",
+  "w54",
+  "w55",
+  "w56",
+  "w57",
+  "w58",
+  "w59",
+  "w60",
+  "w61",
+  "w62",
+  "w63",
+  "w64",
+  "w65",
+  "w66",
+  "w67",
+  "w68",
+  "w69",
+  "w70",
+  "w71",
+  "w72",
+  "w73",
+  "w74",
+  "w75",
+  "w76",
+  "w77",
+  "w78",
+  "w79",
+  "w80",
+  "w81",
+  "w82",
+  "w83",
+  "w84",
+  "w85",
+  "w86",
+  "w87",
+  "w88",
+  "w89",
+  "w90",
+  "w91",
+  "w92",
+  "w93",
+  "w94",
+  "w95",
+  "w96",
+  "w97",
+  "w98",
+  "w99",
+]);
+const WideEnum100Extracted = WideEnum100.exclude(["w00"]).extract(["w01", "w99"]);
+
+// deferred generic FlatPick x 52 (catches both O(2^N)@20 and 2-frame@49 regressions)
+type FP4<T, K extends keyof T> = z.core.util.FlatPick<
+  z.core.util.FlatPick<z.core.util.FlatPick<z.core.util.FlatPick<T, K>, K>, K>,
+  K
+>;
+type FP16<T, K extends keyof T> = FP4<FP4<FP4<FP4<T, K>, K>, K>, K>;
+type FP52<T, K extends keyof T> = FP4<FP16<FP16<FP16<T, K>, K>, K>, K>;
+function readDeferredFlatPick52<T extends { a: string; b: number; c: boolean }>(v: FP52<T, "a" | "b">): string {
+  return v.a;
+}
+
+type _LockFlatPickDepthGuard = [
+  Expect<Equal<z.infer<typeof ClassicOmit52>, { k52: string; k53: string }>>,
+  Expect<Equal<z.infer<typeof ClassicPick52>, { a: string; b: number }>>,
+  Expect<Equal<zm.infer<typeof MiniOmit24>, { m24: string; m25: string }>>,
+  Expect<Equal<zm.infer<typeof MiniPick52>, { a: string; b: number }>>,
+  Expect<Equal<z.infer<typeof Interleaved16>, { base: string; a15: number }>>,
+  Expect<Equal<keyof z.infer<typeof RecDepthEdited>, "id" | "tag" | "next">>,
+  Expect<Equal<keyof z.infer<typeof RecSelfOmit>, "a" | "b" | "child">>,
+  Expect<Equal<z.infer<typeof EnumExclude52>, "e52" | "e53">>,
+  Expect<Equal<z.infer<typeof WideEnum100Extracted>, "w01" | "w99">>,
+  Expect<Equal<FP52<{ a: string; b: number; c: boolean }, "a" | "b">, { a: string; b: number }>>,
+  Expect<Equal<ReturnType<typeof readDeferredFlatPick52>, string>>,
+  Expect<Equal<z.core.util.FlatPick<{ a: string; b: number }, never>, {}>>,
+  Expect<Equal<z.core.util.FlatPick<never, never>, {}>>,
+  Expect<Equal<z.core.util.FlatPick<any, "a">, { a: any }>>,
+  Expect<
+    Equal<z.core.util.FlatPick<{ a: string; b: number } | { a: number; c: boolean }, "a">, { a: string | number }>
+  >,
+];
+
 type AllLocks = [
   _LockSanity,
   _LockCommon,
@@ -1005,6 +1591,7 @@ type AllLocks = [
   _LockRefineAndVariance,
   _LockBug1ExtendAndShape,
   _LockPR5cObjectAndEnum,
+  _LockFlatPickDepthGuard,
 ];
 
 function retainTypeLocks(_locks?: AllLocks): boolean {
@@ -1033,6 +1620,16 @@ describe("tsc exact type equality lock", () => {
     expect(NarrowedUnion.parse("ok")).toBe("ok");
     expect(NarrowedUnknown.parse({ id: "x" })).toEqual({ id: "x" });
     expect(RefinedStrChained.parse("ok")).toBe("ok");
+    expect(ClassicOmit52.parse({ k52: "a", k53: "b" })).toEqual({ k52: "a", k53: "b" });
+    expect(ClassicPick52.parse({ a: "x", b: 1 })).toEqual({ a: "x", b: 1 });
+    expect(MiniOmit24.parse({ m24: "a", m25: "b" })).toEqual({ m24: "a", m25: "b" });
+    expect(MiniPick52.parse({ a: "x", b: 1 })).toEqual({ a: "x", b: 1 });
+    expect(Interleaved16.parse({ base: "x", a15: 1 })).toEqual({ base: "x", a15: 1 });
+    expect(RecDepthEdited.parse({ id: "1", tag: true })).toEqual({ id: "1", tag: true });
+    expect(RecSelfOmit.parse({ a: "x", b: 1, child: { a: "y" } })).toEqual({ a: "x", b: 1, child: { a: "y" } });
+    expect(EnumExclude52.parse("e52")).toBe("e52");
+    expect(WideEnum100Extracted.parse("w99")).toBe("w99");
+    expect(readDeferredFlatPick52({ a: "hi", b: 1 })).toBe("hi");
     expect(RefinedUnionCb.parse("a")).toBe("a");
     expect(ExtractedEnum.options).toEqual(["a", "b"]);
     expect(ExcludedEnum.options).toEqual(["a", "b"]);
