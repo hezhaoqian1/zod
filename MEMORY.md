@@ -4,7 +4,7 @@
 - **Branch**: `ai-lab/zod-perf-hardening` (from `main` @ `d40c329`, `zod@4.6.7`)
 - **Remote Push Target**: `github` (`https://github.com/hezhaoqian1/zod.git`), **never** `origin`, **never** `--no-verify`, **never** force-push.
 - **Heartbeat Task**: `f610c870-b28f-479c-aac5-a545efc3477e/task-1940` (`*/15 * * * *`, `IsDaemon: true`) — silent exit if no actionable work; update `HOURLY_BRIEF.md` only on commits, milestones, or new decisions.
-- **Subagent Model (2026-11-28 18:39 Directive)**: Ephemeral task-scoped subagents via `invoke_subagent` with `Model: "inherit"` — `DeepCoder` (implementation/tests/benchmarks) and `DeepInvestigator` (read-only research/profiling/pre-commit diff review requiring `VERDICT: APPROVE`). Do NOT reuse retired long-lived sessions.
+**Subagent Policy (2026-11-29)**: 每个角色一个长期会话，**不按时间轮换**；只有上下文吃紧、连续两轮零产出、角色换赛道这三种情况才换，换之前在 MEMORY.md 写交接。详见 `D:oss-labsSUBAGENT_POLICY.md`。
 
 ---
 
