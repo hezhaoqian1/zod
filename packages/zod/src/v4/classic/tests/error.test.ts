@@ -1131,3 +1131,47 @@ test("en locale ignores prototype keys and parsedType guards non-string construc
     "Invalid input: expected string, received object"
   );
 });
+
+test("toDotPath preserves leading empty segments and error formatters stay prototype-safe on nested issues", () => {
+  const sym = Symbol("k");
+  expect(z.core.toDotPath([])).toBe("");
+  expect(z.core.toDotPath(["", "a"])).toBe(".a");
+  expect(z.core.toDotPath(["", "", "a"])).toBe("..a");
+  expect(z.core.toDotPath([{ key: "" }, { key: "a" }, { key: 0 }, { key: sym }, { key: "x-y" }])).toBe(
+    '.a[0]["Symbol(k)"]["x-y"]'
+  );
+
+  // prototype-colliding keys across flattenError, formatError, and treeifyError (including nested invalid_key/invalid_union)
+  const err = new z.ZodError([
+    {
+      code: "invalid_key",
+      origin: "record",
+      path: ["__proto__"],
+      issues: [{ code: "custom", path: ["constructor"], message: "bad key" }],
+      message: "bad key",
+    } as any,
+    {
+      code: "invalid_union",
+      path: ["toString"],
+      errors: [[{ code: "custom", path: [sym], message: "union leaf" }]],
+      message: "bad union",
+    } as any,
+  ]);
+  const protoKey = "__proto__";
+  const flat: any = z.flattenError(err);
+  expect(Object.getPrototypeOf(flat.fieldErrors)).toBe(Object.prototype);
+  expect(Object.prototype.hasOwnProperty.call(flat.fieldErrors, protoKey)).toBe(true);
+  expect(flat.fieldErrors.toString).toEqual(["bad union"]);
+
+  const fmt: any = z.formatError(err);
+  expect(Object.getPrototypeOf(fmt)).toBe(Object.prototype);
+  expect(Object.prototype.hasOwnProperty.call(fmt, protoKey)).toBe(true);
+  expect(fmt[protoKey].constructor._errors).toEqual(["bad key"]);
+  expect(fmt.toString[sym]._errors).toEqual(["union leaf"]);
+
+  const tree: any = z.treeifyError(err);
+  expect(Object.getPrototypeOf(tree.properties)).toBe(Object.prototype);
+  expect(Object.prototype.hasOwnProperty.call(tree.properties, protoKey)).toBe(true);
+  expect(tree.properties[protoKey].properties.constructor.errors).toEqual(["bad key"]);
+  expect(tree.properties.toString.properties[sym].errors).toEqual(["union leaf"]);
+});

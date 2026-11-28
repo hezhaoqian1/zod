@@ -308,18 +308,18 @@ type _FlattenedError<T, U = string> = {
   };
 };
 
-/** Get-or-create `obj[key]` as an own data property. A path segment naming an inherited member
- * ("toString", "constructor") would otherwise read through to the prototype, and assigning
- * "__proto__" would hit the setter instead of creating a key. */
-function node<T>(obj: any, key: PropertyKey, make: () => T): T {
-  if (!Object.prototype.hasOwnProperty.call(obj, key)) {
-    if (key === "__proto__") {
-      Object.defineProperty(obj, key, { value: make(), writable: true, enumerable: true, configurable: true });
-    } else {
-      obj[key] = make();
-    }
+// assign obj[key] as an own data property without triggering the __proto__ setter
+function setOwn<T>(obj: any, key: PropertyKey, value: T): T {
+  if (key === "__proto__") {
+    Object.defineProperty(obj, key, { value, writable: true, enumerable: true, configurable: true });
+  } else {
+    obj[key] = value;
   }
-  return obj[key];
+  return value;
+}
+
+function joinPath(a: readonly PropertyKey[], b: readonly PropertyKey[]): readonly PropertyKey[] {
+  return a.length === 0 ? b : b.length === 0 ? a : [...a, ...b];
 }
 
 export function flattenError<T>(error: $ZodError<T>): _FlattenedError<T>;
@@ -329,7 +329,11 @@ export function flattenError<T, U>(error: $ZodError<T>, mapper = (issue: $ZodIss
   const formErrors: U[] = [];
   for (const sub of error.issues) {
     if (sub.path.length > 0) {
-      node<U[]>(fieldErrors, sub.path[0]!, () => []).push(mapper(sub));
+      const key = sub.path[0]!;
+      const bucket: U[] = Object.prototype.hasOwnProperty.call(fieldErrors, key)
+        ? fieldErrors[key]
+        : setOwn(fieldErrors, key, []);
+      bucket.push(mapper(sub));
     } else {
       formErrors.push(mapper(sub));
     }
@@ -353,58 +357,39 @@ export function formatError<T>(error: $ZodError<T>): $ZodFormattedError<T>;
 export function formatError<T, U>(error: $ZodError<T>, mapper?: (issue: $ZodIssue) => U): $ZodFormattedError<T, U>;
 export function formatError<T, U>(error: $ZodError<T>, mapper = (issue: $ZodIssue) => issue.message as U) {
   const fieldErrors: $ZodFormattedError<T> = { _errors: [] } as any;
-  const processError = (error: { issues: $ZodIssue[] }, path: PropertyKey[] = []) => {
-    for (const issue of error.issues) {
+  const processError = (issues: $ZodIssue[], path: readonly PropertyKey[]) => {
+    for (const issue of issues) {
       if (issue.code === "invalid_union" && issue.errors.length) {
-        issue.errors.map((issues) => processError({ issues }, [...path, ...issue.path]));
-      } else if (issue.code === "invalid_key") {
-        processError({ issues: issue.issues }, [...path, ...issue.path]);
-      } else if (issue.code === "invalid_element") {
-        processError({ issues: issue.issues }, [...path, ...issue.path]);
+        const nextPath = joinPath(path, issue.path);
+        for (const branch of issue.errors) processError(branch, nextPath);
+      } else if (issue.code === "invalid_key" || issue.code === "invalid_element") {
+        processError(issue.issues, joinPath(path, issue.path));
       } else {
-        const fullpath = [...path, ...issue.path];
+        const fullpath = joinPath(path, issue.path);
         if (fullpath.length === 0) {
           (fieldErrors as any)._errors.push(mapper(issue));
         } else {
           let curr: any = fieldErrors;
-          let i = 0;
-          while (i < fullpath.length) {
+          for (let i = 0; i < fullpath.length; i++) {
             const el = fullpath[i]!;
             const terminal = i === fullpath.length - 1;
 
-            // `_errors` is reserved by this legacy format, so merge a matching path segment into the current node instead of treating its array as a child.
+            // `_errors` is reserved by this legacy format, so merge matching segments into the current node
             if (el === "_errors") {
               if (terminal) curr._errors.push(mapper(issue));
-              i++;
               continue;
             }
 
-            // A path element may collide with an inherited property name such as
-            // "__proto__" or "constructor". Truthiness checks read the prototype
-            // (so no node is created, then ._errors.push throws), and bracket
-            // assignment of "__proto__" hits the setter instead of creating an
-            // own key. Guard the read with hasOwnProperty and create the node
-            // with defineProperty so any path element becomes a real own key.
-            if (!Object.prototype.hasOwnProperty.call(curr, el)) {
-              Object.defineProperty(curr, el, {
-                value: { _errors: [] },
-                enumerable: true,
-                writable: true,
-                configurable: true,
-              });
-            }
-            const node = curr[el];
-            if (terminal) {
-              node._errors.push(mapper(issue));
-            }
-            curr = node;
-            i++;
+            // guard inherited prototype keys ("__proto__", "constructor") with hasOwnProperty and setOwn
+            const next = Object.prototype.hasOwnProperty.call(curr, el) ? curr[el] : setOwn(curr, el, { _errors: [] });
+            if (terminal) next._errors.push(mapper(issue));
+            curr = next;
           }
         }
       }
     }
   };
-  processError(error);
+  processError(error.issues, []);
   return fieldErrors;
 }
 
@@ -425,56 +410,39 @@ export function treeifyError<T>(error: $ZodError<T>): $ZodErrorTree<T>;
 export function treeifyError<T, U>(error: $ZodError<T>, mapper?: (issue: $ZodIssue) => U): $ZodErrorTree<T, U>;
 export function treeifyError<T, U>(error: $ZodError<T>, mapper = (issue: $ZodIssue) => issue.message as U) {
   const result: $ZodErrorTree<T, U> = { errors: [] } as any;
-  const processError = (error: { issues: $ZodIssue[] }, path: PropertyKey[] = []) => {
-    for (const issue of error.issues) {
+  const processError = (issues: $ZodIssue[], path: readonly PropertyKey[]) => {
+    for (const issue of issues) {
       if (issue.code === "invalid_union" && issue.errors.length) {
-        // regular union error
-        issue.errors.map((issues) => processError({ issues }, [...path, ...issue.path]));
-      } else if (issue.code === "invalid_key") {
-        processError({ issues: issue.issues }, [...path, ...issue.path]);
-      } else if (issue.code === "invalid_element") {
-        processError({ issues: issue.issues }, [...path, ...issue.path]);
+        const nextPath = joinPath(path, issue.path);
+        for (const branch of issue.errors) processError(branch, nextPath);
+      } else if (issue.code === "invalid_key" || issue.code === "invalid_element") {
+        processError(issue.issues, joinPath(path, issue.path));
       } else {
-        const fullpath = [...path, ...issue.path];
+        const fullpath = joinPath(path, issue.path);
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue));
           continue;
         }
 
         let curr: any = result;
-        let i = 0;
-        while (i < fullpath.length) {
+        for (let i = 0; i < fullpath.length; i++) {
           const el = fullpath[i]!;
-
-          const terminal = i === fullpath.length - 1;
           if (typeof el === "number") {
             curr.items ??= [];
             curr.items[el] ??= { errors: [] };
             curr = curr.items[el];
           } else {
             curr.properties ??= {};
-            // guard inherited keys ("__proto__", "constructor", Symbol.iterator) with hasOwnProperty and defineProperty
-            if (!Object.prototype.hasOwnProperty.call(curr.properties, el)) {
-              Object.defineProperty(curr.properties, el, {
-                value: { errors: [] },
-                enumerable: true,
-                writable: true,
-                configurable: true,
-              });
-            }
-            curr = curr.properties[el];
+            const props = curr.properties;
+            // guard inherited keys ("__proto__", "constructor", Symbol.iterator) with hasOwnProperty and setOwn
+            curr = Object.prototype.hasOwnProperty.call(props, el) ? props[el] : setOwn(props, el, { errors: [] });
           }
-
-          if (terminal) {
-            curr.errors.push(mapper(issue));
-          }
-
-          i++;
         }
+        curr.errors.push(mapper(issue));
       }
     }
   };
-  processError(error);
+  processError(error.issues, []);
   return result;
 }
 
@@ -511,32 +479,26 @@ export function treeifyError<T, U>(error: $ZodError<T>, mapper = (issue: $ZodIss
  * ```
  */
 export function toDotPath(_path: readonly (string | number | symbol | StandardSchemaV1.PathSegment)[]): string {
-  const segs: string[] = [];
-  const path: PropertyKey[] = _path.map((seg: any) => (typeof seg === "object" ? seg.key : seg));
-  for (const seg of path) {
-    if (typeof seg === "number") segs.push(`[${seg}]`);
-    else if (typeof seg === "symbol") segs.push(`[${JSON.stringify(String(seg))}]`);
-    else if (/[^\w$]/.test(seg)) segs.push(`[${JSON.stringify(seg)}]`);
-    else {
-      if (segs.length) segs.push(".");
-      segs.push(seg);
-    }
+  let out = "";
+  for (let i = 0; i < _path.length; i++) {
+    const raw: any = _path[i];
+    const seg: PropertyKey = typeof raw === "object" ? raw.key : raw;
+    if (typeof seg === "number") out += `[${seg}]`;
+    else if (typeof seg === "symbol") out += `[${JSON.stringify(String(seg))}]`;
+    else if (/[^\w$]/.test(seg)) out += `[${JSON.stringify(seg)}]`;
+    else out += i > 0 ? `.${seg}` : seg;
   }
-
-  return segs.join("");
+  return out;
 }
 
 export function prettifyError(error: StandardSchemaV1.FailureResult): string {
   const lines: string[] = [];
-  // sort by path length
-  const issues = [...error.issues].sort((a, b) => (a.path ?? []).length - (b.path ?? []).length);
+  const issues = [...error.issues].sort((a, b) => (a.path?.length ?? 0) - (b.path?.length ?? 0));
 
-  // Process each issue
   for (const issue of issues) {
     lines.push(`✖ ${issue.message}`);
     if (issue.path?.length) lines.push(`  → at ${toDotPath(issue.path)}`);
   }
 
-  // Convert Map to formatted string
   return lines.join("\n");
 }
