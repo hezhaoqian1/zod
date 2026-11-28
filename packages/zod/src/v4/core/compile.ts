@@ -1085,7 +1085,7 @@ function generateCheck(
       typeAccessor = generateNonOptionalCheck(doc, ctx, schema, accessor);
       break;
     case "tuple":
-      typeAccessor = generateTupleCheck(doc, ctx, schema, accessor);
+      typeAccessor = generateTupleCheck(doc, ctx, schema, accessor, buildsValue);
       break;
     case "union":
       typeAccessor = generateUnionCheck(doc, ctx, schema, accessor);
@@ -1740,48 +1740,65 @@ function generateNonOptionalCheck(doc: Doc, ctx: CompileContext, schema: SomeTyp
   return outputVar;
 }
 
-function generateTupleCheck(doc: Doc, ctx: CompileContext, schema: SomeType, accessor: string): string {
+function generateTupleCheck(
+  doc: Doc,
+  ctx: CompileContext,
+  schema: SomeType,
+  accessor: string,
+  buildsValue = true
+): string | null {
   const def = schema._zod.def as unknown as { items: SomeType[]; rest: SomeType | null };
   const items = def.items;
   const rest = def.rest;
 
   doc.write(`if (!Array.isArray(${accessor})) return INVALID;`);
 
-  // Mirror the runtime's getTupleOptStart: find the first index where every subsequent slot accepts `undefined` (i.e. is optional on input). Anything shorter than this is too_small; trailing absent slots are legal.
+  // mirror getTupleOptStart so trailing absent optional slots stay valid while shorter inputs fail
   const optinStart = getTupleOptStart(items, "optin");
   const optoutStart = getTupleOptStart(items, "optout");
 
-  // Length bounds
   if (rest) {
-    // With rest: minimum length is the last required input slot
     doc.write(`if (${accessor}.length < ${optinStart}) return INVALID;`);
+    generateSizeGate(doc, schema, `${accessor}.length`);
   } else {
-    // No rest: input must be in [optinStart, items.length]
     doc.write(`if (${accessor}.length < ${optinStart} || ${accessor}.length > ${items.length}) return INVALID;`);
   }
 
-  // Build the output in assignment order so absent optional-output tail slots can truncate while default/prefault slots still fill missing positions.
-  const outputVar = newVar(ctx);
-  doc.write(`const ${outputVar} = [];`);
+  const outputVar = buildsValue ? newVar(ctx) : null;
+  if (outputVar) {
+    const init = rest
+      ? optoutStart === items.length
+        ? `new Array(${accessor}.length)`
+        : `${accessor}.length > ${items.length} ? new Array(${accessor}.length) : []`
+      : "[]";
+    doc.write(`const ${outputVar} = ${init};`);
+  }
 
-  // Validate and collect each fixed item
-  for (let i = 0; i < items.length; i++) {
-    const itemSchema = items[i]!;
-    if (i >= optoutStart) {
-      doc.write(`if (${outputVar}.length === ${i}) {`);
-      doc.indented((d) => {
+  for (let i = 0; i < optoutStart; i++) {
+    const elemVar = newVar(ctx);
+    doc.write(`const ${elemVar} = ${accessor}[${i}];`);
+    const elemOutput = compileChild(doc, ctx, items[i]!, elemVar, buildsValue);
+    if (outputVar && elemOutput !== null) doc.write(`${outputVar}[${i}] = ${elemOutput};`);
+  }
+
+  if (optoutStart < items.length) {
+    const tailLabel = newVar(ctx);
+    doc.write(`${tailLabel}: {`);
+    doc.indented((d) => {
+      for (let i = optoutStart; i < items.length; i++) {
+        const itemSchema = items[i]!;
         d.write(`if (${i} < ${accessor}.length) {`);
         d.indented((d2) => {
           const elemVar = newVar(ctx);
           d2.write(`const ${elemVar} = ${accessor}[${i}];`);
-          const elemOutput = compileChild(d2, ctx, itemSchema, elemVar);
-          d2.write(`${outputVar}[${i}] = ${elemOutput};`);
+          const elemOutput = compileChild(d2, ctx, itemSchema, elemVar, buildsValue);
+          if (outputVar && elemOutput !== null) d2.write(`${outputVar}[${i}] = ${elemOutput};`);
         });
         d.write(`} else {`);
         d.indented((d2) => {
-          // Middle rung: absence supplies nothing in its place, so truncate rather than running the item on `undefined` and keeping what it invents. Mirrors the leading gate in `handleTupleResults`.
+          // middle rung supplies nothing when absent so truncate the rest of the optional tail
           if (dropsWhenAbsent(itemSchema)) {
-            d2.write(`${outputVar}.length = ${i};`);
+            d2.write(`break ${tailLabel};`);
             return;
           }
           const elemVar = newVar(ctx);
@@ -1790,36 +1807,30 @@ function generateTupleCheck(doc: Doc, ctx: CompileContext, schema: SomeType, acc
           d2.write(`const ${branchVar} = (() => {`);
           const bails = trackBails(ctx, () =>
             d2.indented((d3) => {
-              const elemOutput = compileChild(d3, ctx, itemSchema, elemVar);
+              const elemOutput = compileChild(d3, ctx, itemSchema, elemVar, true);
               d3.write(`return ${elemOutput};`);
             })
           );
           d2.write(`})();`);
           // a bail-out is not the failure an absent slot truncates on
           if (bails) d2.write(`if (${branchVar} === INVALID) return INVALID;`);
-          d2.write(`if (${branchVar} === INVALID || ${branchVar} === undefined) ${outputVar}.length = ${i};`);
-          d2.write(`else ${outputVar}[${i}] = ${branchVar};`);
+          d2.write(`if (${branchVar} === INVALID || ${branchVar} === undefined) break ${tailLabel};`);
+          if (outputVar) d2.write(`${outputVar}[${i}] = ${branchVar};`);
         });
         d.write(`}`);
-      });
-      doc.write(`}`);
-    } else {
-      const elemVar = newVar(ctx);
-      doc.write(`const ${elemVar} = ${accessor}[${i}];`);
-      const elemOutput = compileChild(doc, ctx, itemSchema, elemVar);
-      doc.write(`${outputVar}[${i}] = ${elemOutput};`);
-    }
+      }
+    });
+    doc.write(`}`);
   }
 
-  // Validate and collect rest elements if present
   if (rest) {
     const iVar = newVar(ctx);
     const elemVar = newVar(ctx);
     doc.write(`for (let ${iVar} = ${items.length}; ${iVar} < ${accessor}.length; ${iVar}++) {`);
     doc.indented((d) => {
       d.write(`const ${elemVar} = ${accessor}[${iVar}];`);
-      const elemOutput = compileChild(d, ctx, rest, elemVar);
-      d.write(`${outputVar}[${iVar}] = ${elemOutput};`);
+      const elemOutput = compileChild(d, ctx, rest, elemVar, buildsValue);
+      if (outputVar && elemOutput !== null) d.write(`${outputVar}[${iVar}] = ${elemOutput};`);
     });
     doc.write(`}`);
   }

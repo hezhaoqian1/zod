@@ -2126,3 +2126,45 @@ test("compiled z.property reads getters once, supports symbols, and islands non-
   const anyPropCompiled = compile(z.any().check(z.property("a", z.any())), { strict: true });
   expect(() => anyPropCompiled.safeParse(null)).toThrow(TypeError);
 });
+
+test("compiled tuple gates rest maxLength, supports assert-only validate, and truncates optional tails via label", () => {
+  let runs = 0;
+  const restSchema = z
+    .tuple(
+      [z.string()],
+      z.number().refine(() => {
+        runs++;
+        return true;
+      })
+    )
+    .check(z.maxLength(3));
+  const compiledRest = compile(restSchema, { strict: true });
+  expect(compiledRest.safeParse(["a", 1, 2, 3]).success).toBe(false);
+  expect(runs).toBe(0);
+  expect(z.validate(compiledRest, ["a", 1, 2, 3])).toBe(false);
+  expect(runs).toBe(0);
+
+  // assert-only validate skips output array construction on rest and optional-tail tuples
+  const assertRestSchema = z.tuple([z.string()], z.number());
+  expect(compileFn(assertRestSchema, { assertOnly: true, debug: true }).code).not.toMatch(/= \[\]|new Array/);
+  const assertRest = compile(assertRestSchema, { strict: true });
+  expect(z.validate(assertRest, ["a", 1, 2, 3])).toBe(true);
+  expect(z.validate(assertRest, ["a", 1, "bad"])).toBe(false);
+
+  const optTail = compile(
+    z.tuple(
+      [z.string(), z.string().default("d").optional(), z.number().optional(), z.boolean().optional()],
+      z.number()
+    ),
+    { strict: true }
+  );
+  expect(optTail.parse(["a"])).toEqual(["a", "d"]);
+  expect(optTail.parse(["a", "b", 1, true, 2, 3])).toEqual(["a", "b", 1, true, 2, 3]);
+  expect(z.validate(optTail, ["a"])).toBe(true);
+  expect(z.validate(optTail, ["a", "b", 1, true, "bad"])).toBe(false);
+  // sparse rest hole reads as undefined and rejects number rest
+  const sparse = new Array(5);
+  sparse[0] = "a";
+  expect(assertRest.safeParse(sparse).success).toBe(false);
+  expect(z.validate(assertRest, sparse)).toBe(false);
+});

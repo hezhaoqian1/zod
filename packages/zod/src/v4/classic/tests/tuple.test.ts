@@ -518,3 +518,58 @@ test("async rest elements land at their own index", async () => {
   expect(await schema.parseAsync(["a", "b", "c", "d"])).toEqual(["a", "b", "c", "d"]);
   expect((await schema.safeParseAsync(["a", "b", 1, "d"])).error!.issues).toMatchObject([{ path: [2] }]);
 });
+
+test("rest tuple with maxLength skips element parsing on oversized input while fixed tuple keeps its own too_big", () => {
+  let runs = 0;
+  const elem = z.number().refine(() => {
+    runs++;
+    return true;
+  });
+  const restSchema = z.tuple([z.string()], elem).check(z.maxLength(3));
+  const oversized = restSchema.safeParse(["a", 1, 2, 3]);
+  expect(oversized.success).toBe(false);
+  expect(oversized.error!.issues).toMatchObject([{ code: "too_big", maximum: 3, path: [] }]);
+  expect(runs).toBe(0);
+  expect(restSchema.parse(["a", 1, 2])).toEqual(["a", 1, 2]);
+  expect(runs).toBe(2);
+
+  // fixed tuple keeps tuple arity too_big instead of letting capSize preempt it
+  const fixed = z.tuple([z.string()]).check(z.maxLength(2));
+  const fixedRes = fixed.safeParse([1, "b", "c"]);
+  expect(fixedRes.success).toBe(false);
+  expect(fixedRes.error!.issues).toMatchObject([
+    { code: "too_big", maximum: 1, path: [] },
+    { code: "invalid_type", path: [0] },
+  ]);
+});
+
+test("absent optional tail slots do not execute item refinements or transforms", () => {
+  let tailRuns = 0;
+  let afterDefaultRuns = 0;
+  const schema = z.tuple([
+    z.string(),
+    z.string().default("d").optional(),
+    z
+      .string()
+      .optional()
+      .refine(() => {
+        tailRuns++;
+        return true;
+      }),
+    z
+      .number()
+      .default(9)
+      .optional()
+      .refine(() => {
+        afterDefaultRuns++;
+        return true;
+      }),
+  ]);
+  expect(schema.parse(["a"])).toEqual(["a", "d"]);
+  expect(tailRuns).toBe(0);
+  expect(afterDefaultRuns).toBe(0);
+  // explicit undefined still executes index 2
+  expect(schema.parse(["a", "b", undefined])).toEqual(["a", "b", undefined, 9]);
+  expect(tailRuns).toBe(1);
+  expect(afterDefaultRuns).toBe(1);
+});

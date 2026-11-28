@@ -3053,6 +3053,8 @@ export const $ZodTuple: core.$constructor<$ZodTuple> = /*@__PURE__*/ core.$const
   const items = def.items;
   const memo = core.globalConfig.memoizer;
   memo?.attach(inst);
+  let optinStart: number | undefined;
+  let optoutStart: number | undefined;
 
   inst._zod.parse = (payload, ctx) => {
     const input = payload.value;
@@ -3066,14 +3068,10 @@ export const $ZodTuple: core.$constructor<$ZodTuple> = /*@__PURE__*/ core.$const
       return payload;
     }
 
-    payload.value = memo ? memo.alloc(inst, payload, [] as unknown[], ctx) : [];
-    const proms: Promise<any>[] = [];
-
-    const optinStart = getTupleOptStart(items, "optin");
-    const optoutStart = getTupleOptStart(items, "optout");
-
+    const len = input.length;
     if (!def.rest) {
-      if (input.length < optinStart) {
+      optinStart ??= getTupleOptStart(items, "optin");
+      if (len < optinStart) {
         payload.issues.push({
           code: "too_small",
           minimum: optinStart,
@@ -3084,7 +3082,7 @@ export const $ZodTuple: core.$constructor<$ZodTuple> = /*@__PURE__*/ core.$const
         });
         return payload;
       }
-      if (input.length > items.length) {
+      if (len > items.length) {
         payload.issues.push({
           code: "too_big",
           maximum: items.length,
@@ -3096,14 +3094,32 @@ export const $ZodTuple: core.$constructor<$ZodTuple> = /*@__PURE__*/ core.$const
       }
     }
 
-    // Run every item in parallel, collecting results into an indexed array. The post-processing in `handleTupleResults` walks them in order so it can decide whether an absent optional-output error can truncate the tail or must be reported to preserve required output.
-    const itemResults: ParsePayload[] = new Array(items.length);
+    const out = def.rest && len > items.length ? Array(len) : [];
+    payload.value = memo ? memo.alloc(inst, payload, out, ctx) : out;
+
+    let optout = items.length;
+    let itemEnd = items.length;
+    if (len < items.length) {
+      optout = optoutStart ??= getTupleOptStart(items, "optout");
+      // stop before absent middle-rung optional slots so neither parse nor side effects run for truncated tails
+      for (let i = len > optout ? len : optout; i < items.length; i++) {
+        if (items[i]._zod.optin === "optional") {
+          itemEnd = i;
+          break;
+        }
+      }
+    }
+
+    let proms: Promise<any>[] | undefined;
+    // run every non-truncated fixed item in parallel; handleTupleResults walks them in order for tail truncation
+    const itemResults: ParsePayload[] = new Array(itemEnd);
     // only tracked when there is a rest loop to skip
     const abortEarly = def.rest ? ctx?.abortEarly : undefined;
     let itemAborted = false;
-    for (let i = 0; i < items.length; i++) {
+    for (let i = 0; i < itemEnd; i++) {
       const r = items[i]._zod.run({ value: input[i], issues: [] }, ctx);
       if (r instanceof Promise) {
+        proms ??= [];
         proms.push(
           r.then((rr) => {
             itemResults[i] = rr;
@@ -3117,27 +3133,25 @@ export const $ZodTuple: core.$constructor<$ZodTuple> = /*@__PURE__*/ core.$const
 
     // sound because rest is non-empty exactly when every fixed index is present, the one case handleTupleResults cannot discard an item's issues
     if (def.rest && !itemAborted) {
-      let seen = payload.issues.length;
       // the loop's own `let i` gives each async element its own index
-      for (let i = items.length; i < input.length; i++) {
-        if (abortEarly && payload.issues.length !== seen) {
-          if (util.aborted(payload, seen)) break;
-          seen = payload.issues.length;
-        }
+      for (let i = items.length; i < len; i++) {
         const result = def.rest._zod.run({ value: input[i], issues: [] }, ctx);
         if (result instanceof Promise) {
-          proms.push(result.then((r) => handleTupleResult(r, payload, i)));
+          proms ??= [];
+          proms.push(result.then((r) => handleArrayResult(r, payload, i)));
         } else {
-          handleTupleResult(result, payload, i);
+          handleArrayResult(result, payload, i);
+          if (abortEarly && result.issues.length !== 0 && util.aborted(result)) break;
         }
       }
     }
 
-    if (proms.length) {
-      return Promise.all(proms).then(() => handleTupleResults(itemResults, payload, items, input, optoutStart));
+    if (proms) {
+      return Promise.all(proms).then(() => handleTupleResults(itemResults, payload, items, input, optout));
     }
-    return handleTupleResults(itemResults, payload, items, input, optoutStart);
+    return handleTupleResults(itemResults, payload, items, input, optout);
   };
+  if (def.rest) capSize(inst, arraySize);
 });
 
 function getTupleOptStart(items: readonly $ZodType[], key: "optin" | "optout") {
@@ -3149,13 +3163,6 @@ function getTupleOptStart(items: readonly $ZodType[], key: "optin" | "optout") {
   return 0;
 }
 
-function handleTupleResult(result: ParsePayload, final: ParsePayload<any[]>, index: number) {
-  if (result.issues.length) {
-    util.pushPrefixed(final.issues, index, result.issues);
-  }
-  final.value[index] = result.value;
-}
-
 function handleTupleResults(
   itemResults: ParsePayload[],
   final: ParsePayload<any[]>,
@@ -3163,17 +3170,11 @@ function handleTupleResults(
   input: unknown[],
   optoutStart: number
 ) {
-  // Walk results in order. Mirror $ZodObject's swallow-on-absent-optional rule, but only after `optoutStart`: the first index where the output tuple tail can be absent.
-  for (let i = 0; i < items.length; i++) {
+  // mirror $ZodObject's swallow-on-absent-optional rule after optoutStart
+  for (let i = 0; i < itemResults.length; i++) {
     const r = itemResults[i];
-    const isPresent = i < input.length;
-    // The array analog of `handlePropertyResult`'s absent-key early return: the middle rung permits absence without supplying anything in its place, so the tail truncates here instead of materializing whatever the item made of `undefined`.
-    if (!isPresent && i >= optoutStart && items[i]._zod.optin === "optional") {
-      final.value.length = i;
-      break;
-    }
     if (r.issues.length) {
-      if (!isPresent && i >= optoutStart) {
+      if (i >= input.length && i >= optoutStart) {
         final.value.length = i;
         break;
       }
@@ -3182,12 +3183,7 @@ function handleTupleResults(
     final.value[i] = r.value;
   }
 
-  // Drop trailing slots that produced `undefined` for absent input
-  // (the array analog of an absent optional key on an object). The
-  // `i >= input.length` floor is critical: an explicit `undefined`
-  // *inside* the input must be preserved even when the schema is
-  // optional-out (e.g. `z.string().or(z.undefined())` accepting an
-  // explicit undefined value).
+  // drop trailing absent slots that produced undefined while keeping explicit undefined inside input
   for (let i = final.value.length - 1; i >= input.length; i--) {
     if (items[i]._zod.optout === "optional" && final.value[i] === undefined) {
       final.value.length = i;
