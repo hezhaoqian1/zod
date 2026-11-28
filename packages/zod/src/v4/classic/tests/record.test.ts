@@ -902,3 +902,28 @@ test("a finite __proto__ key is ignored whether present or missing", () => {
   expect(Object.prototype.hasOwnProperty.call(parsed, "__proto__")).toBe(false);
   expect(schema.parse(Object.fromEntries([["__proto__", 123]]))).toEqual({});
 });
+
+test("cached exhaustive recordKeys survives mid-loop throws and handles numeric/mixed literal keys across parses", () => {
+  let shouldThrow = true;
+  const mixed = z.record(
+    z.literal([1, "a"]),
+    z.number().refine((n) => {
+      if (shouldThrow && n === 2) throw new RangeError("first pass boom");
+      return true;
+    })
+  );
+  expect(() => mixed.parse({ 1: 1, a: 2 })).toThrow(RangeError);
+  shouldThrow = false;
+  // first successful parse builds the mixed key cache; subsequent parses reuse it
+  expect(mixed.parse({ 1: 1, a: 2 })).toEqual({ 1: 1, a: 2 });
+  expect(mixed.safeParse({ 1: 1, a: 2, 3: 3 }).error!.issues).toMatchObject([
+    { code: "unrecognized_keys", keys: ["3"] },
+  ]);
+
+  // string-only exhaustive enum reuses values Set across parses and still rejects unrecognized keys
+  const strEnum = z.record(z.enum(["a", "b"]), z.number());
+  expect(strEnum.parse({ a: 1, b: 2 })).toEqual({ a: 1, b: 2 });
+  expect(strEnum.safeParse({ a: 1, b: 2, c: 3 }).error!.issues).toMatchObject([
+    { code: "unrecognized_keys", keys: ["c"] },
+  ]);
+});

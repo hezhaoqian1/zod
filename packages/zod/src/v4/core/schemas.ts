@@ -3276,6 +3276,7 @@ export const $ZodRecord: core.$constructor<$ZodRecord> = /*@__PURE__*/ core.$con
   $ZodType.init(inst, def);
   const memo = core.globalConfig.memoizer;
   memo?.attach(inst);
+  let recordKeys: Set<unknown> | undefined;
 
   inst._zod.parse = (payload, ctx) => {
     const input = payload.value;
@@ -3292,16 +3293,16 @@ export const $ZodRecord: core.$constructor<$ZodRecord> = /*@__PURE__*/ core.$con
     }
 
     // no guard in either loop below: a record's invalid_key aborts but an enclosing intersection can reconcile it, so a stopped loop hides keys the sibling does not own and the intersection then rejects nothing
-    const proms: Promise<any>[] = [];
+    let proms: Promise<any>[] | undefined;
 
     const values = def.keyType._zod.values;
     if (values && !def.partial) {
       payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
-      const recordKeys = new Set<string | symbol>();
+      let hasNum = false;
       for (const key of values) {
         if (typeof key === "string" || typeof key === "number" || typeof key === "symbol") {
-          recordKeys.add(typeof key === "number" ? key.toString() : key);
-          // A declared __proto__ is stripped but is not an unrecognized key.
+          if (!recordKeys && typeof key === "number") hasNum = true;
+          // a declared __proto__ is stripped but is not an unrecognized key
           if (key === "__proto__") continue;
           const keyResult = def.keyType._zod.run({ value: key, issues: [] }, ctx);
           if (keyResult instanceof Promise) {
@@ -3323,6 +3324,7 @@ export const $ZodRecord: core.$constructor<$ZodRecord> = /*@__PURE__*/ core.$con
           const result = def.valueType._zod.run({ value: input[key], issues: [] }, ctx);
 
           if (result instanceof Promise) {
+            proms ??= [];
             proms.push(
               result.then((result) => {
                 if (result.issues.length) {
@@ -3339,6 +3341,9 @@ export const $ZodRecord: core.$constructor<$ZodRecord> = /*@__PURE__*/ core.$con
           }
         }
       }
+
+      // for..in only yields strings, so values itself suffices unless numeric keys need stringification
+      recordKeys ??= hasNum ? new Set(Array.from(values, (k) => (typeof k === "number" ? String(k) : k))) : values;
 
       let unrecognized!: string[];
       for (const key in input) {
@@ -3375,8 +3380,8 @@ export const $ZodRecord: core.$constructor<$ZodRecord> = /*@__PURE__*/ core.$con
           throw new Error("Async schemas not supported in object keys currently");
         }
 
-        // Numeric string fallback: if key is a numeric string and failed, retry with Number(key). This handles z.number(), z.literal([1, 2, 3]), and unions containing numeric literals
-        const checkNumericKey = typeof key === "string" && regexes.number.test(key) && keyResult.issues.length;
+        // retry numeric strings as numbers only when the string pass failed
+        const checkNumericKey = keyResult.issues.length && typeof key === "string" && regexes.number.test(key);
         if (checkNumericKey) {
           const retryResult = def.keyType._zod.run({ value: Number(key), issues: [] }, ctx);
           if (retryResult instanceof Promise) {
@@ -3415,6 +3420,7 @@ export const $ZodRecord: core.$constructor<$ZodRecord> = /*@__PURE__*/ core.$con
         const result = def.valueType._zod.run({ value: input[key], issues: [] }, ctx);
 
         if (result instanceof Promise) {
+          proms ??= [];
           proms.push(
             result.then((result) => {
               if (result.issues.length) {
@@ -3443,7 +3449,7 @@ export const $ZodRecord: core.$constructor<$ZodRecord> = /*@__PURE__*/ core.$con
       }
     }
 
-    if (proms.length) {
+    if (proms) {
       return Promise.all(proms).then(() => payload);
     }
     return payload;
