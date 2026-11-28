@@ -887,3 +887,102 @@ test("catch-all parts separated by literals reject a backtracking payload in lin
   expect(nestedAlt._zod.matcher).not.toBe(nestedAlt._zod.pattern);
   expect(union25._zod.matcher).not.toBe(union25._zod.pattern);
 }, 120_000);
+
+test("growing the shared NFA frame preserves repeat generation counters", () => {
+  // each step forces a frame growth below 4096 states so stale pushedGen/currZeroGen would collide if gen reset to 0
+  const t1 = "x".repeat(300);
+  const t2 = "x".repeat(550);
+  const t3 = "x".repeat(1150);
+  const t4 = "x".repeat(2400);
+  const g1 = z.templateLiteral([z.string().regex(/a{2,4}/), z.string().regex(/b{2,4}/), t1]);
+  const g2 = z.templateLiteral([z.string().regex(/a{2,4}/), z.string().regex(/b{2,4}/), t2]);
+  const g3 = z.templateLiteral([z.string(), z.string().regex(/a{2,4}/), z.string().regex(/b{2,4}/), t3]);
+  const g4 = z.templateLiteral([z.string().regex(/a{2,4}/), z.string().regex(/b{2,4}/), t4]);
+
+  expect(g1.safeParse("").success).toBe(false);
+  expect(g2.safeParse(`aabb${t2}`).success).toBe(true);
+  expect(g3.safeParse("x").success).toBe(false);
+  expect(g4.safeParse(`aaaaabb${t4}`).success).toBe(false);
+  expect(g4.safeParse(`aabb${t4}`).success).toBe(true);
+});
+
+test("linear NFA defends multi-enum, named capture, large bounded quantifiers, and lookahead formats", () => {
+  const e20 = z.enum(Array.from({ length: 20 }, (_, i) => "a".repeat(i + 1)));
+  const multiEnum = z.templateLiteral([e20, e20, e20, e20, e20, e20, e20, "!"]);
+  const namedCap = z.templateLiteral([z.string().regex(/(?<g>a+)+/), "!"]);
+  const min4097 = z.templateLiteral([z.string().min(4097), z.number(), z.number(), z.number(), "!"]);
+  const tripleBound = z.templateLiteral([
+    z.string().min(1000).max(2000),
+    z.string().min(1000).max(2000),
+    z.string().min(1000).max(2000),
+    "!",
+  ]);
+  const tripleMax = z.templateLiteral([z.string().max(4097), z.string().max(4097), z.string().max(4097), "!"]);
+  const strMax1900 = z.templateLiteral([z.string(), z.string().max(1900), "!"]);
+  const largeClamp = z.templateLiteral([z.string().min(4097).max(4098), z.string().min(4097).max(4098), "!"]);
+  const ibanNum = z.templateLiteral([z.iban(), z.number(), z.number(), z.number(), "!"]);
+  const durNum = z.templateLiteral([z.iso.duration(), z.number(), z.number(), z.number(), "!"]);
+  const emojiNum = z.templateLiteral([z.emoji(), z.number(), z.number(), z.number(), "!"]);
+  const unanchoredDur = z.templateLiteral([z.string(), z.iso.duration(), "!"]);
+
+  const redosCases: [z.ZodTemplateLiteral<string>, string][] = [
+    [multiEnum, `${"a".repeat(60)}?`],
+    [namedCap, `${"a".repeat(24)}?`],
+    [min4097, `${"1".repeat(4800)}?`],
+    [tripleBound, `${"a".repeat(3700)}?`],
+    [tripleMax, `${"a".repeat(700)}?`],
+    [strMax1900, `${"a".repeat(20_000)}?`],
+    [largeClamp, `${"a".repeat(8196)}?`],
+    [ibanNum, `DE44${"1".repeat(800)}?`],
+    [durNum, `P1Y${"1".repeat(800)}?`],
+    [emojiNum, `p${"1".repeat(800)}?`],
+    [unanchoredDur, `${"P".repeat(2000)}?`],
+  ];
+
+  for (const [schema, payload] of redosCases) {
+    expect(schema._zod.matcher).not.toBe(schema._zod.pattern);
+    for (const target of [schema, z.compile(schema, { strict: true })]) {
+      expect(target.safeParse(payload).success).toBe(false);
+      let best = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < 3; i++) {
+        const start = performance.now();
+        target.safeParse(payload);
+        best = Math.min(best, performance.now() - start);
+      }
+      expect(best).toBeLessThan(50);
+    }
+  }
+
+  // accept and reject parity against pattern.test()
+  const parityCases: [z.ZodTemplateLiteral<string>, string[], string[]][] = [
+    [multiEnum, ["aaaaaaa!", `${"a".repeat(140)}!`], ["aaaaaa!", `${"a".repeat(141)}!`]],
+    [namedCap, ["a!", "aaaa!"], ["!", "ab!"]],
+    [min4097, [`${"x".repeat(4097)}123!`, `${"1".repeat(4100)}!`], [`${"1".repeat(4099)}!`, `${"x".repeat(4096)}123!`]],
+    [tripleBound, [`${"a".repeat(3000)}!`, `${"a".repeat(6000)}!`], [`${"a".repeat(2999)}!`, `${"a".repeat(6001)}!`]],
+    [tripleMax, ["!", `${"a".repeat(12291)}!`], [`${"a".repeat(12292)}!`]],
+    [strMax1900, ["!", `${"a".repeat(5000)}!`], ["", `${"a".repeat(5000)}`]],
+    [largeClamp, [`${"a".repeat(8194)}!`, `${"a".repeat(8196)}!`], [`${"a".repeat(8193)}!`, `${"a".repeat(8197)}!`]],
+    [ibanNum, ["DE4412345678901123!", "GB82WEST12345698765432-1.502!"], ["DE0012345678901123!", "DE9912345678901123!"]],
+    [durNum, ["P1Y123!", "PT1H0-2.53!", "P2W123!", "P123!"], ["P1Y1W123!", "Px123!", "PTx123!", "1Y123!"]],
+    [unanchoredDur, ["xxP1Y!", "PPPT2S!"], ["xxP1Y1W!", "PP!"]],
+  ];
+  for (const [schema, accepts, rejects] of parityCases) {
+    const compiled = z.compile(schema, { strict: true });
+    for (const s of accepts) {
+      if (s.length <= 35) expect(schema._zod.pattern.test(s)).toBe(true);
+      expect(schema.safeParse(s).success).toBe(true);
+      expect(compiled.safeParse(s).success).toBe(true);
+    }
+    for (const s of rejects) {
+      if (s.length <= 25) expect(schema._zod.pattern.test(s)).toBe(false);
+      expect(schema.safeParse(s).success).toBe(false);
+      expect(compiled.safeParse(s).success).toBe(false);
+    }
+  }
+
+  // lookbehind falls back cleanly to RegExp without misparsing as a named capture
+  const lookbehind = z.templateLiteral([z.string().regex(/a(?<=a)b+/), z.string().regex(/b+/)]);
+  expect(lookbehind.safeParse("abb").success).toBe(true);
+  expect(lookbehind.safeParse("ab").success).toBe(false);
+  expect(lookbehind.safeParse("xbb").success).toBe(false);
+}, 120_000);

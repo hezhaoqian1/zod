@@ -427,6 +427,18 @@ function refineConstrained<T extends string>(s: z.ZodString, g: (x: string) => x
 function pipeGenericStr<T extends z.core.$ZodType<any, string>>(target: T) {
   return z.string().pipe(target);
 }
+function _lockRefineParseGuarded<T>(g: (x: unknown) => x is T, v: unknown): T {
+  return z.unknown().refine(g).parse(v);
+}
+function _lockRefineNarrowAny<T>(g: (x: unknown) => x is T): z.ZodType<T> {
+  return z.unknown().refine(g);
+}
+function _lockRefineNarrowStr<T extends string>(g: (x: string) => x is T): z.ZodType<T, string> {
+  return z.string().refine(g);
+}
+function _lockRefineNarrowObj<T extends object>(g: (x: unknown) => x is T): z.ZodType<T> {
+  return z.unknown().refine(g);
+}
 
 const RefineAnyGuard = z.string().refine((_x: unknown): _x is any => true);
 const RefineUnknownGuard = z.string().refine((_x: unknown): _x is unknown => true);
@@ -495,6 +507,14 @@ describe("tsc variance and assignability lock", () => {
     expect(typeof _checkNegativeAssignability).toBe("function");
     expect(typeof _checkEcosystemNegatives).toBe("function");
     expect(typeof _checkPR5dRefineAndPipe).toBe("function");
+    expect(_lockRefineParseGuarded((x): x is number => typeof x === "number", 7)).toBe(7);
+    expect(_lockRefineNarrowAny((x): x is number => typeof x === "number").parse(7)).toBe(7);
+    expect(_lockRefineNarrowStr((x): x is "a" => x === "a").parse("a")).toBe("a");
+    expect(
+      _lockRefineNarrowObj((x): x is { k: number } => typeof x === "object" && x !== null).parse({ k: 1 })
+    ).toEqual({
+      k: 1,
+    });
     expect(RefineAnyGuard.parse("x")).toBe("x");
     expect(RefineUnknownGuard.parse("x")).toBe("x");
     expect(RefineUnionGuards.parse("a")).toBe("a");

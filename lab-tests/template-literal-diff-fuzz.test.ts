@@ -575,6 +575,146 @@ const TEMPLATE_CASES: TemplateCase[] = [
     expectAccept: true,
     makeValid: (r) => pick(r, ["\x00", "\t", "\v", "\f"]),
   },
+  {
+    name: "multi-enum-4x+!",
+    schema: z.templateLiteral([
+      z.enum(["a", "aa", "aaa", "ab"]),
+      z.enum(["a", "aa", "b"]),
+      z.enum(["a", "b", "bb"]),
+      z.enum(["a", "aa"]),
+      "!",
+    ]),
+    mini: zm.templateLiteral([
+      zm.enum(["a", "aa", "aaa", "ab"]),
+      zm.enum(["a", "aa", "b"]),
+      zm.enum(["a", "b", "bb"]),
+      zm.enum(["a", "aa"]),
+      "!",
+    ]),
+    maxLen: 14,
+    expectAccept: true,
+    makeValid: (r) =>
+      `${pick(r, ["a", "aa", "aaa", "ab"])}${pick(r, ["a", "aa", "b"])}${pick(r, ["a", "b", "bb"])}${pick(r, ["a", "aa"])}!`,
+  },
+  {
+    name: "named-capture-nested-quant+!",
+    schema: z.templateLiteral([z.string().regex(/(?<g>a+)+/), "!"]),
+    mini: zm.templateLiteral([zm.string().check(zm.regex(/(?<g>a+)+/)), "!"]),
+    maxLen: 12,
+    expectAccept: true,
+    makeValid: (r) => `${"a".repeat(1 + randInt(r, 8))}!`,
+  },
+  {
+    name: "named-capture-unicode-and-dup",
+    schema: z.templateLiteral([z.string().regex(re("(?<\\u0061>a|aa)(?:(?<x>b)|(?<x>c))+")), "!"]),
+    maxLen: 14,
+    expectAccept: true,
+    makeValid: (r) => `${pick(r, ["a", "aa"])}${buildRandomString(r, ["b", "c"], 1, 5)}!`,
+  },
+  {
+    name: "lookbehind-fallback-parity",
+    schema: z.templateLiteral([z.string().regex(/a(?<=a)b+/), z.string().regex(/b+/)]),
+    maxLen: 14,
+    expectAccept: true,
+    makeValid: (r) => `a${"b".repeat(2 + randInt(r, 6))}`,
+  },
+  {
+    name: "repeat-atom-chained-bounds",
+    schema: z.templateLiteral([z.string().min(2).max(4), z.string().min(2).max(4), "!"]),
+    mini: zm.templateLiteral([
+      zm.string().check(zm.minLength(2), zm.maxLength(4)),
+      zm.string().check(zm.minLength(2), zm.maxLength(4)),
+      "!",
+    ]),
+    allowLong: true,
+    expectAccept: true,
+    makeValid: (r) => `${buildRandomString(r, ["a", "B", "\n", "😀", "\u2028"], 4, 8)}!`,
+  },
+  {
+    name: "repeat-atom-dot-chained",
+    schema: z.templateLiteral([z.string().regex(/.{2,5}/), z.string().regex(/.{2,5}/)]),
+    allowLong: true,
+    expectAccept: true,
+    makeValid: (r) => buildRandomString(r, ["a", "0", "😀", "\t", " "], 4, 10),
+  },
+  {
+    name: "repeat-atom-large-range+!",
+    schema: z.templateLiteral([z.string().min(200).max(600), z.string().min(200).max(600), "!"]),
+    allowLong: true,
+    expectAccept: true,
+    makeValid: (r) => `${"a".repeat(400 + randInt(r, 801))}!`,
+  },
+  {
+    name: "repeat-atom-str+strMax500+!",
+    schema: z.templateLiteral([z.string(), z.string().max(500), "!"]),
+    allowLong: true,
+    expectAccept: true,
+    makeValid: (r) => `${"x".repeat(randInt(r, 900))}!`,
+  },
+  {
+    name: "repeat-atom-parity-loop",
+    schema: z.templateLiteral([z.string().regex(/(?:aa)*a{2,6}/), "!"]),
+    maxLen: 14,
+    expectAccept: true,
+    makeValid: (r) => `${"a".repeat(2 + randInt(r, 10))}!`,
+  },
+  {
+    name: "repeat-atom-nested-loop",
+    schema: z.templateLiteral([z.string().regex(/(?:a{2,3})+/), "!"]),
+    maxLen: 12,
+    expectAccept: true,
+    makeValid: (r) => `${"a".repeat(2 + randInt(r, 8))}!`,
+  },
+  {
+    name: "lookahead-iban+num+!",
+    schema: z.templateLiteral([z.iban(), z.number(), "!"]),
+    mini: zm.templateLiteral([zm.iban(), zm.number(), "!"]),
+    maxLen: 40,
+    expectAccept: true,
+    makeValid: (r) => {
+      const cc = pick(r, ["DE", "GB", "FR", "NL"]);
+      const cd = pick(r, ["44", "82", "14", "02", "98"]);
+      const bban = buildRandomString(r, ["0", "9", "A", "Z"], 11, 18);
+      return `${cc}${cd}${bban}${randNumStr(r)}!`;
+    },
+  },
+  {
+    name: "lookahead-iso-duration+num+!",
+    schema: z.templateLiteral([z.iso.duration(), z.number(), "!"]),
+    mini: zm.templateLiteral([zm.iso.duration(), zm.number(), "!"]),
+    maxLen: 20,
+    expectAccept: true,
+    makeValid: (r) => {
+      const d = pick(r, ["P1Y", "P2W", "P1Y2M3D", "PT1H", "P1DT2H3M4.5S", "PT0,5S"]);
+      return `${d}${randNumStr(r)}!`;
+    },
+  },
+  {
+    name: "lookahead-unanchored-iso-duration",
+    schema: z.templateLiteral([z.string(), z.iso.duration(), "!"]),
+    allowLong: true,
+    expectAccept: true,
+    makeValid: (r) => {
+      const pre = buildRandomString(r, ["P", "a", "W", "1", "\n"], 0, 80);
+      const d = pick(r, ["P1Y", "P2W", "PT1H", "P3M4D"]);
+      return `${pre}${d}!`;
+    },
+  },
+  {
+    name: "lookahead-nested-backward",
+    schema: z.templateLiteral([z.string(), z.string().regex(/(?=a(?=b)bc)[abc]+/), "!"]),
+    allowLong: true,
+    expectAccept: true,
+    makeValid: (r) =>
+      `${buildRandomString(r, ["a", "b", "c"], 0, 80)}abc${buildRandomString(r, ["a", "b", "c"], 0, 4)}!`,
+  },
+  {
+    name: "lookahead-hostname+!",
+    schema: z.templateLiteral([z.string(), z.hostname(), "!"]),
+    allowLong: true,
+    expectAccept: true,
+    makeValid: (r) => `${buildRandomString(r, ["a", ".", "x", "-"], 0, 40)}a.com!`,
+  },
 ];
 
 describe("z.templateLiteral deterministic differential fuzzer", () => {
