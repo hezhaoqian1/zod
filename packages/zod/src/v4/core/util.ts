@@ -282,11 +282,24 @@ export function assertNever(_x: never): never {
 export function assert<T>(_: any): asserts _ is T {}
 
 export function getEnumValues(entries: EnumLike): EnumValue[] {
-  const numericValues = Object.values(entries).filter((v) => typeof v === "number");
-  const values = Object.entries(entries)
-    .filter(([k, _]) => numericValues.indexOf(+k) === -1)
-    .map(([_, v]) => v);
-  return values;
+  const keys = Object.keys(entries);
+  const values: EnumValue[] = new Array(keys.length);
+  let numericValues: Set<number> | undefined;
+  for (let i = 0; i < keys.length; i++) {
+    const v = entries[keys[i]!]!;
+    values[i] = v;
+    // omit NaN so non-numeric keys stay kept
+    if (typeof v === "number" && !Number.isNaN(v)) {
+      numericValues ??= new Set();
+      numericValues.add(v);
+    }
+  }
+  if (!numericValues) return values;
+  const filtered: EnumValue[] = [];
+  for (let i = 0; i < keys.length; i++) {
+    if (!numericValues.has(+keys[i]!)) filtered.push(values[i]!);
+  }
+  return filtered;
 }
 
 export function joinValues<T extends Primitive[]>(array: T, separator = "|"): string {

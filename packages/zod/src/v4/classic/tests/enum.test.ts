@@ -310,3 +310,45 @@ test("enum.extract preserves __proto__ key", () => {
   expect(extracted.safeParse("__proto__").success).toBe(true);
   expect(extracted.safeParse("a").success).toBe(false);
 });
+
+test("getEnumValues handles NaN, numeric edge keys, large numeric enums, and extract/exclude own-key checks", () => {
+  // NaN numeric value must not filter out non-numeric keys whose +k is NaN
+  const withNaN = z.enum({ A: Number.NaN, B: "ok" } as any);
+  expect(withNaN.safeParse("ok").success).toBe(true);
+
+  // numeric reverse-mapping filters keys whose +k matches a non-NaN numeric value
+  const edgeNum = z.enum({
+    A: 0,
+    "": "empty",
+    " ": "space",
+    "-0": "negzero",
+    B: Number.POSITIVE_INFINITY,
+    Infinity: "inf",
+    C: "ok",
+  } as any);
+  expect(edgeNum.options).toEqual([0, Number.POSITIVE_INFINITY, "ok"]);
+
+  // large numeric TS enum stays linear (10k members = 20k keys)
+  const bigNum: Record<string, string | number> = {};
+  for (let i = 0; i < 10_000; i++) {
+    bigNum[`K${i}`] = i;
+    bigNum[String(i)] = `K${i}`;
+  }
+  const bigEnum = z.enum(bigNum);
+  expect(bigEnum.options.length).toBe(10_000);
+  expect(bigEnum.safeParse(0).success).toBe(true);
+  expect(bigEnum.safeParse(9999).success).toBe(true);
+  expect(bigEnum.safeParse("K0").success).toBe(false);
+
+  // extract/exclude reject inherited, non-enumerable, and non-string keys while keeping own __proto__
+  const entries = Object.assign(Object.create({ inherited: "x" }), { a: "a", "0": "zero" });
+  Object.defineProperty(entries, "hidden", { value: "h", enumerable: false });
+  const custom = z.enum(entries);
+  expect(() => custom.extract(["inherited" as any])).toThrow();
+  expect(() => custom.extract(["hidden" as any])).toThrow();
+  expect(() => custom.extract([0 as any])).toThrow();
+  expect(() => custom.exclude(["inherited" as any])).toThrow();
+  expect(() => custom.exclude([0 as any])).toThrow();
+  expect(custom.extract(["0" as any]).options).toEqual(["zero"]);
+  expect(z.enum(["__proto__", "a"]).exclude(["__proto__"]).options).toEqual(["a"]);
+});

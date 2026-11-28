@@ -2108,6 +2108,12 @@ export interface ZodEnum<
     params?: string | core.$ZodEnumParams
   ): ZodEnum<util.FlatPick<T, Exclude<keyof T, U[number]>>>;
 }
+function assertEnumKey(entries: util.EnumLike, key: unknown): asserts key is string {
+  if (typeof key !== "string" || !Object.prototype.propertyIsEnumerable.call(entries, key)) {
+    throw new Error(`Key ${String(key)} not found in enum`);
+  }
+}
+
 export const ZodEnum: core.$constructor<ZodEnum> = /*@__PURE__*/ core.$constructor("ZodEnum", (inst, def) => {
   core.$ZodEnum.init(inst, def);
   ZodType.init(inst, def);
@@ -2117,14 +2123,11 @@ export const ZodEnum: core.$constructor<ZodEnum> = /*@__PURE__*/ core.$construct
   // reuse the parsed value set so a numeric TS enum's reverse-mapping keys stay out
   inst.options = [...inst._zod.values] as util.EnumValue[];
 
-  const keys = new Set(Object.keys(def.entries));
-
   inst.extract = (values, params) => {
     const newEntries: Record<string, any> = {};
     for (const value of values) {
-      if (keys.has(value)) {
-        util.own(newEntries, value, def.entries[value]);
-      } else throw new Error(`Key ${value} not found in enum`);
+      assertEnumKey(def.entries, value);
+      util.own(newEntries, value, def.entries[value]);
     }
     return new ZodEnum({
       ...def,
@@ -2137,9 +2140,8 @@ export const ZodEnum: core.$constructor<ZodEnum> = /*@__PURE__*/ core.$construct
   inst.exclude = (values, params) => {
     const newEntries: Record<string, any> = { ...def.entries };
     for (const value of values) {
-      if (keys.has(value)) {
-        delete newEntries[value];
-      } else throw new Error(`Key ${value} not found in enum`);
+      assertEnumKey(def.entries, value);
+      delete newEntries[value];
     }
     return new ZodEnum({
       ...def,

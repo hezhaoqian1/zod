@@ -1,11 +1,13 @@
-# HOURLY BRIEF — Zod v4 Lab (Large-Key Record -> `zod/mini` vs `zod/v4/core` Benchmark)
+# HOURLY BRIEF — Zod v4 Lab (`zod/mini` vs `core` -> Enum $O(K^2)$ & Memory Fix)
 
-- **Updated**: 2026-11-29 05:37 +08:00 | **Branch**: `ai-lab/zod-perf-hardening` (base `d40c329`, `zod@4.6.7`)
-- **Push Status**: 15 clean local commits (`c1628e5..HEAD`) awaiting local GitHub keyring refresh (`gh auth refresh -h github.com`).
+- **Updated**: 2026-11-29 06:46 +08:00 | **Branch**: `ai-lab/zod-perf-hardening` (base `d40c329`, `zod@4.6.7`)
+- **Push Status**: 16 clean local commits (`c1628e5..HEAD`) awaiting local GitHub keyring refresh (`gh auth refresh -h github.com`).
 
 ## 1. Latest Commits Landed
 | Commit | Scope | Key Verified Impact |
 | :--- | :--- | :--- |
+| `HEAD` | **Linear `getEnumValues` & Lazy `ZodEnum` Key Check (`core/util.ts`, `classic/schemas.ts`, `classic/tests/enum.test.ts`)** | Eliminates $O(K^2)$ `indexOf` & multi-pass allocation in `getEnumValues` (omitting `NaN` for exact parity) and drops eager unused `keys` `Set` in `ZodEnum` (via `assertEnumKey` + `propertyIsEnumerable`); construction: `enum.num15k` **`-94.2%`** (`62.34 → 3.64 ms`), `rec.enum.num15k` **`-93.9%`**, `enum.str50k` **`-62.3%`**, `mini.enum.str50k` **`-52.4%`**, `enum.num3×10k` **`-30.4%`**, `enum.str3×10k` **`-28.1%`**; retained memory: `classic.enum3` **`-16.9%`** (`-240 B`), `classic.enum100` **`-30.8%`** (`-2,640 B`), `dict-mode` 10/10 `fast`; bundle: `mini-bool` **`+0 B`**, `mini-enum` `+112 B min / +38 B gz`, `classic-enum` `+123 B min / +28 B gz` (built `bundle-size` 5/5 green, 1261 tests + dual `tsc` green) |
+| `d955762` | **`zod/mini` vs `zod/v4/core` Three-Axes Benchmark (`HOURLY_BRIEF.md`)** | Completed 3-round interleaved comparison across runtime, retained memory/V8 mode, and built bundle size |
 | `32c07da` | **Large-Key `$ZodRecord`/`$ZodMap` Lazy Sub-Issue Finalization (`core/util.ts`, `core/parse.ts`, `core/schemas.ts`)** | Fixes `validate()` & reconciled `intersection()` error-map violations (`3 → 0`, `2 → 0`); 50k bad `validate` **`-49.7%`**, `safeParse.okOnly` **`-37.2%`** (`-34.9%` alloc), `readErr` **`-15.9%`**, valid 50k `intersection` **`-48.9%` / `-69.2%` validate**, `union` fallback **`-57.9%`**; `mini-record` **`-34 B min`**, built `bundle-size` 5/5 green |
 | `7a2fa50` | **Multi-Param `$ZodTuple` Type Inference (`core/schemas.ts`, `lab-tests/tsc-type-equality-lock.test.ts`)** | Lifts `TS2589` past `N=60` (`--built` & `@zod/source`); `opt40x25` **`-53.5%` / `-54.6%`**, `partial40x25` **`-48.0%` / `-49.0%`**, `mixDef_35x25` **`-33.9%` / `-35.4%`**; `+0 B` bundle & memory |
 | `cc34642` | **Huge-Input Union & `addIssues` Hardening (`core/schemas.ts`, `classic/errors.ts`)** | Fixes 2 real 150k `RangeError` stack overflows (`union150k`, `addIssues150k`); 2k distinct `Symbol("k")` union records **`83.5×`**; `mini-bool`/`mini-record` **`+0 B`** |
@@ -19,4 +21,4 @@
 - **Bundle size (built ESM, esbuild `--minify` + `gzip -9`)**: `mini` adds a fixed **`+491..645 B gz`** (`+1.8–2.5 KB min`) over `core` (`boolean` `2,557 → 3,054 B`, `string-minmax` `3,009 → 3,500 B`, `object(3)` `3,928 → 4,573 B`, `record` `3,496 → 4,061 B`), vs `classic` at `19.6–27.8 KB gz`.
 
 ## 3. Next Single-Point Candidates
-- Ready on go-ahead: (a) `zod/mini` `.check()` construction & memory overhead (`3.2×` slower, `+776 B/inst`), (b) `util.getEnumValues` $O(K^2)$ numeric TS enum + `z.enum` multi-pass construction (`3.8×` slower in `mini`, `115 ms` at `50k` keys), or (c) `mini` `s.parse()` `{ callee }` allocation on hot leaves.
+- Ready next: (a) `zod/mini` `.check()` construction & memory overhead (`3.2×` slower than `core`, `+776 B/inst` via `getOwnPropertyDescriptors` cloning), (b) `mini` `s.parse()` `{ callee }` allocation on hot leaves, or (c) `PR 6a-2` (`compile.ts` object/discUnion/default hot paths).
