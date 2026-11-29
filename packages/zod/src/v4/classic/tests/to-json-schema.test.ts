@@ -4765,6 +4765,47 @@ describe("intersection folding", () => {
     expect(Object.prototype.hasOwnProperty.call(folded.properties, "__proto__")).toBe(true);
     expect(folded.required).toEqual(["__proto__", "b"]);
   });
+
+  test("prototype-named keys do not read Object.prototype during folding", () => {
+    const own = (obj: object, key: string) => Object.getOwnPropertyDescriptor(obj, key)?.value;
+    const plain = body(
+      z
+        .object({ toString: z.string(), constructor: z.number(), ["__proto__"]: z.boolean() })
+        .and(z.object({ a: z.number() }))
+    ) as any;
+    expect(plain.properties.toString).toEqual({ type: "string" });
+    expect(plain.properties.constructor).toEqual({ type: "number" });
+    expect(own(plain.properties, "__proto__")).toEqual({ type: "boolean" });
+
+    // sibling catchall must still constrain prototype-named keys it does not declare itself
+    const withCatchall = body(
+      z
+        .object({ toString: z.string(), ["__proto__"]: z.string() })
+        .and(z.object({ a: z.number() }).catchall(z.string().min(3)))
+    ) as any;
+    expect(withCatchall.properties.toString).toEqual({ allOf: [{ type: "string" }, { type: "string", minLength: 3 }] });
+    expect(own(withCatchall.properties, "__proto__")).toEqual({
+      allOf: [{ type: "string" }, { type: "string", minLength: 3 }],
+    });
+
+    // both sides declaring the same prototype-named key intersects both own schemas
+    const bothDeclared = body(
+      z.object({ ["__proto__"]: z.string().min(1) }).and(z.object({ ["__proto__"]: z.string().max(5) }))
+    ) as any;
+    expect(own(bothDeclared.properties, "__proto__")).toEqual({
+      allOf: [
+        { type: "string", minLength: 1 },
+        { type: "string", maxLength: 5 },
+      ],
+    });
+
+    // distribution over a union preserves clean prototype-named properties on every branch
+    const overUnion = body(
+      z.object({ constructor: z.number() }).and(z.union([z.object({ a: z.string() }), z.object({ b: z.boolean() })]))
+    ) as any;
+    expect(overUnion.anyOf[0].properties.constructor).toEqual({ type: "number" });
+    expect(overUnion.anyOf[1].properties.constructor).toEqual({ type: "number" });
+  });
 });
 
 describe("intersection folding declines", () => {
@@ -4864,6 +4905,79 @@ describe("intersection folding declines", () => {
       .and(z.union([z.object({ x: z.string() }), z.object({ y: z.string() })]));
     expect(allOf(schema)).toHaveLength(3);
   });
+
+  test("null member injected into allOf declines cleanly", () => {
+    const schema = z.object({ a: z.string() }).and(z.object({ b: z.string() }));
+    const result = z.toJSONSchema(schema, {
+      override(ctx) {
+        if (Array.isArray((ctx.jsonSchema as any).allOf)) (ctx.jsonSchema as any).allOf.push(null);
+      },
+    }) as any;
+    expect(result.allOf).toHaveLength(3);
+    expect(result.allOf[2]).toBeNull();
+  });
+});
+
+test("strip output-side default and examples from input JSON schema when object catchall transforms", () => {
+  const strToNum = z.codec(z.string(), z.number(), { decode: (s) => Number(s), encode: (n) => String(n) });
+  const schema = z
+    .object({ a: z.number() })
+    .catchall(strToNum)
+    .default({ a: 1, extra: 2 })
+    .meta({ examples: [{ a: 1, extra: 2 }] });
+
+  const input = z.toJSONSchema(schema, { io: "input" }) as any;
+  expect(input.default).toBeUndefined();
+  expect(input.examples).toBeUndefined();
+  expect(input.additionalProperties).toEqual({ type: "string" });
+
+  const output = z.toJSONSchema(schema, { io: "output" }) as any;
+  expect(output.default).toEqual({ a: 1, extra: 2 });
+  expect(output.examples).toEqual([{ a: 1, extra: 2 }]);
+  expect(output.additionalProperties).toEqual({ type: "number" });
+
+  // nested inside an outer object, the catchall transform still marks the outer schema transforming
+  const outer = z.object({ inner: z.object({ a: z.number() }).catchall(strToNum) }).default({
+    inner: { a: 1, extra: 2 },
+  });
+  expect((z.toJSONSchema(outer, { io: "input" }) as any).default).toBeUndefined();
+});
+
+test("flattenRef and unrepresentable use own-property semantics for prototype-named keys", () => {
+  const own = (obj: object, key: string) => Object.getOwnPropertyDescriptor(obj, key)?.value;
+  // isParentRef: parent-only override keys must be stripped even when named like Object.prototype properties
+  const baseOverride = z.string();
+  const childOverride = baseOverride.refine((s) => s.length > 0);
+  const overrideResult = z.toJSONSchema(childOverride, {
+    override(ctx) {
+      if (ctx.zodSchema === baseOverride) {
+        (ctx.jsonSchema as any).title = "ParentTitle";
+        (ctx.jsonSchema as any).toString = "ParentToString";
+      }
+    },
+  }) as any;
+  expect(overrideResult.title).toBeUndefined();
+  expect(Object.prototype.hasOwnProperty.call(overrideResult, "toString")).toBe(false);
+
+  // refSeen.def: child's own __proto__: {} must not be deduplicated against Object.prototype
+  const baseRef = z.string().meta({ id: "RefDefProto" });
+  const childRef = baseRef.optional().meta({ ["__proto__"]: {}, customEmpty: {} } as any);
+  const refResult = z.toJSONSchema(childRef) as any;
+  expect(own(refResult, "__proto__")).toEqual({});
+  expect(refResult.customEmpty).toEqual({});
+
+  // parentSeen.def: same own-property check when propagating parent's $ref
+  const baseParent = z.string().readonly().meta({ id: "ParentDefProto" });
+  const childParent = baseParent.meta({ ["__proto__"]: {}, customEmpty: {} } as any);
+  const parentResult = z.toJSONSchema(childParent) as any;
+  expect(own(parentResult, "__proto__")).toEqual({});
+  expect(parentResult.customEmpty).toEqual({});
+
+  // unrepresentable handler returning own __proto__ preserves it without mutating the prototype
+  const customUnrep = z.toJSONSchema(z.bigint(), {
+    unrepresentable: () => ({ type: "string", ["__proto__"]: { tag: 1 } }) as any,
+  }) as any;
+  expect(own(customUnrep, "__proto__")).toEqual({ tag: 1 });
 });
 
 test("currency code", () => {

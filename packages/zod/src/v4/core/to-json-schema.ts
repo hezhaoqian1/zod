@@ -5,6 +5,10 @@ import type * as schemas from "./schemas.js";
 import type { StandardJSONSchemaV1, StandardSchemaWithJSONProps } from "./standard-schema.js";
 import { assignProp } from "./util.js";
 
+function hasOwn(obj: object, key: PropertyKey): boolean {
+  return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
 function assignProps<T extends object>(target: T, ...sources: object[]): T {
   for (const source of sources) {
     for (const key of Reflect.ownKeys(source)) {
@@ -207,7 +211,7 @@ export function handleUnrepresentable(
       : ctx.unrepresentable;
   if (result === "any") return false;
   if (result === undefined || result === "throw") throw new Error(message);
-  Object.assign(json, result);
+  if (result && typeof result === "object") assignProps(json, result);
   return true;
 }
 
@@ -484,7 +488,7 @@ function foldObjects(members: JSONSchema._JSONSchema[]): JSONSchema.ObjectSchema
   const objects: JSONSchema.ObjectSchema[] = [];
   for (const member of members) {
     // A boolean subschema is legal JSON Schema and carries no keywords to fold.
-    if (typeof member !== "object" || member.type !== "object") return null;
+    if (!member || typeof member !== "object" || member.type !== "object") return null;
     for (const key in member) {
       if (!FOLDABLE_KEYS.has(key)) return null;
     }
@@ -496,11 +500,13 @@ function foldObjects(members: JSONSchema._JSONSchema[]): JSONSchema.ObjectSchema
   for (const object of objects) {
     for (const key in object.properties) {
       // `in` would report a `__proto__` key as already present via the prototype chain and skip it.
-      if (Object.prototype.hasOwnProperty.call(properties, key)) continue;
+      if (hasOwn(properties, key)) continue;
       // Every member constrains this key: the ones that declare it say how, and a `catchall` member constrains it too even though it does not name it. The key has to satisfy all of them, which is the same intersection one level down.
       const parts: JSONSchema._JSONSchema[] = [];
       for (const other of objects) {
-        const part = other.properties?.[key] ?? undeclaredConstraint(other);
+        const part =
+          (other.properties && hasOwn(other.properties, key) ? other.properties[key] : undefined) ??
+          undeclaredConstraint(other);
         if (part === null || part === undefined) continue;
         if (!parts.some((seen) => JSON.stringify(seen) === JSON.stringify(part))) parts.push(part);
       }
@@ -547,7 +553,7 @@ function foldIntersection(json: JSONSchema.BaseSchema): void {
   for (const key of FOLDABLE_KEYS) if (key in json) return;
 
   // An intersection distributes over a union: `A & (X | Y)` is `(A & X) | (A & Y)`. Only the first union is distributed over; a second one stays among the members every branch folds against, where it fails the object check and declines the whole intersection rather than multiplying out.
-  const unions = allOf.filter((m) => UNION_KEYS.some((k) => Array.isArray(m[k])));
+  const unions = allOf.filter((m) => m && typeof m === "object" && UNION_KEYS.some((k) => Array.isArray(m[k])));
 
   let folded: JSONSchema.BaseSchema | null = null;
   if (!unions.length) {
@@ -611,7 +617,7 @@ export function finalize<T extends schemas.$ZodType>(
       if (isParentRef) {
         for (const key in schema) {
           if (key === "$ref" || key === "allOf") continue;
-          if (!(key in _cached)) {
+          if (!hasOwn(_cached, key)) {
             delete schema[key];
           }
         }
@@ -621,7 +627,7 @@ export function finalize<T extends schemas.$ZodType>(
       if (refSchema.$ref && refSeen.def) {
         for (const key in schema) {
           if (key === "$ref" || key === "allOf") continue;
-          if (key in refSeen.def && JSON.stringify(schema[key]) === JSON.stringify(refSeen.def[key])) {
+          if (hasOwn(refSeen.def, key) && JSON.stringify(schema[key]) === JSON.stringify(refSeen.def[key])) {
             delete schema[key];
           }
         }
@@ -640,7 +646,7 @@ export function finalize<T extends schemas.$ZodType>(
         if (parentSeen.def) {
           for (const key in schema) {
             if (key === "$ref" || key === "allOf") continue;
-            if (key in parentSeen.def && JSON.stringify(schema[key]) === JSON.stringify(parentSeen.def[key])) {
+            if (hasOwn(parentSeen.def, key) && JSON.stringify(schema[key]) === JSON.stringify(parentSeen.def[key])) {
               delete schema[key];
             }
           }
@@ -807,6 +813,7 @@ function isTransforming(
     for (const key in def.shape) {
       if (isTransforming(def.shape[key]!, ctx)) return true;
     }
+    if (def.catchall && isTransforming(def.catchall, ctx)) return true;
     return false;
   }
   if (def.type === "union") {
