@@ -34,9 +34,14 @@ export class $ZodRegistry<Meta extends MetadataType = MetadataType, Schema exten
     ..._meta: undefined extends Meta ? [$replace<Meta, S>?] : [$replace<Meta, S>]
   ): this {
     const meta: any = _meta[0];
+    const nextId = meta?.id;
+    const prevId = (this._map.get(schema) as any)?.id;
+    if (prevId !== undefined && prevId !== nextId && this._idmap.get(prevId) === schema) {
+      this._idmap.delete(prevId);
+    }
     this._map.set(schema, meta!);
-    if (meta && typeof meta === "object" && "id" in meta) {
-      this._idmap.set(meta.id!, schema);
+    if (nextId !== undefined) {
+      this._idmap.set(nextId, schema);
     }
     return this as any;
   }
@@ -48,26 +53,27 @@ export class $ZodRegistry<Meta extends MetadataType = MetadataType, Schema exten
   }
 
   remove(schema: Schema): this {
-    const meta: any = this._map.get(schema);
-    if (meta && typeof meta === "object" && "id" in meta) {
-      this._idmap.delete(meta.id!);
+    const id = (this._map.get(schema) as any)?.id;
+    if (id !== undefined && this._idmap.get(id) === schema) {
+      this._idmap.delete(id);
     }
     this._map.delete(schema);
     return this;
   }
 
   get<S extends Schema>(schema: S): $replace<Meta, S> | undefined {
-    // return this._map.get(schema) as any;
-
+    const own = this._map.get(schema);
     // inherit metadata
     const p = schema._zod.parent as Schema;
     if (p) {
-      const pm: any = { ...(this.get(p) ?? {}) };
+      const parentMeta: any = this.get(p);
+      if (!parentMeta) return own as any;
+      const pm: any = { ...parentMeta };
       delete pm.id; // do not inherit id
-      const f = { ...pm, ...this._map.get(schema) } as any;
-      return Object.keys(f).length ? f : undefined;
+      const f = { ...pm, ...own } as any;
+      return own !== undefined || Reflect.ownKeys(f).length ? f : undefined;
     }
-    return this._map.get(schema) as any;
+    return own as any;
   }
 
   has(schema: Schema): boolean {

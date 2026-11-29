@@ -241,3 +241,85 @@ test("toJSONSchema allows same schema with same id", () => {
   const result = z.toJSONSchema(wrapper, { metadata: reg });
   expect(result.$defs?.["shared-id"]).toBeDefined();
 });
+
+test("re-registering a schema cleans up stale _idmap entries and preserves order on same id", () => {
+  const reg = z.registry<z.core.GlobalMeta>();
+  const a = z.string();
+  const b = z.number();
+
+  reg.add(a, { id: "A" });
+  reg.add(b, { id: "B" });
+
+  // updating with the same id keeps _idmap insertion order
+  reg.add(a, { id: "A", title: "Updated" });
+  expect([...reg._idmap.keys()]).toEqual(["A", "B"]);
+
+  // renaming id removes the stale key from _idmap
+  reg.add(a, { id: "A2" });
+  expect(reg._idmap.has("A")).toBe(false);
+  expect(reg._idmap.get("A2")).toBe(a);
+  expect(Object.keys(z.toJSONSchema(reg).schemas)).toEqual(["B", "A2"]);
+
+  // dropping id removes the old entry without inserting undefined
+  reg.add(a, { id: undefined, title: "NoId" });
+  expect(reg._idmap.has("A2")).toBe(false);
+  expect(reg._idmap.has(undefined as any)).toBe(false);
+  expect(Object.keys(z.toJSONSchema(reg, { uri: (id) => `https://example.com/${id}` }).schemas)).toEqual(["B"]);
+});
+
+test("removing or re-registering an overwritten schema does not clobber the current id owner", () => {
+  const reg = z.registry<z.core.GlobalMeta>();
+  const a = z.string();
+  const b = z.number();
+
+  reg.add(a, { id: "X" });
+  reg.add(b, { id: "X" });
+
+  // re-registering a under a new id must leave b owning X
+  reg.add(a, { id: "Y" });
+  expect(reg._idmap.get("X")).toBe(b);
+  expect(reg._idmap.get("Y")).toBe(a);
+
+  // removing an overwritten owner must leave the active owner in _idmap
+  const c = z.boolean();
+  reg.add(c, { id: "Z" });
+  reg.add(b, { id: "Z" });
+  reg.remove(c);
+  expect(reg.has(c)).toBe(false);
+  expect(reg._idmap.get("Z")).toBe(b);
+  expect(Object.keys(z.toJSONSchema(reg).schemas)).toEqual(["Y", "Z"]);
+
+  // removing the active owner cleans up _idmap
+  reg.remove(b);
+  expect(reg._idmap.has("Z")).toBe(false);
+});
+
+test("get() preserves symbol and empty-object metadata across parent chains", () => {
+  const sym = Symbol("tag");
+  const reg = z.registry<Record<PropertyKey, unknown>>();
+
+  const base = z.string();
+  const child = base.refine((s) => s.length > 0);
+  const grand = child.refine((s) => s.length < 10);
+
+  // child with empty-object metadata matches base behavior
+  reg.add(child, {});
+  expect(reg.get(child)).toEqual({});
+  // unregistered grandchild inherits nothing from empty-object parent
+  expect(reg.get(grand)).toBeUndefined();
+
+  // symbol metadata survives on both child and inherited grandchild
+  reg.add(child, { [sym]: 1 });
+  expect(reg.get(child)).toEqual({ [sym]: 1 });
+  expect(reg.get(grand)).toEqual({ [sym]: 1 });
+
+  // parent with only id still does not leak id or produce {} on unregistered child
+  const regId = z.registry<z.core.GlobalMeta>();
+  const idBase = z.string();
+  const idChild = idBase.refine((s) => s.length > 0);
+  regId.add(idBase, { id: "OnlyId" });
+  expect(regId.get(idChild)).toBeUndefined();
+  // explicit empty metadata on child still returns {} even when parent has only id
+  regId.add(idChild, {});
+  expect(regId.get(idChild)).toEqual({});
+});
