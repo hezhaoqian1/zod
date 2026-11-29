@@ -122,3 +122,31 @@ test("z.stringbool exposes truthy/falsy/case via _zod.bag", () => {
   expect(c._zod.bag.falsy).toEqual(["N"]);
   expect(c._zod.bag.case).toEqual("sensitive");
 });
+
+test("z.stringbool encodes empty-string tokens and snapshots caller arrays", () => {
+  const emptyFalsy = z.stringbool({ truthy: ["1"], falsy: [""] });
+  expect(z.decode(emptyFalsy, "")).toBe(false);
+  expect(z.encode(emptyFalsy, false)).toBe("");
+  expect(z.decode(emptyFalsy, z.encode(emptyFalsy, false))).toBe(false);
+  expect(z.compile(emptyFalsy).decode("")).toBe(false);
+  expect(z.compile(emptyFalsy).encode(false)).toBe("");
+
+  const emptyTruthy = z.stringbool({ truthy: [""], falsy: ["0"] });
+  expect(z.decode(emptyTruthy, "")).toBe(true);
+  expect(z.encode(emptyTruthy, true)).toBe("");
+  expect(z.decode(emptyTruthy, z.encode(emptyTruthy, true))).toBe(true);
+
+  const emptyLists = z.stringbool({ truthy: [], falsy: [] });
+  expect(z.encode(emptyLists, true)).toBe("true");
+  expect(z.encode(emptyLists, false)).toBe("false");
+
+  const truthy = ["YES"];
+  const falsy = ["NO"];
+  const sensitive = z.stringbool({ truthy, falsy, case: "sensitive" });
+  truthy[0] = "MUTATED";
+  falsy[0] = "MUTATED";
+  expect(z.encode(sensitive, true)).toBe("YES");
+  expect(z.encode(sensitive, false)).toBe("NO");
+  expect(sensitive._zod.bag.truthy).toEqual(["YES"]);
+  expect(sensitive._zod.bag.falsy).toEqual(["NO"]);
+});

@@ -1800,12 +1800,17 @@ export function _stringbool(
 ): schemas.$ZodCodec<schemas.$ZodString, schemas.$ZodBoolean> {
   const params = util.normalizeParams(_params);
 
-  let truthyArray = params.truthy ?? ["true", "1", "yes", "on", "y", "enabled"];
-  let falsyArray = params.falsy ?? ["false", "0", "no", "off", "n", "disabled"];
-  if (params.case !== "sensitive") {
-    truthyArray = truthyArray.map((v) => (typeof v === "string" ? v.toLowerCase() : v));
-    falsyArray = falsyArray.map((v) => (typeof v === "string" ? v.toLowerCase() : v));
-  }
+  const caseSensitive = params.case === "sensitive";
+  const truthyArray = params.truthy
+    ? caseSensitive
+      ? [...params.truthy]
+      : params.truthy.map((v) => (typeof v === "string" ? v.toLowerCase() : v))
+    : ["true", "1", "yes", "on", "y", "enabled"];
+  const falsyArray = params.falsy
+    ? caseSensitive
+      ? [...params.falsy]
+      : params.falsy.map((v) => (typeof v === "string" ? v.toLowerCase() : v))
+    : ["false", "0", "no", "off", "n", "disabled"];
 
   const truthySet = new Set(truthyArray);
   const falsySet = new Set(falsyArray);
@@ -1842,9 +1847,9 @@ export function _stringbool(
     }) as any,
     reverseTransform: ((input: boolean, _payload: schemas.ParsePayload<boolean>) => {
       if (input === true) {
-        return truthyArray[0] || "true";
+        return truthyArray[0] ?? "true";
       } else {
-        return falsyArray[0] || "false";
+        return falsyArray[0] ?? "false";
       }
     }) as any,
     error: params.error,
