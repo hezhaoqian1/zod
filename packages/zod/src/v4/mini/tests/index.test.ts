@@ -1187,6 +1187,18 @@ test("check preserves def getters without invoking them and skips parent clone m
   expect(Object.prototype.hasOwnProperty.call(checked._zod.parent!, "clone")).toBe(false);
   expect(z.safeParse(checked, { a: "ok" }).success).toBe(true);
   expect(reads).toBe(1);
+
+  // non-configurable def.checks must not throw TypeError in .check()
+  const locked = z.string();
+  Object.defineProperty(locked._zod.def, "checks", {
+    value: [],
+    writable: true,
+    enumerable: true,
+    configurable: false,
+  });
+  const extended = locked.check(z.minLength(2));
+  expect(z.safeParse(extended, "ab").success).toBe(true);
+  expect(z.safeParse(extended, "a").success).toBe(false);
 });
 
 test("parse and parseAsync capture the caller stack frame instead of core/parse", async () => {

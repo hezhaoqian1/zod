@@ -1094,4 +1094,28 @@ test("invalid_key and invalid_element sub-issues finalize lazily across safePars
     issues: [{ code: "invalid_format", input: "bad", message: "" }],
   });
   expect((userIssues[1] as any).issues).toEqual(["raw-meta", null]);
+
+  // raw invalid_key exposes .issues (not _issues) to def.when checks, and user _issues fields are untouched
+  let seenRaw: any;
+  const rawCheckRec = z.record(z.email(), z.number()).check({
+    _zod: {
+      def: { check: "custom", when: () => true },
+      onattach: [],
+      check(p: any) {
+        seenRaw = p.issues[0];
+      },
+    },
+  } as any);
+  rawCheckRec.safeParse({ bad: 1 });
+  expect(Array.isArray(seenRaw?.issues)).toBe(true);
+  expect("_issues" in seenRaw).toBe(false);
+
+  const userUnderscore = z
+    .string()
+    .check((ctx) => {
+      ctx.issues.push({ code: "custom", input: ctx.value, message: "m", _issues: ["x"] } as any);
+    })
+    .safeParse("a");
+  expect((userUnderscore.error!.issues[0] as any)._issues).toEqual(["x"]);
+  expect("issues" in userUnderscore.error!.issues[0]).toBe(false);
 });

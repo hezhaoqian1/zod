@@ -730,8 +730,8 @@ export function normalizeParams<T>(_params: T): Normalize<T> {
 
   if (!params) return {} as any;
   if (typeof params === "string") return { error: () => params } as any;
-  if (params?.message !== undefined) {
-    if (params?.error !== undefined) throw new Error("Cannot specify both `message` and `error` params");
+  if (params.message !== undefined) {
+    if (params.error !== undefined) throw new Error("Cannot specify both `message` and `error` params");
     params.error = params.message;
   }
   delete params.message;
@@ -1035,6 +1035,8 @@ export function ownPaths(issues: errors.$ZodRawIssue[], start: number): void {
   }
 }
 
+export const RAW_ISSUES: unique symbol = /*@__PURE__*/ Symbol();
+
 export function finalizeIssues(
   issues: errors.$ZodRawIssue[],
   ctx: schemas.ParseContextInternal | undefined,
@@ -1049,9 +1051,8 @@ export function finalizeIssue(
   config: $ZodConfig
 ): errors.$ZodIssue {
   // finalize deferred record/map sub-issues lazily without mutating the raw issue (which memoizer may replay)
-  if ((iss as any)._issues) {
-    const { _issues, path, ...rest } = iss as any;
-    iss = { ...rest, issues: finalizeIssues(_issues, ctx, config), path };
+  if ((iss as any)[RAW_ISSUES]) {
+    iss = { ...iss, issues: finalizeIssues((iss as any).issues, ctx, config) } as any;
   }
 
   // A schema that raised an issue itself owns it outright, and outranks any stamp an enclosing check left in `attachSchema`. String formats and z.custom() are schema and check at once, so when they act as a check they defer to that stamp instead.

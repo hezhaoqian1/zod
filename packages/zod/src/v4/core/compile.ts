@@ -1575,7 +1575,6 @@ function canSkipFreeze(schema: SomeType): boolean {
     case "template_literal":
     case "success":
     case "never":
-    case "enum":
     case "object":
     case "array":
     case "tuple":
@@ -1583,6 +1582,12 @@ function canSkipFreeze(schema: SomeType): boolean {
     case "map":
     case "set":
       return true;
+    case "enum": {
+      const vals = (schema._zod as unknown as { values?: Set<unknown> }).values;
+      if (!vals) return false;
+      for (const v of vals) if (v !== null && (typeof v === "object" || typeof v === "function")) return false;
+      return true;
+    }
     case "literal":
       return !!def.values?.every((v) => v === null || (typeof v !== "object" && typeof v !== "function"));
     case "optional":

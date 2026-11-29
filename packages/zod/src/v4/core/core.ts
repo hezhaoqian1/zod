@@ -132,7 +132,7 @@ export /*@__NO_SIDE_EFFECTS__*/ function $constructor<T extends ZodTrait, D = T[
     }
 
     // Global post-processor hook. Internal: installed by `import "zod/compile"` to enable AOT compilation for every constructed schema. Runs last, once the instance is fully built, because it hands the instance to compile(). The post-processor is expected to be reentrancy-guarded by its own implementation.
-    const pp = (globalThis as GlobalThisWithConfig).__zod_globalConfig?.postProcessor;
+    const pp = globalConfig.postProcessor;
     if (pp) pp(inst);
     return inst;
   }
@@ -225,8 +225,9 @@ interface GlobalThisWithConfig {
   __zod_globalConfig?: $ZodConfig;
 }
 
-(globalThis as GlobalThisWithConfig).__zod_globalConfig ??= {};
-export const globalConfig: $ZodConfig = (globalThis as GlobalThisWithConfig).__zod_globalConfig!;
+const _g = globalThis as GlobalThisWithConfig;
+if (!_g.__zod_globalConfig) _g.__zod_globalConfig = {};
+export const globalConfig: $ZodConfig = _g.__zod_globalConfig;
 
 export function config(newConfig?: Partial<$ZodConfig>): $ZodConfig {
   if (newConfig) Object.assign(globalConfig, newConfig);

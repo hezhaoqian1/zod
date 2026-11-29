@@ -3440,7 +3440,8 @@ export const $ZodRecord: core.$constructor<$ZodRecord> = /*@__PURE__*/ core.$con
             payload.issues.push({
               code: "invalid_key",
               origin: "record",
-              _issues: keyResult.issues,
+              issues: keyResult.issues,
+              [util.RAW_ISSUES]: true,
               input: key,
               path: [key],
               inst,
@@ -3532,7 +3533,8 @@ export const $ZodRecord: core.$constructor<$ZodRecord> = /*@__PURE__*/ core.$con
             payload.issues.push({
               code: "invalid_key",
               origin: "record",
-              _issues: keyResult.issues,
+              issues: keyResult.issues,
+              [util.RAW_ISSUES]: true,
               input: key,
               path: [key],
               inst,
@@ -3675,7 +3677,8 @@ function handleMapResult(
         origin: "map",
         input,
         inst,
-        _issues: keyResult.issues,
+        issues: keyResult.issues,
+        [util.RAW_ISSUES]: true,
       } as any);
     }
   }
@@ -3690,7 +3693,8 @@ function handleMapResult(
         input,
         inst,
         key: key,
-        _issues: valueResult.issues,
+        issues: valueResult.issues,
+        [util.RAW_ISSUES]: true,
       } as any);
     }
   }

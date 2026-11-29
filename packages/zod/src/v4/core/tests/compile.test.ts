@@ -2388,6 +2388,9 @@ test("assertOnly skips container allocation through union, discriminatedUnion, r
   expect(Object.isFrozen(callerObj)).toBe(true);
   const propAnyRo = compile(z.any().check(z.property("x", z.any().readonly())), { strict: true });
   expect(() => propAnyRo.safeParse({ x: new Uint8Array(1) })).toThrow(TypeError);
+  const u8 = new Uint8Array(1);
+  const enumRo = compile(z.enum({ A: u8 } as any).readonly(), { strict: true });
+  expect(() => z.validate(enumRo, u8)).toThrow(TypeError);
 
   // value-rewriting overwrite/superRefine checks can yield undefined and must still trigger throwing defaults
   const overwriteDef = compile(
