@@ -2422,3 +2422,241 @@ test("assertOnly skips container allocation through union, discriminatedUnion, r
   );
   expect(() => succOverwriteDef.safeParse({ a: 1 })).toThrow(RangeError);
 });
+
+test("length and size checks honor default when guards and refuse custom when", () => {
+  const parity = (schema: z.ZodType, cases: [unknown, boolean][]) => {
+    const aot = compile(schema, { strict: true });
+    for (const [v, ok] of cases) {
+      expectMatch(schema, v);
+      expect(aot.safeParse(v).success).toBe(ok);
+      expect(z.validate(aot, v)).toBe(ok);
+    }
+  };
+
+  parity(
+    z
+      .string()
+      .nullable()
+      .check(z.minLength(3) as any),
+    [
+      [null, true],
+      ["ab", false],
+      ["abc", true],
+      ["😀😀", false],
+      ["😀😀😀", true],
+    ]
+  );
+  parity(
+    z
+      .array(z.string())
+      .optional()
+      .check(z.maxLength(2) as any),
+    [
+      [undefined, true],
+      [["a"], true],
+      [["a", "b", "c"], false],
+    ]
+  );
+  parity(
+    z
+      .string()
+      .nullable()
+      .check(z.length(2) as any),
+    [
+      [null, true],
+      ["a", false],
+      ["ab", true],
+      ["😀😀", true],
+    ]
+  );
+  parity(
+    z
+      .set(z.string())
+      .nullable()
+      .check(z.minSize(1) as any),
+    [
+      [null, true],
+      [new Set(), false],
+      [new Set(["a"]), true],
+    ]
+  );
+  parity(
+    z
+      .map(z.string(), z.number())
+      .optional()
+      .check(z.maxSize(1) as any),
+    [
+      [undefined, true],
+      [new Map([["a", 1]]), true],
+      [
+        new Map([
+          ["a", 1],
+          ["b", 2],
+        ]),
+        false,
+      ],
+    ]
+  );
+  parity(
+    z
+      .set(z.string())
+      .nullable()
+      .check(z.size(1) as any),
+    [
+      [null, true],
+      [new Set(), false],
+      [new Set(["a"]), true],
+    ]
+  );
+  parity(z.string().check(z.size(1) as any), [["abc", true]]);
+  for (const [schema, sample] of [
+    [z.array(z.string()).check(z.maxSize(1) as any), ["a", "b"]],
+    [z.array(z.string()).check(z.size(1) as any), ["a", "b"]],
+    [z.tuple([z.string()], z.string()).check(z.maxSize(1) as any), ["a", "b"]],
+    [z.tuple([z.string()], z.string()).check(z.size(1) as any), ["a", "b"]],
+    [z.set(z.string()).check(z.maxLength(1) as any), new Set(["a", "b"])],
+    [z.set(z.string()).check(z.length(1) as any), new Set(["a", "b"])],
+    [
+      z.map(z.string(), z.number()).check(z.maxLength(1) as any),
+      new Map([
+        ["a", 1],
+        ["b", 2],
+      ]),
+    ],
+    [
+      z.map(z.string(), z.number()).check(z.length(1) as any),
+      new Map([
+        ["a", 1],
+        ["b", 2],
+      ]),
+    ],
+  ] as [z.ZodType, unknown][]) {
+    parity(schema, [[sample, true]]);
+    const u = z.union([schema.transform(() => "first"), z.any().transform(() => "second")]);
+    expect(compile(u, { strict: true }).parse(sample)).toBe("first");
+  }
+  parity(
+    z
+      .string()
+      .overwrite(() => null as any)
+      .check(z.minLength(3)),
+    [["x", true]]
+  );
+  parity(
+    z
+      .string()
+      .superRefine((_, ctx) => {
+        (ctx as any).value = null;
+      })
+      .check(z.minLength(3)),
+    [["x", true]]
+  );
+  parity(z.any().check(z.minLength(3), z.maxLength(5), z.minSize(1), z.maxSize(2)), [
+    [null, true],
+    [undefined, true],
+    [42, true],
+    [{}, true],
+    [{ length: Number.NaN }, false],
+    [{ size: Number.NaN }, false],
+    [{ length: 2 }, false],
+    [{ length: 4 }, true],
+    [{ length: 6 }, false],
+    [{ size: 0 }, false],
+    [{ size: 2 }, true],
+    [{ size: 3 }, false],
+  ]);
+
+  // hot length/size paths on guaranteed containers skip redundant nullish guards
+  const hotStr = compileFn(z.string().min(3), { debug: true });
+  expect(hotStr.code).not.toContain("!= null");
+  const hotSet = compileFn(z.set(z.string()).min(1), { debug: true });
+  expect(hotSet.code).not.toContain("!= null");
+
+  const customLenCheck = z.minLength(5);
+  customLenCheck._zod.def.when = (p) => p.value !== "";
+  const customLen = z.string().check(customLenCheck);
+  expect(() => compile(customLen, { strict: true })).toThrow(ZodCompileUnsupportedError);
+  expect(z.validate(compile(customLen), "")).toBe(true);
+  const customUnion = z.union([customLen.transform(() => "first"), z.string().transform(() => "second")]);
+  expect(compile(customUnion).parse("")).toBe("first");
+
+  const customSizeCheck = z.minSize(2);
+  customSizeCheck._zod.def.when = (p) => (p.value as Set<unknown>).size > 0;
+  const customSize = z.set(z.string()).check(customSizeCheck);
+  expect(() => compile(customSize, { strict: true })).toThrow(ZodCompileUnsupportedError);
+  expect(z.validate(compile(customSize), new Set())).toBe(true);
+});
+
+test("greater_than and less_than checks reject NaN, Invalid Date, and undefined like runtime", () => {
+  const parity = (schema: z.ZodType, cases: [unknown, boolean][]) => {
+    const aot = compile(schema, { strict: true });
+    for (const [v, ok] of cases) {
+      expectMatch(schema, v);
+      expect(aot.safeParse(v).success).toBe(ok);
+      expect(z.validate(aot, v)).toBe(ok);
+    }
+  };
+
+  parity(z.number().overwrite(Math.sqrt).min(0), [
+    [-1, false],
+    [0, true],
+    [4, true],
+  ]);
+  parity(z.number().overwrite(Math.sqrt).gt(0), [
+    [-1, false],
+    [0, false],
+    [4, true],
+  ]);
+  parity(z.number().overwrite(Math.sqrt).max(10), [
+    [-1, false],
+    [100, true],
+    [101, false],
+  ]);
+  parity(z.number().overwrite(Math.sqrt).lt(10), [
+    [-1, false],
+    [99, true],
+    [100, false],
+  ]);
+  parity(z.union([z.number(), z.nan()]).check(z.gte(0), z.lte(10)), [
+    [Number.NaN, false],
+    [-1, false],
+    [5, true],
+    [11, false],
+  ]);
+  parity(
+    z
+      .date()
+      .overwrite(() => new Date(Number.NaN))
+      .min(new Date(0)),
+    [[new Date(1000), false]]
+  );
+  parity(
+    z
+      .date()
+      .overwrite(() => new Date(Number.NaN))
+      .max(new Date(1e15)),
+    [[new Date(1000), false]]
+  );
+  parity(
+    z
+      .number()
+      .optional()
+      .check(z.gte(0) as any),
+    [
+      [undefined, false],
+      [-1, false],
+      [5, true],
+    ]
+  );
+  parity(
+    z
+      .number()
+      .optional()
+      .check(z.lte(10) as any),
+    [
+      [undefined, false],
+      [5, true],
+      [11, false],
+    ]
+  );
+});

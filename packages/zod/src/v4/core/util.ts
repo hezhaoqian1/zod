@@ -339,6 +339,18 @@ export function nullish(input: any): boolean {
   return input === null || input === undefined;
 }
 
+/** @internal */
+export function whenHasSize(payload: schemas.ParsePayload): boolean {
+  const val = payload.value;
+  return !nullish(val) && (val as any).size !== undefined;
+}
+
+/** @internal */
+export function whenHasLength(payload: schemas.ParsePayload): boolean {
+  const val = payload.value;
+  return !nullish(val) && (val as any).length !== undefined;
+}
+
 export function cleanRegex(source: string): string {
   const start = source.startsWith("^") ? 1 : 0;
   const end = source.endsWith("$") ? source.length - 1 : source.length;

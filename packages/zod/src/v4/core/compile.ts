@@ -388,27 +388,35 @@ function emitRuntimeIsland(doc: Doc, ctx: CompileContext, schema: SomeType, acce
   return outVar;
 }
 
-// Check classes whose `when` is auto-defaulted at init (checks.ts `when ??=`).
-const WHEN_DEFAULTED_CHECKS = new Set([
-  "max_size",
-  "min_size",
-  "size_equals",
-  "max_length",
-  "min_length",
-  "length_equals",
-]);
-
-function generateChecks(doc: Doc, ctx: CompileContext, schema: SomeType, accessor: string): string {
+function generateChecks(
+  doc: Doc,
+  ctx: CompileContext,
+  schema: SomeType,
+  accessor: string,
+  hasLength = false,
+  hasSize = false
+): string {
   const schemaChecks = schema._zod.def.checks as SupportedCheck[] | undefined;
   if (!schemaChecks || schemaChecks.length === 0) return accessor;
 
-  // Track current accessor - may change if overwrite checks are encountered
   let currentAccessor = accessor;
+  const emitGuarded = (guard: boolean, prop: "length" | "size", body: (d: Doc) => void) => {
+    if (guard) {
+      doc.write(`if (${currentAccessor} != null && ${currentAccessor}.${prop} !== undefined) {`);
+      doc.indented(body);
+      doc.write("}");
+    } else {
+      body(doc);
+    }
+  };
 
   for (const check of schemaChecks) {
     const def = check._zod.def;
-    // A custom `when` skips a check the fast path always runs; the one auto-defaulted on size/length classes matches its bail-on-first-failure.
-    if ((def as { when?: unknown }).when && !WHEN_DEFAULTED_CHECKS.has(def.check)) {
+    const when = (def as { when?: unknown }).when;
+    const isSize = def.check === "min_size" || def.check === "max_size" || def.check === "size_equals";
+    const isLen = def.check === "min_length" || def.check === "max_length" || def.check === "length_equals";
+    // only the default size/length guards are compiled; any custom `when` falls back to runtime
+    if (when && !(isSize ? when === util.whenHasSize : isLen && when === util.whenHasLength)) {
       throw new ZodCompileUnsupportedError(`check with a custom "when" condition`);
     }
     switch (def.check) {
@@ -426,47 +434,71 @@ function generateChecks(doc: Doc, ctx: CompileContext, schema: SomeType, accesso
         break;
       case "min_length": {
         const min = numericOperand(def.minimum, "min_length");
-        const len = codePointLengthVar(
-          doc,
-          ctx,
-          currentAccessor,
-          `${currentAccessor}.length >= ${min} && ${currentAccessor}.length < ${def.minimum * 2}`
-        );
-        doc.write(`if (${len} < ${min}) return INVALID;`);
+        emitGuarded(!!when && !hasLength, "length", (d) => {
+          const len = codePointLengthVar(
+            d,
+            ctx,
+            currentAccessor,
+            `${currentAccessor}.length >= ${min} && ${currentAccessor}.length < ${def.minimum * 2}`
+          );
+          d.write(`if (!(${len} >= ${min})) return INVALID;`);
+        });
         break;
       }
       case "max_length": {
         const max = numericOperand(def.maximum, "max_length");
-        const len = codePointLengthVar(doc, ctx, currentAccessor, `${currentAccessor}.length > ${max}`);
-        doc.write(`if (${len} > ${max}) return INVALID;`);
+        emitGuarded(!!when && !hasLength, "length", (d) => {
+          const len = codePointLengthVar(d, ctx, currentAccessor, `${currentAccessor}.length > ${max}`);
+          d.write(`if (!(${len} <= ${max})) return INVALID;`);
+        });
         break;
       }
       case "length_equals": {
         const exact = numericOperand(def.length, "length_equals");
-        const len = codePointLengthVar(
-          doc,
-          ctx,
-          currentAccessor,
-          `${currentAccessor}.length >= ${exact} && ${currentAccessor}.length <= ${def.length * 2}`
-        );
-        doc.write(`if (${len} !== ${exact}) return INVALID;`);
+        emitGuarded(!!when && !hasLength, "length", (d) => {
+          const len = codePointLengthVar(
+            d,
+            ctx,
+            currentAccessor,
+            `${currentAccessor}.length >= ${exact} && ${currentAccessor}.length <= ${def.length * 2}`
+          );
+          d.write(`if (${len} !== ${exact}) return INVALID;`);
+        });
         break;
       }
-      case "min_size":
-        doc.write(`if (${currentAccessor}.size < ${numericOperand(def.minimum, "min_size")}) return INVALID;`);
+      case "min_size": {
+        const min = numericOperand(def.minimum, "min_size");
+        emitGuarded(!!when && !hasSize, "size", (d) => {
+          d.write(`if (!(${currentAccessor}.size >= ${min})) return INVALID;`);
+        });
         break;
-      case "max_size":
-        doc.write(`if (${currentAccessor}.size > ${numericOperand(def.maximum, "max_size")}) return INVALID;`);
+      }
+      case "max_size": {
+        const max = numericOperand(def.maximum, "max_size");
+        emitGuarded(!!when && !hasSize, "size", (d) => {
+          d.write(`if (!(${currentAccessor}.size <= ${max})) return INVALID;`);
+        });
         break;
-      case "size_equals":
-        doc.write(`if (${currentAccessor}.size !== ${numericOperand(def.size, "size_equals")}) return INVALID;`);
+      }
+      case "size_equals": {
+        const exact = numericOperand(def.size, "size_equals");
+        emitGuarded(!!when && !hasSize, "size", (d) => {
+          d.write(`if (${currentAccessor}.size !== ${exact}) return INVALID;`);
+        });
         break;
+      }
       case "string_format":
         currentAccessor = generateStringFormatCheck(doc, ctx, def, currentAccessor);
         break;
-      case "custom":
-        currentAccessor = generateCustomRefineCheck(doc, ctx, check as CustomCheck, currentAccessor);
+      case "custom": {
+        const nextAccessor = generateCustomRefineCheck(doc, ctx, check as CustomCheck, currentAccessor);
+        if (nextAccessor !== currentAccessor) {
+          currentAccessor = nextAccessor;
+          hasLength = false;
+          hasSize = false;
+        }
         break;
+      }
       case "bigint_format":
         generateBigIntFormatCheck(doc, def, currentAccessor);
         break;
@@ -480,10 +512,11 @@ function generateChecks(doc: Doc, ctx: CompileContext, schema: SomeType, accesso
         generatePropertiesChecks(doc, ctx, def, currentAccessor);
         break;
       case "overwrite": {
-        // Overwrite transforms the value - create new variable for transformed result
         const newAccessor = newVar(ctx);
         generateOverwriteCheck(doc, ctx, check as checks.$ZodCheckOverwrite, currentAccessor, newAccessor);
         currentAccessor = newAccessor;
+        hasLength = false;
+        hasSize = false;
         break;
       }
       default: {
@@ -540,8 +573,8 @@ function generateGreaterThanCheck(
   def: checks.$ZodCheckGreaterThanDef,
   accessor: string
 ): void {
-  const op = def.inclusive ? "<" : "<=";
-  doc.write(`if (${accessor} ${op} ${comparisonOperand(ctx, def.value)}) return INVALID;`);
+  const op = def.inclusive ? ">=" : ">";
+  doc.write(`if (!(${accessor} ${op} ${comparisonOperand(ctx, def.value)})) return INVALID;`);
 }
 
 function generateLessThanCheck(
@@ -550,8 +583,8 @@ function generateLessThanCheck(
   def: checks.$ZodCheckLessThanDef,
   accessor: string
 ): void {
-  const op = def.inclusive ? ">" : ">=";
-  doc.write(`if (${accessor} ${op} ${comparisonOperand(ctx, def.value)}) return INVALID;`);
+  const op = def.inclusive ? "<=" : "<";
+  doc.write(`if (!(${accessor} ${op} ${comparisonOperand(ctx, def.value)})) return INVALID;`);
 }
 
 function generateMultipleOfCheck(
@@ -641,10 +674,6 @@ function generatePropertiesChecks(
   def: checks.$ZodCheckPropertiesDef,
   accessor: string
 ): void {
-  // a custom `when` gates the assertion at runtime; inside a union a wrongly-run branch is absorbed as a branch failure rather than falling back, so refuse at codegen
-  if (def.when) {
-    throw new ZodCompileUnsupportedError(`check with a custom "when" condition`);
-  }
   // matches the runtime gate: the base schema already typed the value, so only a nullish one is rejected
   doc.write(`if (${accessor} == null) return INVALID;`);
   const shape = def.shape as Record<string | symbol, SomeType>;
@@ -1006,10 +1035,13 @@ function generateCheck(
   // A node builds its output when its caller reads one, or when it carries checks of its own, since a check reads what was built. One polarity for the whole walk: this is what the node does, and it is what its children are told they need.
   const buildsValue = needsValue || !!def.checks?.length;
   let typeAccessor: string | null;
+  let hasLength = false;
+  let hasSize = false;
 
   switch (type) {
     case "string":
       typeAccessor = generateStringCheck(doc, ctx, schema, accessor, buildsValue);
+      hasLength = true;
       break;
     case "number":
       typeAccessor = generateNumberCheck(doc, schema, accessor);
@@ -1058,6 +1090,7 @@ function generateCheck(
       break;
     case "array":
       typeAccessor = generateArrayCheck(doc, ctx, schema, accessor, buildsValue);
+      hasLength = true;
       break;
     case "literal":
       typeAccessor = generateLiteralCheck(doc, ctx, schema, accessor);
@@ -1101,6 +1134,7 @@ function generateCheck(
       break;
     case "tuple":
       typeAccessor = generateTupleCheck(doc, ctx, schema, accessor, buildsValue);
+      hasLength = true;
       break;
     case "union":
       typeAccessor = generateUnionCheck(doc, ctx, schema, accessor, buildsValue);
@@ -1113,15 +1147,18 @@ function generateCheck(
       break;
     case "map":
       typeAccessor = generateMapCheck(doc, ctx, schema, accessor, buildsValue);
+      hasSize = true;
       break;
     case "set":
       typeAccessor = generateSetCheck(doc, ctx, schema, accessor, buildsValue);
+      hasSize = true;
       break;
     case "file":
       typeAccessor = generateFileCheck(doc, accessor);
       break;
     case "template_literal":
       typeAccessor = generateTemplateLiteralCheck(doc, ctx, schema, accessor);
+      hasLength = true;
       break;
     case "lazy":
       typeAccessor = generateLazyCheck(doc, ctx, schema, accessor);
@@ -1148,7 +1185,7 @@ function generateCheck(
   if (typeAccessor === null) return null;
 
   // Generate checks after the type-specific validation (may transform value)
-  return generateChecks(doc, ctx, schema, typeAccessor);
+  return generateChecks(doc, ctx, schema, typeAccessor, hasLength, hasSize);
 }
 
 function generateStringCheck(
@@ -1678,9 +1715,15 @@ function generateNullableCheck(
   return outputVar;
 }
 
-function generateSizeGate(doc: Doc, schema: SomeType, size: string): void {
+function generateSizeGate(doc: Doc, schema: SomeType, accessor: string, prop: "length" | "size"): void {
   for (const [max, check] of util.sizeCaps(schema._zod.def.checks)) {
-    doc.write(`if (${size} > ${numericOperand(max, check._zod.def.check)}) return INVALID;`);
+    const def = check._zod.def as { check: string; when?: unknown };
+    const matches =
+      prop === "length"
+        ? (def.check === "max_length" || def.check === "length_equals") && def.when === util.whenHasLength
+        : (def.check === "max_size" || def.check === "size_equals") && def.when === util.whenHasSize;
+    if (!matches) continue;
+    doc.write(`if (${accessor}.${prop} > ${numericOperand(max, def.check)}) return INVALID;`);
   }
 }
 
@@ -1693,7 +1736,7 @@ function generateArrayCheck(
 ): string | null {
   const def = schema._zod.def as unknown as { element: SomeType };
   doc.write(`if (!Array.isArray(${accessor})) return INVALID;`);
-  generateSizeGate(doc, schema, `${accessor}.length`);
+  generateSizeGate(doc, schema, accessor, "length");
 
   // Build a new array with validated/transformed elements.
   const outputVar = buildsValue ? newVar(ctx) : null;
@@ -1864,7 +1907,7 @@ function generateTupleCheck(
 
   if (rest) {
     doc.write(`if (${accessor}.length < ${optinStart}) return INVALID;`);
-    generateSizeGate(doc, schema, `${accessor}.length`);
+    generateSizeGate(doc, schema, accessor, "length");
   } else {
     doc.write(`if (${accessor}.length < ${optinStart} || ${accessor}.length > ${items.length}) return INVALID;`);
   }
@@ -2326,7 +2369,7 @@ function generateMapCheck(
   const def = schema._zod.def as unknown as { keyType: SomeType; valueType: SomeType };
 
   doc.write(`if (!(${accessor} instanceof Map)) return INVALID;`);
-  generateSizeGate(doc, schema, `${accessor}.size`);
+  generateSizeGate(doc, schema, accessor, "size");
 
   const outputVar = buildsValue ? newVar(ctx) : null;
   const kVar = newVar(ctx);
@@ -2354,7 +2397,7 @@ function generateSetCheck(
   const def = schema._zod.def as unknown as { valueType: SomeType };
 
   doc.write(`if (!(${accessor} instanceof Set)) return INVALID;`);
-  generateSizeGate(doc, schema, `${accessor}.size`);
+  generateSizeGate(doc, schema, accessor, "size");
 
   const outputVar = buildsValue ? newVar(ctx) : null;
   const valVar = newVar(ctx);

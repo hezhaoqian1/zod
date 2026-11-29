@@ -38,18 +38,6 @@ export const $ZodCheck: core.$constructor<$ZodCheck<any>> = /*@__PURE__*/ core.$
   }
 );
 
-/** Default `when` for size-based checks: run only on non-nullish values with a `size`. */
-const _whenHasSize = (payload: schemas.ParsePayload): boolean => {
-  const val = payload.value;
-  return !util.nullish(val) && (val as any).size !== undefined;
-};
-
-/** Default `when` for length-based checks: run only on non-nullish values with a `length`. */
-const _whenHasLength = (payload: schemas.ParsePayload): boolean => {
-  const val = payload.value;
-  return !util.nullish(val) && (val as any).length !== undefined;
-};
-
 ///////////////////////////////////////
 /////      $ZodCheckLessThan      /////
 ///////////////////////////////////////
@@ -435,7 +423,7 @@ export const $ZodCheckMaxSize: core.$constructor<$ZodCheckMaxSize> = /*@__PURE__
   (inst, def) => {
     $ZodCheck.init(inst, def);
 
-    inst._zod.def.when ??= _whenHasSize;
+    inst._zod.def.when ??= util.whenHasSize;
 
     inst._zod.check = (payload) => {
       const input = payload.value;
@@ -477,7 +465,7 @@ export const $ZodCheckMinSize: core.$constructor<$ZodCheckMinSize> = /*@__PURE__
   (inst, def) => {
     $ZodCheck.init(inst, def);
 
-    inst._zod.def.when ??= _whenHasSize;
+    inst._zod.def.when ??= util.whenHasSize;
 
     inst._zod.check = (payload) => {
       const input = payload.value;
@@ -519,7 +507,7 @@ export const $ZodCheckSizeEquals: core.$constructor<$ZodCheckSizeEquals> = /*@__
   (inst, def) => {
     $ZodCheck.init(inst, def);
 
-    inst._zod.def.when ??= _whenHasSize;
+    inst._zod.def.when ??= util.whenHasSize;
 
     inst._zod.check = (payload) => {
       const input = payload.value;
@@ -563,7 +551,7 @@ export const $ZodCheckMaxLength: core.$constructor<$ZodCheckMaxLength> = /*@__PU
   (inst, def) => {
     $ZodCheck.init(inst, def);
 
-    inst._zod.def.when ??= _whenHasLength;
+    inst._zod.def.when ??= util.whenHasLength;
 
     inst._zod.check = (payload) => {
       const input = payload.value;
@@ -608,7 +596,7 @@ export const $ZodCheckMinLength: core.$constructor<$ZodCheckMinLength> = /*@__PU
   (inst, def) => {
     $ZodCheck.init(inst, def);
 
-    inst._zod.def.when ??= _whenHasLength;
+    inst._zod.def.when ??= util.whenHasLength;
 
     inst._zod.check = (payload) => {
       const input = payload.value;
@@ -657,7 +645,7 @@ export const $ZodCheckLengthEquals: core.$constructor<$ZodCheckLengthEquals> = /
   (inst, def) => {
     $ZodCheck.init(inst, def);
 
-    inst._zod.def.when ??= _whenHasLength;
+    inst._zod.def.when ??= util.whenHasLength;
 
     inst._zod.check = (payload) => {
       const input = payload.value;
