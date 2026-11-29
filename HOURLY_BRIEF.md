@@ -1,7 +1,7 @@
 # HOURLY BRIEF — Zod v4 Lab (Retrospective 4-Axis Quality Audit & Fixes)
 
-- **Updated**: 2026-11-29 14:30 +08:00 | **Branch**: `ai-lab/zod-perf-hardening` (base `d40c329`, `zod@4.6.7`)
-- **Push Status**: 26 clean local commits (`c1628e5..HEAD`) awaiting local GitHub keyring refresh (`gh auth refresh -h github.com`).
+- **Updated**: 2026-11-29 15:05 +08:00 | **Branch**: `ai-lab/zod-perf-hardening` (base `d40c329`, `zod@4.6.7`)
+- **Push Status**: 27 clean local commits (`c1628e5..HEAD`) awaiting local GitHub keyring refresh (`gh auth refresh -h github.com`).
 
 ## 1. Latest Commits Landed
 | Commit | Scope | Key Verified Impact |
@@ -45,6 +45,15 @@
   - `objDeepAssign` / `objOptDefAssign`: **`maxOk = 99`** (`TS2321` @ `100` in both modes; `--built` `13,098 / 17,771` inst, `0.21 / 0.30s` vs `@zod/source` `149,003 / 153,506` inst, `3.69 / 4.05s`, linear ~`132 / 178` net inst/level).
   - `objDeepAccess`, `wrapperDeep`, `pipeDeep`: **all `>= 120`** with no `TS2589`/`TS7056` (`--built` `15,828 / 6,359 / 8,409` inst, `0.21 / 0.21 / 0.29s` vs `@zod/source` `151,733 / 142,117 / 143,936` inst, `3.81 / 4.03 / 3.52s`).
 - **`mini` vs `classic` & source vs built**: `pipeDeep` is **`-15%..-19%` lighter** in `mini`, while `wrapperDeep` (**`+29%..+35%`**) and `extendChain` (**`+24%`**) instantiate more in `mini`. Source mode carries a fixed `~135.8k` inst / `~2.7–3.5s` Zod source check baseline; net per-level instantiations match `--built` 1-to-1.
+- **Composite, `deepPartial`, `readonly`, `omitChain` & `declaration: true` dual-mode ceilings (`zod/mini` vs `zod` classic, TS 5.5.4)**:
+  - `deepPartial(objDeep)`: **`maxOk = 13`** (`TS2589@14` in `--built` for both; `mini` `17,949` inst / `0.25s` vs `classic` **`44,648`** inst / `0.38s` [`2.5×` heavier]; `@zod/source` `mini` `TS2589@14` `147.2k`, `classic` `OK@14` `431.7k`).
+  - `readonlyObjDeep` (`readonly(object({ a: ... }))`): **`maxOk = 14`** (`TS2589@15` in both `mini`/`classic` and both modes; `--built` `4,766 / 4,608` inst vs `@zod/source` `140.6k / 402.4k` — `>8×` shallower than plain `objDeep >= 120`!).
+  - `wrapperDeep` method-chain vs top-level: classic `.optional().nullable().readonly()` chains hit **`TS2589@32`** (`maxOk = 31`, `1,393` inst), while top-level `z.optional(z.nullable(z.readonly(...)))` in both `mini` & `classic` survives **`>= 120`** even with `declaration: true` (`6,359` inst).
+  - `mixedTree` (`object { id, items: optional(array(nullable(NEXT))) }`): crashes **`tsc` itself** with `RangeError: Maximum call stack size exceeded` (`mini` `--built` **`maxOk = 89`**, `RangeError@90` in `getMappedType`, `29.3k` inst; `classic` `--built` **`maxOk = 103`**, `RangeError@104` in `getIndexType`, `31.5k` inst; `@zod/source` `OK@90/100`, `165.0k / 428.3k`).
+  - `omitChain`: `mini` **`maxOk = 95`** (`TS2589@96`, `51.9k` built / `187.4k` src) vs `classic` **`maxOk = 92`** (`TS2589@93`, **`85.0k`** built [`+64%`] / `482.9k` src).
+  - `objOptDefInOut` (`z.infer` + `z.input` both checked): **`maxOk = 99`** (`TS2321@100`) in both libs & modes (`29.6–29.7k` built vs `165.3k / 427.4k` src).
+  - `mapDeep`, `setDeep`, `discUnionTree`, `codecDeep`: all **`>= 100`** in both libs & modes (`4.2k–15.2k` built inst, `0.09–0.30s`; `139.9k–149.4k` `mini` src / `402.1k–413.0k` `classic` src).
+  - `declaration: true` (`.d.ts` emit): **zero patterns hit `TS7056`** before type/parser ceilings (`objDeep` emits cleanly at `N=250` in `0.02–0.04s`; at `N=500`, `tsc`'s JS parser overflows first).
 - **Full `tsc-realworld` baseline on `f2dfb3d`**: `--built` `.d.ts` `178,175` inst / `43,140` types / `159,891 KB` / `0.69s` check (`1.14s` total); `@zod/source` `621,151` inst / `190,534` types / `384,536 KB` / `3.60s` check (`4.13s` total). Top trace hotspot in both modes: `ZodObject/ZodLazy --> ZodType` spending 91–95% of structural check time inside `ZodType.refine`'s conditional return type (`184.6ms` in `api-router.ts`).
 
 ## 5. Extreme Nesting Runtime, `z.compile()`, Memory & JSON Schema (`node --expose-gc`, built ESM on `4946e0a`, Node v24.19.0 / V8 13.6, no code changes)
@@ -68,4 +77,4 @@
 - **Retained schema memory (`N = 200`, 50-instance GC-isolated mean)**: `object(200)` `classic` `305.5 KB` (`1,564 B/level`, `289.4 KB` post-JIT) vs `mini` `222.4 KB` (`1,139 B/level`, `186.7 KB` post-parse) vs `compiled` `282.2 KB`; `array(200)` `classic` `155.5 KB` (`796 B/level`) vs `mini` `133.5 KB` (`683 B/level`) vs `compiled` `157.2 KB`.
 
 ## 6. Next Single-Point Candidates
-- Ready next: (a) User-facing TypeScript type-checking speedup protected by both `tsc-type-equality-lock.test.ts` and `variance-assignability-lock.test.ts` (reporting both `@zod/source` and `--built` `.d.ts` numbers), (b) JSON Schema (`toJSONSchema` / `fromJSONSchema`) performance & round-trip soundness audit (including super-linear `toJSONSchema` nesting and `fromJSONSchema` misleading cyclic error), or (c) GitHub push of all 26 local commits once keyring refreshes (`gh auth refresh -h github.com`).
+- Ready next: (a) User-facing TypeScript type-checking speedup protected by both `tsc-type-equality-lock.test.ts` and `variance-assignability-lock.test.ts` (reporting both `@zod/source` and `--built` `.d.ts` numbers), (b) JSON Schema (`toJSONSchema` / `fromJSONSchema`) performance & round-trip soundness audit (including super-linear `toJSONSchema` nesting and `fromJSONSchema` misleading cyclic error), or (c) GitHub push of all 27 local commits once keyring refreshes (`gh auth refresh -h github.com`).
