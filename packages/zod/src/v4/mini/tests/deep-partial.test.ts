@@ -51,4 +51,33 @@ describe("mini deepPartial", () => {
     expectTypeOf(partial).toExtend<z.ZodMiniObject>();
     expect(partial.parse({ subcategories: [{}] })).toEqual({ subcategories: [{}] });
   });
+
+  test("preserves default factory getters and discriminated union checks", () => {
+    let calls = 0;
+    const dpDef = z.deepPartial(z._default(z.object({ id: z.number() }), () => ({ id: ++calls })));
+    expect(calls).toBe(0);
+    expect(dpDef.parse(undefined)).toEqual({ id: 1 });
+    expect(dpDef.parse(undefined)).toEqual({ id: 2 });
+
+    const du = z
+      .discriminatedUnion(
+        "kind",
+        [z.object({ kind: z.literal("a"), x: z.number() }), z.object({ kind: z.literal("b"), y: z.string() })],
+        { error: "bad mini union" }
+      )
+      .check(z.refine((v) => v.kind === "a", { error: "mini must be a" }));
+    const dpDu = z.deepPartial(du);
+    expect(dpDu.parse({ kind: "a" })).toEqual({ kind: "a" });
+    const badCheck = dpDu.safeParse({ kind: "b", y: "hi" });
+    expect(badCheck.success).toBe(false);
+    expect(badCheck.error!.issues[0]!.message).toBe("mini must be a");
+    const badUnion = dpDu.safeParse({ kind: "c" });
+    expect(badUnion.success).toBe(false);
+    expect(badUnion.error!.issues[0]!.message).toBe("bad mini union");
+    expect((dpDu._zod.def as { inclusive?: boolean }).inclusive).toBeUndefined();
+    const json = z.toJSONSchema(dpDu);
+    expect(json).toHaveProperty("anyOf");
+    expect(json).not.toHaveProperty("oneOf");
+    expect(z.compile(dpDu, { strict: true }).parse({ kind: "a" })).toEqual({ kind: "a" });
+  });
 });

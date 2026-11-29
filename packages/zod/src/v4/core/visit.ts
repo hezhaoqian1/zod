@@ -1,7 +1,7 @@
 // Traversal pattern adapted from Jaen's v3 `mapOnSchema` (Apache-2.0): https://gist.github.com/jaens/7e15ae1984bb338c86eb5e452dee3010
 
 import * as schemas from "./schemas.js";
-import { clone } from "./util.js";
+import { assignProp, clone, mergeDefs } from "./util.js";
 
 const RESOLVING: unique symbol = Symbol("z.visit/resolving");
 type Resolving = typeof RESOLVING;
@@ -61,25 +61,26 @@ export function visit(schema: schemas.SomeType, fnOrHandlers: VisitFn | VisitHan
     const kind = def.type as Kind;
     switch (kind) {
       case "object": {
-        const oldShape = def.shape as Record<string, AnyZod>;
-        const keys = Object.keys(oldShape);
+        const oldShape = def.shape as Record<PropertyKey, AnyZod>;
         let changed = false;
-        const newShape: Record<string, AnyZod> = {};
-        for (const k of keys) {
-          const mapped = run(oldShape[k]!);
-          if (mapped !== oldShape[k]) changed = true;
-          newShape[k] = mapped;
+        const newShape: Record<PropertyKey, AnyZod> = {};
+        for (const k of Reflect.ownKeys(oldShape)) {
+          if (!Object.prototype.propertyIsEnumerable.call(oldShape, k)) continue;
+          const prop = oldShape[k]!;
+          const mapped = run(prop);
+          if (mapped !== prop) changed = true;
+          assignProp(newShape, k, mapped);
         }
         let newCatchall = def.catchall;
         if (def.catchall) {
           newCatchall = run(def.catchall);
           if (newCatchall !== def.catchall) changed = true;
         }
-        return changed ? clone(s, { ...def, shape: newShape, catchall: newCatchall }) : s;
+        return changed ? clone(s, mergeDefs(def, { shape: newShape, catchall: newCatchall })) : s;
       }
       case "array": {
         const mapped = run(def.element);
-        return mapped === def.element ? s : clone(s, { ...def, element: mapped });
+        return mapped === def.element ? s : clone(s, mergeDefs(def, { element: mapped }));
       }
       case "tuple": {
         const oldItems = def.items as AnyZod[];
@@ -95,7 +96,7 @@ export function visit(schema: schemas.SomeType, fnOrHandlers: VisitFn | VisitHan
           newRest = run(def.rest);
           if (newRest !== def.rest) changed = true;
         }
-        return changed ? clone(s, { ...def, items: newItems, rest: newRest }) : s;
+        return changed ? clone(s, mergeDefs(def, { items: newItems, rest: newRest })) : s;
       }
       case "record":
       case "map": {
@@ -103,11 +104,11 @@ export function visit(schema: schemas.SomeType, fnOrHandlers: VisitFn | VisitHan
         const newVal = run(def.valueType);
         return newKey === def.keyType && newVal === def.valueType
           ? s
-          : clone(s, { ...def, keyType: newKey, valueType: newVal });
+          : clone(s, mergeDefs(def, { keyType: newKey, valueType: newVal }));
       }
       case "set": {
         const newVal = run(def.valueType);
-        return newVal === def.valueType ? s : clone(s, { ...def, valueType: newVal });
+        return newVal === def.valueType ? s : clone(s, mergeDefs(def, { valueType: newVal }));
       }
       case "union": {
         const oldOptions = def.options as AnyZod[];
@@ -118,14 +119,14 @@ export function visit(schema: schemas.SomeType, fnOrHandlers: VisitFn | VisitHan
           if (mapped !== opt) changed = true;
           newOptions.push(mapped);
         }
-        return changed ? clone(s, { ...def, options: newOptions }) : s;
+        return changed ? clone(s, mergeDefs(def, { options: newOptions })) : s;
       }
       case "intersection": {
         const newLeft = run(def.left);
         const newRight = run(def.right);
         return newLeft === def.left && newRight === def.right
           ? s
-          : clone(s, { ...def, left: newLeft, right: newRight });
+          : clone(s, mergeDefs(def, { left: newLeft, right: newRight }));
       }
       case "optional":
       case "nullable":
@@ -137,26 +138,27 @@ export function visit(schema: schemas.SomeType, fnOrHandlers: VisitFn | VisitHan
       case "promise":
       case "success": {
         const newInner = run(def.innerType);
-        return newInner === def.innerType ? s : clone(s, { ...def, innerType: newInner });
+        return newInner === def.innerType ? s : clone(s, mergeDefs(def, { innerType: newInner }));
       }
       case "pipe": {
         const newIn = run(def.in);
         const newOut = run(def.out);
-        return newIn === def.in && newOut === def.out ? s : clone(s, { ...def, in: newIn, out: newOut });
+        return newIn === def.in && newOut === def.out ? s : clone(s, mergeDefs(def, { in: newIn, out: newOut }));
       }
       case "function": {
         const newInput = run(def.input);
         const newOutput = run(def.output);
         return newInput === def.input && newOutput === def.output
           ? s
-          : clone(s, { ...def, input: newInput, output: newOutput });
+          : clone(s, mergeDefs(def, { input: newInput, output: newOutput }));
       }
       case "lazy": {
         // Invoking the getter here would trip the cycle check, so lazy nodes always re-clone.
         const original = def.getter as () => AnyZod;
-        // Drop the memo, or it shadows the new getter forever.
-        const { _cachedInner, ...rest } = def;
-        return clone(s, { ...rest, getter: () => run(original()) });
+        const nextDef = mergeDefs(def, { getter: () => run(original()), _cachedInner: undefined });
+        // drop the memo so the new getter runs
+        delete nextDef._cachedInner;
+        return clone(s, nextDef);
       }
       // A leaf by choice: `parts` are regex fragments, not data positions.
       case "template_literal":

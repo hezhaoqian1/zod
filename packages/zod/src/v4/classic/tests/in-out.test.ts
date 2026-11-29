@@ -156,4 +156,25 @@ describe("z.input / z.output", () => {
     const asType: z.input<typeof obj> = parsed;
     expect(asType).toEqual({ b: "1" });
   });
+
+  test("z.input/z.output do not eagerly invoke default/prefault factories and preserve symbol keys", () => {
+    const c = z.codec(z.string(), z.number(), { decode: Number, encode: String });
+    let outCalls = 0;
+    const withDefault = z.object({ a: c }).default(() => ({ a: ++outCalls }));
+    const out = z.output(withDefault);
+    expect(outCalls).toBe(0);
+    expect(out.parse(undefined)).toEqual({ a: 1 });
+    expect(out.parse(undefined)).toEqual({ a: 2 });
+
+    // z.input discards a rewritten default wrapper without ever invoking its factory
+    const throwingDefault = z.object({ a: c }).default(() => {
+      throw new Error("factory must not run");
+    });
+    expect(z.input(throwingDefault).parse(undefined)).toBe(undefined);
+
+    const sym = Symbol("k");
+    const symObj = z.object({ a: c, [sym]: c });
+    expect(z.input(symObj).parse({ a: "1", [sym]: "2" })).toEqual({ a: "1", [sym]: "2" });
+    expect(z.output(symObj).parse({ a: 1, [sym]: 2 })).toEqual({ a: 1, [sym]: 2 });
+  });
 });

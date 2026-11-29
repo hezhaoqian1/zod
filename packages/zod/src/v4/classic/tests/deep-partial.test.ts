@@ -280,6 +280,71 @@ describe("deepPartial", () => {
     expect(schema.safeParse({}).success).toEqual(false);
     expect(inner.safeParse({}).success).toEqual(false);
   });
+
+  test("preserves default/prefault factory getters and shallow-clone isolation", () => {
+    let calls = 0;
+    const factory = z.object({ id: z.number() }).default(() => ({ id: ++calls }));
+    const dpFactory = deepPartial(factory);
+    expect(calls).toBe(0);
+    expect(dpFactory.parse(undefined)).toEqual({ id: 1 });
+    expect(dpFactory.parse(undefined)).toEqual({ id: 2 });
+
+    const staticDef = z.object({ a: z.string() }).default({ a: "init" });
+    const dpStatic = deepPartial(staticDef);
+    const first = dpStatic.parse(undefined);
+    first.a = "mutated";
+    expect(dpStatic.parse(undefined)).toEqual({ a: "init" });
+
+    let prefaultCalls = 0;
+    const pf = z.object({ id: z.number() }).prefault(() => ({ id: ++prefaultCalls }));
+    const dpPrefault = deepPartial(pf);
+    expect(prefaultCalls).toBe(0);
+    expect(dpPrefault.parse(undefined)).toEqual({ id: 1 });
+    expect(dpPrefault.parse(undefined)).toEqual({ id: 2 });
+  });
+
+  test("discriminated union preserves checks and custom error when degraded", () => {
+    const du = z
+      .discriminatedUnion(
+        "kind",
+        [z.object({ kind: z.literal("a"), x: z.number() }), z.object({ kind: z.literal("b"), y: z.string() })],
+        { error: "bad union" }
+      )
+      .refine((v) => v.kind === "a", { error: "must be a" });
+    const dp = deepPartial(du);
+    expect(dp.parse({ kind: "a" })).toEqual({ kind: "a" });
+    const badCheck = dp.safeParse({ kind: "b", y: "hi" });
+    expect(badCheck.success).toBe(false);
+    expect(badCheck.error!.issues[0]!.message).toBe("must be a");
+    const badUnion = dp.safeParse({ kind: "c" });
+    expect(badUnion.success).toBe(false);
+    expect(badUnion.error!.issues[0]!.message).toBe("bad union");
+    expect((dp._zod.def as { inclusive?: boolean }).inclusive).toBeUndefined();
+    const json = z.toJSONSchema(dp);
+    expect(json).toHaveProperty("anyOf");
+    expect(json).not.toHaveProperty("oneOf");
+    expect(z.compile(dp, { strict: true }).parse({ kind: "a" })).toEqual({ kind: "a" });
+  });
+
+  test("preserves enumerable symbol shape keys and own __proto__ shape key", () => {
+    const sym = Symbol("k");
+    const rawShape: Record<PropertyKey, z.ZodType> = {
+      a: z.object({ x: z.string() }),
+      [sym]: z.object({ y: z.number() }),
+    };
+    Object.defineProperty(rawShape, "__proto__", {
+      value: z.object({ z: z.boolean() }),
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+    const schema = z.object(rawShape as any);
+    const dp = deepPartial(schema);
+    expect(Object.prototype.hasOwnProperty.call(dp.shape, sym)).toBe(true);
+    expect(Object.prototype.hasOwnProperty.call(dp.shape, "__proto__")).toBe(true);
+    expect(dp.parse({ a: {}, [sym]: {} })).toEqual({ a: {}, [sym]: {} });
+    expect(dp.safeParse({ [sym]: { y: "bad" } }).success).toBe(false);
+  });
 });
 
 describe("visit (internal)", () => {
@@ -373,6 +438,7 @@ describe("visit (internal)", () => {
     const cold = make();
     const warm = make();
     warm.safeParse({ x: { y: "a" } }); // memoizes $ZodLazy's inner type onto the def
+    Object.freeze((warm.shape.x as z.ZodLazy)._zod.def);
     // The memo must not ride along into the clone, or the new getter is never read.
     expect(deepPartial(warm).safeParse({ x: {} }).success).toEqual(true);
     expect(deepPartial(cold).safeParse({ x: {} }).success).toEqual(true);

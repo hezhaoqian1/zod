@@ -1,4 +1,5 @@
 import type * as core from "../core/index.js";
+import { mergeDefs } from "../core/util.js";
 import { visit } from "../core/visit.js";
 import * as schemas from "./schemas.js";
 
@@ -70,7 +71,12 @@ export function deepPartial<T extends core.SomeType>(schema: T): DeepPartial<T> 
     // Every partialed option now admits `undefined`, which the constructor rejects as a duplicate.
     union: (s) => {
       const def = s._zod.def as core.$ZodDiscriminatedUnionDef;
-      return def.discriminator === undefined ? s : schemas.union(def.options as schemas.ZodType[]);
+      if (def.discriminator === undefined) return s;
+      const nextDef = mergeDefs(def, { discriminator: undefined, unionFallback: undefined, inclusive: undefined });
+      delete nextDef.discriminator;
+      delete nextDef.unionFallback;
+      delete nextDef.inclusive;
+      return new schemas.ZodUnion(nextDef);
     },
   }) as unknown as DeepPartial<T>;
 }
