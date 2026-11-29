@@ -1162,6 +1162,26 @@ test("multipleOf with sub-integer step uses float tolerance (#5793)", () => {
   expect(valid(aot, 3e-7)).toBe(3e-7);
   invalid(aot, 2.5e-7);
   invalid(aot, 1.5e-7);
+  invalid(aot, 100_000_000.00000004);
+  expect(valid(aot, 100_000_000.0000001)).toBe(100_000_000.0000001);
+
+  const even = compile(z.number().multipleOf(2));
+  invalid(even, Number.MAX_SAFE_INTEGER);
+  expect(valid(even, Number.MAX_SAFE_INTEGER - 1)).toBe(Number.MAX_SAFE_INTEGER - 1);
+
+  const tenths = compile(z.number().multipleOf(0.1));
+  invalid(tenths, 100_000_000_000_000.05);
+  invalid(tenths, 1e-17);
+  expect(valid(tenths, 0.1 + 0.2)).toBe(0.1 + 0.2);
+
+  const thirds = compile(z.number().multipleOf(0.3));
+  invalid(thirds, 1e308);
+  invalid(thirds, 5_404_319_552_844_595);
+  expect(valid(thirds, 3e307)).toBe(3e307);
+
+  const byThree = compile(z.number().multipleOf(3));
+  invalid(byThree, 1e24);
+  expect(valid(byThree, 3e307)).toBe(3e307);
 });
 
 test("tuple with trailing optionals accepts short input (#5661)", () => {

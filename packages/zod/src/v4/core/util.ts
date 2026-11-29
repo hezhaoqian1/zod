@@ -357,13 +357,52 @@ export function cleanRegex(source: string): string {
   return source.slice(start, end);
 }
 
+function decimalParts(n: number): [bigint, number] {
+  const s = Math.abs(n).toExponential();
+  const eIdx = s.indexOf("e");
+  let exp = Number(s.slice(eIdx + 1));
+  let mant = s.slice(0, eIdx);
+  const dot = mant.indexOf(".");
+  if (dot !== -1) {
+    exp -= mant.length - dot - 1;
+    mant = mant.slice(0, dot) + mant.slice(dot + 1);
+  }
+  return [BigInt(mant), exp];
+}
+
 export function floatSafeRemainder(val: number, step: number): number {
-  const ratio = val / step;
-  const roundedRatio = Math.round(ratio);
-  // `val` and `step` each round to a double before the division rounds again, so a true decimal multiple's quotient can sit up to 1.5 of these scaled epsilons from the integer. A 1x tolerance therefore rejected 2.03 as a multiple of 0.07; 4x covers the worst case with margin.
-  const tolerance = 4 * Number.EPSILON * Math.max(Math.abs(ratio), 1);
-  if (Math.abs(ratio - roundedRatio) < tolerance) return 0;
-  return ratio - roundedRatio;
+  if (!Number.isFinite(val) || !Number.isFinite(step) || step === 0) return Number.NaN;
+  if (val === 0) return 0;
+  const intStep = Number.isInteger(step);
+  if (intStep && Math.abs(step) <= Number.MAX_SAFE_INTEGER && Math.abs(val) <= Number.MAX_SAFE_INTEGER) {
+    const rem = val % step;
+    return rem === 0 ? 0 : rem;
+  }
+  if (!intStep) {
+    const ratio = val / step;
+    const absRatio = Math.abs(ratio);
+    // keep epsilon tolerance only where 4 * EPSILON * |ratio| stays well below 0.5 and never snaps non-zero sub-half-step values to zero
+    if (absRatio < 1e12) {
+      const roundedRatio = Math.round(ratio);
+      if (roundedRatio !== 0 && Math.abs(ratio - roundedRatio) < 4 * Number.EPSILON * Math.max(absRatio, 1)) return 0;
+      return val % step || 1;
+    }
+  }
+  const [a, ea] = decimalParts(val);
+  const [b, eb] = decimalParts(step);
+  const diff = ea - eb;
+  if (diff < 0) return val % step || 1;
+  // modular exponentiation computes (a * 10^diff) % b in O(log diff) without allocating 10^diff
+  let res = a % b;
+  if (res === BigInt(0)) return 0;
+  let base = BigInt(10) % b;
+  let p = diff;
+  while (p > 0) {
+    if (p & 1) res = (res * base) % b;
+    base = (base * base) % b;
+    p >>= 1;
+  }
+  return res === BigInt(0) ? 0 : val % step || 1;
 }
 
 const EVALUATING = /* @__PURE__*/ Symbol("evaluating");

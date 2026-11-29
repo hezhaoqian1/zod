@@ -231,6 +231,101 @@ test(".multipleOf() with small floats / scientific notation (#5792)", () => {
   expect(schema.safeParse(1.5e-7).success).toBe(false);
 });
 
+test(".multipleOf() exactness on large safe integers, large decimal ratios, sub-half-step non-zeros, and non-finite divisors", () => {
+  // large safe integers and exact integer steps
+  const even = z.number().multipleOf(2);
+  expect(even.safeParse(Number.MAX_SAFE_INTEGER).success).toBe(false);
+  expect(even.safeParse(-Number.MAX_SAFE_INTEGER).success).toBe(false);
+  expect(even.safeParse(2 ** 50 + 1).success).toBe(false);
+  expect(even.safeParse(Number.MAX_SAFE_INTEGER - 1).success).toBe(true);
+  expect(
+    z
+      .number()
+      .multipleOf(1)
+      .safeParse(2 ** 49 + 0.5).success
+  ).toBe(false);
+  expect(
+    z
+      .number()
+      .multipleOf(3)
+      .safeParse(3 * 2 ** 49 + 1).success
+  ).toBe(false);
+  expect(
+    z
+      .number()
+      .multipleOf(10)
+      .safeParse(10 * 2 ** 49 + 3).success
+  ).toBe(false);
+
+  // large unsafe-integer multiples stay consistent with decimal semantics
+  expect(z.number().multipleOf(10).safeParse(1e23).success).toBe(true);
+  expect(z.number().multipleOf(10).safeParse(1e25).success).toBe(true);
+  expect(z.number().multipleOf(10).safeParse(1e308).success).toBe(true);
+  expect(z.number().multipleOf(3).safeParse(3e307).success).toBe(true);
+  expect(z.number().multipleOf(3).safeParse(1e24).success).toBe(false);
+  expect(
+    z
+      .number()
+      .multipleOf(1e22)
+      .safeParse(5 * 1e22).success
+  ).toBe(true);
+  expect(z.number().multipleOf(1e23).safeParse(3e23).success).toBe(true);
+  expect(z.number().multipleOf(1e200).safeParse(1e300).success).toBe(true);
+  expect(
+    z
+      .number()
+      .multipleOf(2 ** 53)
+      .safeParse(2 ** 53 + 2).success
+  ).toBe(false);
+
+  // large-ratio non-integer, binary-mod artifacts, and overflowing ratios
+  expect(z.number().multipleOf(0.5).safeParse(300_000_000_000_000.25).success).toBe(false);
+  expect(z.number().multipleOf(0.5).safeParse(300_000_000_000_000.5).success).toBe(true);
+  expect(z.number().multipleOf(0.1).safeParse(100_000_000_000_000.05).success).toBe(false);
+  expect(z.number().multipleOf(0.1).safeParse(100_000_000_000_000.1).success).toBe(true);
+  expect(z.number().multipleOf(0.3).safeParse(5_404_319_552_844_595).success).toBe(false);
+  expect(z.number().multipleOf(0.3).safeParse(2_702_159_776_422_297.5).success).toBe(false);
+  expect(z.number().multipleOf(0.2).safeParse(1_801_439_850_948_198.5).success).toBe(false);
+  expect(z.number().multipleOf(1e-7).safeParse(100_000_000.00000004).success).toBe(false);
+  expect(z.number().multipleOf(1e-7).safeParse(100_000_000.0000001).success).toBe(true);
+  expect(z.number().multipleOf(0.07).safeParse(1e14).success).toBe(false);
+  expect(z.number().multipleOf(0.07).safeParse(7e12).success).toBe(true);
+  expect(z.number().multipleOf(1e-10).safeParse(1e308).success).toBe(true);
+  expect(z.number().multipleOf(0.3).safeParse(1e308).success).toBe(false);
+  expect(z.number().multipleOf(0.3).safeParse(3e307).success).toBe(true);
+  expect(z.number().multipleOf(Number.MIN_VALUE).safeParse(1e308).success).toBe(true);
+  expect(z.number().multipleOf(3e-323).safeParse(1e308).success).toBe(false);
+
+  // non-zero sub-half-step values must never snap to zero (including underflowing ratio)
+  expect(z.number().multipleOf(0.1).safeParse(1e-17).success).toBe(false);
+  expect(z.number().multipleOf(1).safeParse(1e-16).success).toBe(false);
+  expect(z.number().multipleOf(1000).safeParse(1e-13).success).toBe(false);
+  expect(z.number().multipleOf(10.5).safeParse(Number.MIN_VALUE).success).toBe(false);
+  expect(z.number().multipleOf(0.1).safeParse(-0).success).toBe(true);
+
+  // computed decimal multiples remain accepted
+  expect(
+    z
+      .number()
+      .multipleOf(0.1)
+      .safeParse(0.1 + 0.2).success
+  ).toBe(true);
+  expect(
+    z
+      .number()
+      .multipleOf(0.07)
+      .safeParse(29 * 0.07).success
+  ).toBe(true);
+  expect(z.number().multipleOf(-0.07).safeParse(-2.03).success).toBe(true);
+
+  // non-finite and zero divisors reject every value
+  for (const divisor of [0, -0, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    const schema = z.number().multipleOf(divisor);
+    expect(schema.safeParse(0).success).toBe(false);
+    expect(schema.safeParse(42).success).toBe(false);
+  }
+});
+
 test(".step() validation", () => {
   const schemaPointOne = z.number().step(0.1);
   const schemaPointZeroZeroZeroOne = z.number().step(0.0001);
