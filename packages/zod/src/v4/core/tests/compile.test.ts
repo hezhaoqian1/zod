@@ -2307,3 +2307,115 @@ test("compiled objects inline plain optional/default fields, keep literal heads,
   expect(() => asyncDefOpt.parse({})).toThrow(z.core.$ZodAsyncError);
   expect(() => z.validate(asyncDefOpt, {})).toThrow(z.core.$ZodAsyncError);
 });
+
+test("assertOnly skips container allocation through union, discriminatedUnion, readonly, default/prefault, map, set, and success", () => {
+  const disc = z.discriminatedUnion("t", [
+    z.object({ t: z.literal("a"), v: z.number() }),
+    z.object({ t: z.literal("b"), v: z.string() }),
+  ]);
+  const union = z.union([z.object({ a: z.number() }), z.array(z.string())]);
+  const ro = z.object({ a: z.number() }).readonly();
+  const def = z.object({ a: z.number() }).default({ a: 1 });
+  const pre = z.object({ a: z.number() }).prefault({ a: 1 });
+  const map = z.map(z.string(), z.object({ a: z.number() }));
+  const set = z.set(z.object({ a: z.number() }));
+  const succ = z.success(z.object({ a: z.number() }));
+
+  for (const [schema, pattern] of [
+    [disc, /= \{/],
+    [union, /= \{|new Array/],
+    [ro, /Object\.freeze|= \{/],
+    [def, /= \{/],
+    [pre, /= \{/],
+    [map, /new Map|= \{/],
+    [set, /new Set|= \{/],
+  ] as const) {
+    expect(compileFn(schema, { assertOnly: true, debug: true }).code!).not.toMatch(pattern);
+  }
+  expect(compileFn(succ, { debug: true }).code!).not.toMatch(/= \{/);
+
+  expect(z.validate(compile(disc, { strict: true }), { t: "b", v: "ok" })).toBe(true);
+  expect(z.validate(compile(disc, { strict: true }), { t: "b", v: 1 })).toBe(false);
+  expect(z.validate(compile(union, { strict: true }), ["x"])).toBe(true);
+  expect(z.validate(compile(union, { strict: true }), [1])).toBe(false);
+  expect(z.validate(compile(ro, { strict: true }), { a: 1 })).toBe(true);
+  expect(z.validate(compile(ro, { strict: true }), { a: "no" })).toBe(false);
+  expect(z.validate(compile(def, { strict: true }), undefined)).toBe(true);
+  expect(z.validate(compile(def, { strict: true }), { a: "no" })).toBe(false);
+  expect(z.validate(compile(pre, { strict: true }), undefined)).toBe(true);
+  expect(z.validate(compile(map, { strict: true }), new Map([["k", { a: 1 }]]))).toBe(true);
+  expect(z.validate(compile(map, { strict: true }), new Map([["k", { a: "no" }]]))).toBe(false);
+  expect(z.validate(compile(set, { strict: true }), new Set([{ a: 1 }]))).toBe(true);
+  expect(z.validate(compile(set, { strict: true }), new Set([{ a: "no" }]))).toBe(false);
+  expect(compile(succ, { strict: true }).parse({ a: 1 })).toBe(true);
+
+  // throwing default provider still throws in validate when input or inner output is undefined
+  const boom = (): never => {
+    throw new RangeError("boom");
+  };
+  const throwingDef = compile(
+    z
+      .string()
+      .optional()
+      .default(boom as any),
+    { strict: true }
+  );
+  expect(() => z.validate(throwingDef, undefined)).toThrow(RangeError);
+  const throwingInnerUndef = compile(
+    z
+      .string()
+      .transform(() => undefined as any)
+      .default(boom as any),
+    { strict: true }
+  );
+  expect(() => z.validate(throwingInnerUndef, "x")).toThrow(RangeError);
+
+  // outer checks still receive the built container in validate
+  const checkedSet = compile(
+    z.set(z.number()).refine((s) => s.has(1)),
+    { strict: true }
+  );
+  expect(z.validate(checkedSet, new Set([1]))).toBe(true);
+  expect(z.validate(checkedSet, new Set([2]))).toBe(false);
+
+  // readonly keeps Object.freeze when inner can pass through non-freezable or caller-owned values
+  const anyRo = compile(z.any().readonly(), { strict: true });
+  expect(() => z.validate(anyRo, new Uint8Array(1))).toThrow(TypeError);
+  const succAnyRo = compile(z.success(z.any().readonly()), { strict: true });
+  expect(() => succAnyRo.safeParse(new Uint8Array(1))).toThrow(TypeError);
+  const callerObj = { a: 1 };
+  expect(succAnyRo.parse(callerObj)).toBe(true);
+  expect(Object.isFrozen(callerObj)).toBe(true);
+  const propAnyRo = compile(z.any().check(z.property("x", z.any().readonly())), { strict: true });
+  expect(() => propAnyRo.safeParse({ x: new Uint8Array(1) })).toThrow(TypeError);
+
+  // value-rewriting overwrite/superRefine checks can yield undefined and must still trigger throwing defaults
+  const overwriteDef = compile(
+    z
+      .string()
+      .overwrite(() => undefined as any)
+      .default(boom as any),
+    { strict: true }
+  );
+  expect(() => z.validate(overwriteDef, "x")).toThrow(RangeError);
+  const superRefineDef = compile(
+    z
+      .string()
+      .superRefine((_, ctx) => {
+        (ctx as any).value = undefined;
+      })
+      .default(boom as any),
+    { strict: true }
+  );
+  expect(() => z.validate(superRefineDef, "x")).toThrow(RangeError);
+  const succOverwriteDef = compile(
+    z.success(
+      z
+        .object({ a: z.number() })
+        .overwrite(() => undefined as any)
+        .default(boom as any)
+    ),
+    { strict: true }
+  );
+  expect(() => succOverwriteDef.safeParse({ a: 1 })).toThrow(RangeError);
+});

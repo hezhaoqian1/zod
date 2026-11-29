@@ -1066,8 +1066,19 @@ function generateCheck(
       typeAccessor = generateEnumCheck(doc, ctx, schema, accessor);
       break;
     case "readonly": {
-      const innerOut = generateWrapperCheck(doc, ctx, schema, accessor);
+      const inner = (schema._zod.def as unknown as { innerType: SomeType }).innerType;
+      if (!buildsValue && canSkipFreeze(inner)) {
+        generateCheck(doc, ctx, inner, accessor, false);
+        typeAccessor = null;
+        break;
+      }
+      const innerOut = generateCheck(doc, ctx, inner, accessor, true);
       // Runtime freezes the parsed value (schemas.ts handleReadonlyResult).
+      if (!buildsValue) {
+        doc.write(`Object.freeze(${innerOut});`);
+        typeAccessor = null;
+        break;
+      }
       const frozenVar = newVar(ctx);
       doc.write(`const ${frozenVar} = Object.freeze(${innerOut});`);
       typeAccessor = frozenVar;
@@ -1078,12 +1089,12 @@ function generateCheck(
       // here when the inner check passed (failure returns INVALID and the
       // runtime fallback reproduces the inner issues), so the output is
       // always `true`.
-      generateWrapperCheck(doc, ctx, schema, accessor);
-      typeAccessor = "true";
+      generateWrapperCheck(doc, ctx, schema, accessor, false);
+      typeAccessor = buildsValue ? "true" : null;
       break;
     case "default":
     case "prefault":
-      typeAccessor = generateDefaultCheck(doc, ctx, schema, accessor);
+      typeAccessor = generateDefaultCheck(doc, ctx, schema, accessor, buildsValue);
       break;
     case "nonoptional":
       typeAccessor = generateNonOptionalCheck(doc, ctx, schema, accessor);
@@ -1092,7 +1103,7 @@ function generateCheck(
       typeAccessor = generateTupleCheck(doc, ctx, schema, accessor, buildsValue);
       break;
     case "union":
-      typeAccessor = generateUnionCheck(doc, ctx, schema, accessor);
+      typeAccessor = generateUnionCheck(doc, ctx, schema, accessor, buildsValue);
       break;
     case "intersection":
       typeAccessor = generateIntersectionCheck(doc, ctx, schema, accessor);
@@ -1101,10 +1112,10 @@ function generateCheck(
       typeAccessor = generateRecordCheck(doc, ctx, schema, accessor, buildsValue);
       break;
     case "map":
-      typeAccessor = generateMapCheck(doc, ctx, schema, accessor);
+      typeAccessor = generateMapCheck(doc, ctx, schema, accessor, buildsValue);
       break;
     case "set":
-      typeAccessor = generateSetCheck(doc, ctx, schema, accessor);
+      typeAccessor = generateSetCheck(doc, ctx, schema, accessor, buildsValue);
       break;
     case "file":
       typeAccessor = generateFileCheck(doc, accessor);
@@ -1529,8 +1540,69 @@ function mayOmitUndefined(schema: SomeType): boolean {
   return (schema._zod.optin !== "defaulted" || schema._zod.optout === "optional") && mayOutputUndefined(schema);
 }
 
+function hasValueRewritingCheck(schema: SomeType): boolean {
+  const list = schema._zod.def.checks;
+  if (!list?.length) return false;
+  for (const ch of list) {
+    const def = ch._zod.def as { check?: string; tx?: { [util.PURE_OVERWRITE]?: boolean }; fn?: unknown };
+    if (def.check === "overwrite" && !def.tx?.[util.PURE_OVERWRITE]) return true;
+    // `.check()` and `.superRefine()` run on a mutable payload and may rewrite `payload.value`
+    if (def.check === "custom" && !def.fn) return true;
+  }
+  return false;
+}
+
+// true only when `Object.freeze` cannot throw or observe caller-owned mutation
+function canSkipFreeze(schema: SomeType): boolean {
+  if (hasValueRewritingCheck(schema)) return false;
+  const def = schema._zod.def as {
+    type: string;
+    values?: unknown[];
+    innerType?: SomeType;
+    options?: SomeType[];
+    out?: SomeType;
+  };
+  switch (def.type) {
+    case "string":
+    case "number":
+    case "boolean":
+    case "bigint":
+    case "symbol":
+    case "undefined":
+    case "null":
+    case "void":
+    case "nan":
+    case "template_literal":
+    case "success":
+    case "never":
+    case "enum":
+    case "object":
+    case "array":
+    case "tuple":
+    case "record":
+    case "map":
+    case "set":
+      return true;
+    case "literal":
+      return !!def.values?.every((v) => v === null || (typeof v !== "object" && typeof v !== "function"));
+    case "optional":
+    case "nullable":
+    case "readonly":
+    case "nonoptional":
+    case "prefault":
+      return def.innerType ? canSkipFreeze(def.innerType) : false;
+    case "union":
+      return !!def.options?.every(canSkipFreeze);
+    case "pipe":
+      return def.out ? canSkipFreeze(def.out) : false;
+    default:
+      return false;
+  }
+}
+
 // whether a schema's success-path output can be undefined
 function mayOutputUndefined(schema: SomeType): boolean {
+  if (hasValueRewritingCheck(schema)) return true;
   const def = schema._zod.def as {
     type: string;
     values?: unknown[];
@@ -1680,12 +1752,24 @@ function generateEnumCheck(doc: Doc, ctx: CompileContext, schema: SomeType, acce
   return accessor;
 }
 
-function generateWrapperCheck(doc: Doc, ctx: CompileContext, schema: SomeType, accessor: string): string {
+function generateWrapperCheck(
+  doc: Doc,
+  ctx: CompileContext,
+  schema: SomeType,
+  accessor: string,
+  buildsValue = true
+): string | null {
   const def = schema._zod.def as unknown as { innerType: SomeType };
-  return generateCheck(doc, ctx, def.innerType, accessor);
+  return generateCheck(doc, ctx, def.innerType, accessor, buildsValue);
 }
 
-function generateDefaultCheck(doc: Doc, ctx: CompileContext, schema: SomeType, accessor: string): string {
+function generateDefaultCheck(
+  doc: Doc,
+  ctx: CompileContext,
+  schema: SomeType,
+  accessor: string,
+  buildsValue = true
+): string | null {
   const def = schema._zod.def as unknown as { innerType: SomeType };
 
   // `defaultValue` is an accessor on schemas built through the classic/mini
@@ -1701,39 +1785,44 @@ function generateDefaultCheck(doc: Doc, ctx: CompileContext, schema: SomeType, a
   // prefault differs from default: undefined-input is first replaced with the prefault value, then run through the inner schema.
   if (schema._zod.def.type === "prefault") {
     if (!defaultGetter) {
-      return generateCheck(doc, ctx, def.innerType, accessor);
+      return generateCheck(doc, ctx, def.innerType, accessor, buildsValue);
     }
     const defaultFn = addConstant(ctx, defaultGetter);
     const inputVar = newVar(ctx);
     doc.write(`let ${inputVar} = ${accessor};`);
     doc.write(`if (${accessor} === undefined) ${inputVar} = ${defaultFn}();`);
-    return generateCheck(doc, ctx, def.innerType, inputVar);
+    return generateCheck(doc, ctx, def.innerType, inputVar, buildsValue);
   }
 
-  const outputVar = newVar(ctx);
+  const outputVar = buildsValue ? newVar(ctx) : null;
 
   // Default allows undefined (replaces with default value), otherwise validates inner type
   if (defaultGetter) {
     const defaultFn = addConstant(ctx, defaultGetter);
-    const cloneFn = addConstant(ctx, util.shallowClone);
-    doc.write(`let ${outputVar};`);
+    const cloneFn = outputVar ? addConstant(ctx, util.shallowClone) : null;
+    if (outputVar) doc.write(`let ${outputVar};`);
     doc.write(`if (${accessor} === undefined) {`);
     doc.indented((d) => {
       // Shallow-clone the default so callers can mutate the result without affecting subsequent parses (#5855 — also covers Map/Set).
-      d.write(`${outputVar} = ${cloneFn}(${defaultFn}());`);
+      d.write(outputVar ? `${outputVar} = ${cloneFn}(${defaultFn}());` : `${defaultFn}();`);
     });
     doc.write(`} else {`);
     doc.indented((d) => {
-      const innerOutput = generateCheck(d, ctx, def.innerType, accessor);
-      d.write(`${outputVar} = ${innerOutput} === undefined ? ${cloneFn}(${defaultFn}()) : ${innerOutput};`);
+      const needInner = Boolean(outputVar) || mayOutputUndefined(def.innerType);
+      const innerOutput = generateCheck(d, ctx, def.innerType, accessor, needInner);
+      if (outputVar) {
+        d.write(`${outputVar} = ${innerOutput} === undefined ? ${cloneFn}(${defaultFn}()) : ${innerOutput};`);
+      } else if (needInner) {
+        d.write(`if (${innerOutput} === undefined) ${defaultFn}();`);
+      }
     });
     doc.write(`}`);
   } else {
-    doc.write(`let ${outputVar};`);
+    if (outputVar) doc.write(`let ${outputVar};`);
     doc.write(`if (${accessor} !== undefined) {`);
     doc.indented((d) => {
-      const innerOutput = generateCheck(d, ctx, def.innerType, accessor);
-      d.write(`${outputVar} = ${innerOutput};`);
+      const innerOutput = generateCheck(d, ctx, def.innerType, accessor, buildsValue);
+      if (outputVar && innerOutput !== null) d.write(`${outputVar} = ${innerOutput};`);
     });
     doc.write(`}`);
   }
@@ -1858,7 +1947,13 @@ function getTupleOptStart(items: SomeType[], key: "optin" | "optout"): number {
   return 0;
 }
 
-function generateUnionCheck(doc: Doc, ctx: CompileContext, schema: SomeType, accessor: string): string {
+function generateUnionCheck(
+  doc: Doc,
+  ctx: CompileContext,
+  schema: SomeType,
+  accessor: string,
+  buildsValue = true
+): string | null {
   const def = schema._zod.def as unknown as {
     options: SomeType[];
     inclusive?: boolean;
@@ -1872,7 +1967,8 @@ function generateUnionCheck(doc: Doc, ctx: CompileContext, schema: SomeType, acc
       doc,
       ctx,
       def as { options: SomeType[]; discriminator: string; unionFallback?: boolean },
-      accessor
+      accessor,
+      buildsValue
     );
   }
 
@@ -1883,11 +1979,11 @@ function generateUnionCheck(doc: Doc, ctx: CompileContext, schema: SomeType, acc
 
   if (options.length === 0) {
     doc.write("return INVALID;");
-    return accessor;
+    return buildsValue ? accessor : null;
   }
 
   if (options.length === 1) {
-    return generateCheck(doc, ctx, options[0]!, accessor);
+    return generateCheck(doc, ctx, options[0]!, accessor, buildsValue);
   }
 
   // Check if all options are bare literals - use Set optimization. A literal option carrying checks (e.g. .refine) must take the general path or the Set would accept values its checks reject.
@@ -1898,7 +1994,7 @@ function generateUnionCheck(doc: Doc, ctx: CompileContext, schema: SomeType, acc
     const values = new Set(options.flatMap((opt) => (opt._zod.def as unknown as { values: unknown[] }).values));
     const valuesConst = addConstant(ctx, values);
     doc.write(`if (!${valuesConst}.has(${accessor})) return INVALID;`);
-    return accessor;
+    return buildsValue ? accessor : null;
   }
 
   // General case: try each option until one succeeds Use IIFEs that return the output or INVALID
@@ -1917,8 +2013,8 @@ function generateUnionCheck(doc: Doc, ctx: CompileContext, schema: SomeType, acc
     const bails = trackBails(ctx, () =>
       doc.indented((d) => {
         // Generate check inside IIFE - returns INVALID on failure
-        const branchOutput = generateCheck(d, ctx, opt, accessor);
-        d.write(`return ${branchOutput};`);
+        const branchOutput = generateCheck(d, ctx, opt, accessor, buildsValue);
+        d.write(buildsValue ? `return ${branchOutput};` : `return true;`);
       })
     );
     doc.write(`})();`);
@@ -1927,28 +2023,29 @@ function generateUnionCheck(doc: Doc, ctx: CompileContext, schema: SomeType, acc
   }
 
   doc.write(`if (${outputVar} === INVALID) return INVALID;`);
-  return outputVar;
+  return buildsValue ? outputVar : null;
 }
 
 function generateDiscriminatedUnionCheck(
   doc: Doc,
   ctx: CompileContext,
   def: { options: SomeType[]; discriminator: string; unionFallback?: boolean },
-  accessor: string
-): string {
+  accessor: string,
+  buildsValue = true
+): string | null {
   if (def.unionFallback) {
     throw new ZodCompileUnsupportedError("discriminated union with unionFallback");
   }
 
   if (def.options.length === 0) {
     doc.write("return INVALID;");
-    return accessor;
+    return buildsValue ? accessor : null;
   }
 
   const discVar = newVar(ctx);
-  const outputVar = newVar(ctx);
+  const outputVar = buildsValue ? newVar(ctx) : null;
   doc.write(`const ${discVar} = ${accessor}?.[${util.esc(def.discriminator)}];`);
-  doc.write(`let ${outputVar};`);
+  if (outputVar) doc.write(`let ${outputVar};`);
 
   let firstBranch = true;
   const claimed = new Set<util.Primitive>();
@@ -1970,8 +2067,8 @@ function generateDiscriminatedUnionCheck(
     const prefix = firstBranch ? "if" : "else if";
     doc.write(`${prefix} (${conditions.join(" || ")}) {`);
     doc.indented((d) => {
-      const branchOutput = generateCheck(d, ctx, option, accessor);
-      d.write(`${outputVar} = ${branchOutput};`);
+      const branchOutput = generateCheck(d, ctx, option, accessor, buildsValue);
+      if (outputVar && branchOutput !== null) d.write(`${outputVar} = ${branchOutput};`);
     });
     doc.write(`}`);
     firstBranch = false;
@@ -2214,42 +2311,54 @@ function emitOwnKeys(
   }
 }
 
-function generateMapCheck(doc: Doc, ctx: CompileContext, schema: SomeType, accessor: string): string {
+function generateMapCheck(
+  doc: Doc,
+  ctx: CompileContext,
+  schema: SomeType,
+  accessor: string,
+  buildsValue = true
+): string | null {
   const def = schema._zod.def as unknown as { keyType: SomeType; valueType: SomeType };
 
   doc.write(`if (!(${accessor} instanceof Map)) return INVALID;`);
   generateSizeGate(doc, schema, `${accessor}.size`);
 
-  const outputVar = newVar(ctx);
+  const outputVar = buildsValue ? newVar(ctx) : null;
   const kVar = newVar(ctx);
   const valVar = newVar(ctx);
 
-  doc.write(`const ${outputVar} = new Map();`);
+  if (outputVar) doc.write(`const ${outputVar} = new Map();`);
   doc.write(`for (const [${kVar}, ${valVar}] of ${accessor}) {`);
   doc.indented((d) => {
-    const keyOutput = generateCheck(d, ctx, def.keyType, kVar);
-    const valOutput = generateCheck(d, ctx, def.valueType, valVar);
-    d.write(`${outputVar}.set(${keyOutput}, ${valOutput});`);
+    const keyOutput = generateCheck(d, ctx, def.keyType, kVar, buildsValue);
+    const valOutput = generateCheck(d, ctx, def.valueType, valVar, buildsValue);
+    if (outputVar) d.write(`${outputVar}.set(${keyOutput}, ${valOutput});`);
   });
   doc.write(`}`);
 
   return outputVar;
 }
 
-function generateSetCheck(doc: Doc, ctx: CompileContext, schema: SomeType, accessor: string): string {
+function generateSetCheck(
+  doc: Doc,
+  ctx: CompileContext,
+  schema: SomeType,
+  accessor: string,
+  buildsValue = true
+): string | null {
   const def = schema._zod.def as unknown as { valueType: SomeType };
 
   doc.write(`if (!(${accessor} instanceof Set)) return INVALID;`);
   generateSizeGate(doc, schema, `${accessor}.size`);
 
-  const outputVar = newVar(ctx);
+  const outputVar = buildsValue ? newVar(ctx) : null;
   const valVar = newVar(ctx);
 
-  doc.write(`const ${outputVar} = new Set();`);
+  if (outputVar) doc.write(`const ${outputVar} = new Set();`);
   doc.write(`for (const ${valVar} of ${accessor}) {`);
   doc.indented((d) => {
-    const valOutput = generateCheck(d, ctx, def.valueType, valVar);
-    d.write(`${outputVar}.add(${valOutput});`);
+    const valOutput = generateCheck(d, ctx, def.valueType, valVar, buildsValue);
+    if (outputVar) d.write(`${outputVar}.add(${valOutput});`);
   });
   doc.write(`}`);
 
