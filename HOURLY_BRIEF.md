@@ -1,7 +1,7 @@
 # HOURLY BRIEF — Zod v4 Lab (Retrospective 4-Axis Quality Audit & Fixes)
 
-- **Updated**: 2026-11-29 13:46 +08:00 | **Branch**: `ai-lab/zod-perf-hardening` (base `d40c329`, `zod@4.6.7`)
-- **Push Status**: 25 clean local commits (`c1628e5..HEAD`) awaiting local GitHub keyring refresh (`gh auth refresh -h github.com`).
+- **Updated**: 2026-11-29 14:30 +08:00 | **Branch**: `ai-lab/zod-perf-hardening` (base `d40c329`, `zod@4.6.7`)
+- **Push Status**: 26 clean local commits (`c1628e5..HEAD`) awaiting local GitHub keyring refresh (`gh auth refresh -h github.com`).
 
 ## 1. Latest Commits Landed
 | Commit | Scope | Key Verified Impact |
@@ -47,5 +47,25 @@
 - **`mini` vs `classic` & source vs built**: `pipeDeep` is **`-15%..-19%` lighter** in `mini`, while `wrapperDeep` (**`+29%..+35%`**) and `extendChain` (**`+24%`**) instantiate more in `mini`. Source mode carries a fixed `~135.8k` inst / `~2.7–3.5s` Zod source check baseline; net per-level instantiations match `--built` 1-to-1.
 - **Full `tsc-realworld` baseline on `f2dfb3d`**: `--built` `.d.ts` `178,175` inst / `43,140` types / `159,891 KB` / `0.69s` check (`1.14s` total); `@zod/source` `621,151` inst / `190,534` types / `384,536 KB` / `3.60s` check (`4.13s` total). Top trace hotspot in both modes: `ZodObject/ZodLazy --> ZodType` spending 91–95% of structural check time inside `ZodType.refine`'s conditional return type (`184.6ms` in `api-router.ts`).
 
-## 5. Next Single-Point Candidates
-- Ready next: (a) User-facing TypeScript type-checking speedup protected by both `tsc-type-equality-lock.test.ts` and `variance-assignability-lock.test.ts` (reporting both `@zod/source` and `--built` `.d.ts` numbers), (b) JSON Schema (`toJSONSchema` / `fromJSONSchema`) performance & round-trip soundness audit, or (c) GitHub push of all 24 local commits once keyring refreshes (`gh auth refresh -h github.com`).
+## 5. Extreme Nesting Runtime, `z.compile()`, Memory & JSON Schema (`node --expose-gc`, built ESM on `4946e0a`, Node v24.19.0 / V8 13.6, no code changes)
+- **Exact V8 stack-overflow depth ceilings (`maxOk`, cap `10,000`)**:
+  - `object`: `classic (JIT)` **`2,047`**, `classic (jitless)` **`2,048`**, **`mini` `3,071`** (`+50%`), `parseAsync` **`1,855`**, `compiled.parse` **`2,048`**, `compiled.validate` **`1,384`**, `formatError`/`treeifyError` **`2,596`** (`prettifyError` `2,592`), `deepPartial` **`4,096`**, **`toJSONSchema` `1,461`**, **`fromJSONSchema` `1,092`** (`RangeError`, misreported as `possibly cyclic` at `4,096`).
+  - `array`: `classic`/`mini` **`3,795`**, **`compiled` `996`** (`ZodCompileUnsupportedError` @ `997` — V8 JS parser overflows on nested `for` blocks), `toJSONSchema` **`3,264`**.
+  - `tuple`: `classic`/`mini` **`3,479`**, **`compiled` `1,408`**.
+  - `record`: `classic` **`2,053`**, **`mini` `3,807`** (`1.85×`), **`compiled` `948`**.
+  - `wrapper` (`optional`/`nullable`): `classic`/`mini` **`>=10,000`**, **`compiled` `1,687`**.
+  - `pipe`: `classic` **`>=10,000`**, `mini` **`6,264`**, **`compiled` `3,794`**.
+  - `union` (deepest arm): `classic` **`8,192`**, `mini` **`7,370`**, **`compiled` `385`** (`ZodCompileUnsupportedError` @ `386` — V8 JS parser overflows on nested blocks).
+  - `intersection`: `classic`/`mini` **`>=2,000`**, **`compiled` `1,511`**.
+  - `lazy-chain` (non-cyclic): `classic`/`mini` **`>=10,000`**, **`compiled` `1`** (false-positive `reference cycle` refusal at depth `2`!).
+  - `lazy-list` (cyclic linked list): `classic (JIT)` **`1,743`**, `classic (jitless)` **`1,692`**, **`mini` `2,160`**, `parseAsync` **`1,626`**, `formatError` **`2,048`**, `treeifyError`/`prettifyError` **`1,870`**, `compiled (strict)` **`REFUSED`** (reference cycle).
+- **Scaling latency & heap allocation (min of 5 GC-isolated rounds, `N = 50 / 200 / 500`)**:
+  - `object`: `classic (JIT)` `0.0025 / 0.0074 / 0.0255 ms` (`5.2 / 20.4 / 50.9 KB`), `mini` `0.0065 / 0.0296 / 0.0557 ms` (`13.0 / 51.7 / 129.0 KB`, `2.2–4.0×` slower — no JIT), `compiled.parse` `0.0004 / 0.0072 / 0.0229 ms` (`1.6 / 8.2 / 23.4 KB`; `6.3×` faster at `N=50` but converges to `classic (JIT)` by `N=200–500`), `compiled.validate` `0.0003 / 0.0057 / 0.0153 ms` (**`0.00 KB`**), `z.compile()` `0.335 / 0.966 / 2.101 ms` (`0.39 / 1.31 / 3.28 MB`), **`toJSONSchema` super-linear** `0.111 / 0.619 / 2.092 ms` (`41 / 507 / 1,559 KB` — `10×` depth = `18.8×` time / `37.8×` heap).
+  - `array` (**compile inversion!**): `classic` `0.0013 / 0.0062 / 0.0164 ms`, `mini` `0.0013 / 0.0086 / 0.0150 ms`, **`compiled.parse` `0.0006 / 0.0201 / 0.0563 ms`** (`3.4–3.8×` **SLOWER** than runtime at `N=500`, `compiled.validate` `0.0340 ms` `2.1×` slower, due to single giant inlined function hitting V8 Ignition/TurboFan bytecode ceiling).
+  - `pipe`: `classic` `0.0013 / 0.0107 / 0.0558 ms` vs `compiled.parse` `0.0001 / 0.0008 / 0.0123 ms` (`4.5–13×` faster, `0.00 KB`).
+  - `union` (deepest): `classic` `0.0038 / 0.0223 / 0.0976 ms`, `mini` `0.0047 / 0.0193 / 0.0661 ms`, `compiled.parse` `0.0009 / 0.0079 ms` (`FAIL@500`).
+  - `lazy-list` (`N = 50 / 200 / 500 / 1000`): strictly linear — `classic (JIT)` `0.0101 / 0.0536 / 0.1349 / 0.1838 ms` (`17–307 KB`) beats `mini` `0.0285 / 0.1230 / 0.2938 / 0.5628 ms` (`30–567 KB`, **`2.2–3.1×`**) and `safeParse(bad)` `0.0148..0.4614` vs `0.0393..0.8290 ms`.
+- **Retained schema memory (`N = 200`, 50-instance GC-isolated mean)**: `object(200)` `classic` `305.5 KB` (`1,564 B/level`, `289.4 KB` post-JIT) vs `mini` `222.4 KB` (`1,139 B/level`, `186.7 KB` post-parse) vs `compiled` `282.2 KB`; `array(200)` `classic` `155.5 KB` (`796 B/level`) vs `mini` `133.5 KB` (`683 B/level`) vs `compiled` `157.2 KB`.
+
+## 6. Next Single-Point Candidates
+- Ready next: (a) User-facing TypeScript type-checking speedup protected by both `tsc-type-equality-lock.test.ts` and `variance-assignability-lock.test.ts` (reporting both `@zod/source` and `--built` `.d.ts` numbers), (b) JSON Schema (`toJSONSchema` / `fromJSONSchema`) performance & round-trip soundness audit (including super-linear `toJSONSchema` nesting and `fromJSONSchema` misleading cyclic error), or (c) GitHub push of all 26 local commits once keyring refreshes (`gh auth refresh -h github.com`).
