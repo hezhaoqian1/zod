@@ -1,5 +1,6 @@
 import { describe, expect, expectTypeOf, test } from "vitest";
 import * as z from "zod/mini";
+import type { DeepPartial } from "../deep-partial.js";
 
 describe("mini deepPartial", () => {
   test("makes a ZodMiniObject's fields optional recursively", () => {
@@ -79,5 +80,21 @@ describe("mini deepPartial", () => {
     expect(json).toHaveProperty("anyOf");
     expect(json).not.toHaveProperty("oneOf");
     expect(z.compile(dpDu, { strict: true }).parse({ kind: "a" })).toEqual({ kind: "a" });
+  });
+
+  test("DeepPartial preserves abstract, union, never, any, exactOptional, and wrapper types", () => {
+    type Obj = z.ZodMiniObject<{ a: z.ZodMiniString }, z.core.$strip>;
+    expectTypeOf<DeepPartial<z.ZodMiniType>>().toEqualTypeOf<z.ZodMiniType>();
+    expectTypeOf<DeepPartial<any>>().toEqualTypeOf<any>();
+    expectTypeOf<DeepPartial<never>>().toBeNever();
+    expectTypeOf<DeepPartial<z.ZodMiniString | Obj>>().toEqualTypeOf<
+      z.ZodMiniString | z.ZodMiniObject<{ a: z.ZodMiniOptional<z.ZodMiniString> }, z.core.$strip>
+    >();
+    expectTypeOf<DeepPartial<z.ZodMiniExactOptional<Obj>>>().toEqualTypeOf<
+      z.ZodMiniOptional<z.ZodMiniObject<{ a: z.ZodMiniOptional<z.ZodMiniString> }, z.core.$strip>>
+    >();
+    expectTypeOf<DeepPartial<z.ZodMiniReadonly<z.ZodMiniLazy<Obj>>>>().toEqualTypeOf<
+      z.ZodMiniReadonly<z.ZodMiniLazy<z.ZodMiniObject<{ a: z.ZodMiniOptional<z.ZodMiniString> }, z.core.$strip>>>
+    >();
   });
 });

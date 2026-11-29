@@ -1,7 +1,7 @@
 import { describe, expect, expectTypeOf, test } from "vitest";
 import * as z from "zod";
 import { visit } from "../../core/visit.js";
-import { deepPartial } from "../deep-partial.js";
+import { type DeepPartial, deepPartial } from "../deep-partial.js";
 
 describe("deepPartial", () => {
   test("makes shallow object optional", () => {
@@ -442,5 +442,24 @@ describe("visit (internal)", () => {
     // The memo must not ride along into the clone, or the new getter is never read.
     expect(deepPartial(warm).safeParse({ x: {} }).success).toEqual(true);
     expect(deepPartial(cold).safeParse({ x: {} }).success).toEqual(true);
+  });
+
+  test("DeepPartial preserves abstract, union, never, any, exactOptional, and wrapper types", () => {
+    type Obj = z.ZodObject<{ a: z.ZodString }, z.core.$strip>;
+    expectTypeOf<DeepPartial<z.ZodType>>().toEqualTypeOf<z.ZodType>();
+    expectTypeOf<DeepPartial<any>>().toEqualTypeOf<any>();
+    expectTypeOf<DeepPartial<never>>().toBeNever();
+    expectTypeOf<DeepPartial<z.ZodString | Obj>>().toEqualTypeOf<
+      z.ZodString | z.ZodObject<{ a: z.ZodOptional<z.ZodString> }, z.core.$strip>
+    >();
+    expectTypeOf<DeepPartial<z.ZodExactOptional<Obj>>>().toEqualTypeOf<
+      z.ZodOptional<z.ZodObject<{ a: z.ZodOptional<z.ZodString> }, z.core.$strip>>
+    >();
+    expectTypeOf<DeepPartial<z.ZodReadonly<z.ZodLazy<Obj>>>>().toEqualTypeOf<
+      z.ZodReadonly<z.ZodLazy<z.ZodObject<{ a: z.ZodOptional<z.ZodString> }, z.core.$strip>>>
+    >();
+    expectTypeOf<DeepPartial<z.ZodXor<[Obj, z.ZodNumber]>>>().toEqualTypeOf<
+      z.ZodUnion<[z.ZodObject<{ a: z.ZodOptional<z.ZodString> }, z.core.$strip>, z.ZodNumber]>
+    >();
   });
 });
