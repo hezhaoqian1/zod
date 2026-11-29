@@ -14,7 +14,7 @@ export interface ZodMiniType<
   type: Internals["def"]["type"];
   check(...checks: (core.CheckFn<core.output<this>> | core.$ZodCheck<core.output<this>>)[]): this;
   with(...checks: (core.CheckFn<core.output<this>> | core.$ZodCheck<core.output<this>>)[]): this;
-  clone(def?: Internals["def"], params?: { parent: boolean }): this;
+  clone(def?: Internals["def"], params?: core.util.CloneParams): this;
   register<R extends core.$ZodRegistry>(
     registry: R,
     ...meta: this extends R["_schema"]
@@ -857,7 +857,7 @@ export function date(params?: string | core.$ZodDateParams): ZodMiniDate<Date> {
 }
 
 // ZodMiniArray
-export interface ZodMiniArray<T extends SomeType = core.$ZodType>
+export interface ZodMiniArray<out T extends SomeType = core.$ZodType>
   extends ZodMiniType<any, any, core.$ZodArrayInternals<T>> {
   // _zod: core.$ZodArrayInternals<T>;
 }
@@ -1106,7 +1106,7 @@ export function catchall<T extends ZodMiniObject, U extends SomeType>(
 }
 
 // ZodMiniUnion
-export interface ZodMiniUnion<T extends readonly SomeType[] = readonly core.$ZodType[]>
+export interface ZodMiniUnion<out T extends readonly SomeType[] = readonly core.$ZodType[]>
   extends ZodMiniType<any, any, core.$ZodUnionInternals<T>> {
   // _zod: core.$ZodUnionInternals<T>;
 }
@@ -1131,7 +1131,7 @@ export function union<const T extends readonly SomeType[]>(
 }
 
 // ZodMiniXor
-export interface ZodMiniXor<T extends readonly SomeType[] = readonly core.$ZodType[]>
+export interface ZodMiniXor<out T extends readonly SomeType[] = readonly core.$ZodType[]>
   extends ZodMiniType<any, any, core.$ZodXorInternals<T>> {
   // _zod: core.$ZodXorInternals<T>;
 }
@@ -1157,8 +1157,8 @@ export function xor<const T extends readonly SomeType[]>(
 
 // ZodMiniDiscriminatedUnion
 export interface ZodMiniDiscriminatedUnion<
-  Options extends readonly SomeType[] = readonly core.$ZodType[],
-  Disc extends string = string,
+  out Options extends readonly SomeType[] = readonly core.$ZodType[],
+  out Disc extends string = string,
 > extends ZodMiniUnion<Options> {
   _zod: core.$ZodDiscriminatedUnionInternals<Options, Disc>;
 }
@@ -1188,7 +1188,7 @@ export function discriminatedUnion<
 }
 
 // ZodMiniIntersection
-export interface ZodMiniIntersection<A extends SomeType = core.$ZodType, B extends SomeType = core.$ZodType>
+export interface ZodMiniIntersection<out A extends SomeType = core.$ZodType, out B extends SomeType = core.$ZodType>
   extends ZodMiniType<any, any, core.$ZodIntersectionInternals<A, B>> {
   // _zod: core.$ZodIntersectionInternals<A, B>;
 }
@@ -1318,7 +1318,7 @@ export function looseRecord<Key extends core.$ZodRecordKey, Value extends SomeTy
 }
 
 // ZodMiniMap
-export interface ZodMiniMap<Key extends SomeType = core.$ZodType, Value extends SomeType = core.$ZodType>
+export interface ZodMiniMap<out Key extends SomeType = core.$ZodType, out Value extends SomeType = core.$ZodType>
   extends ZodMiniType<any, any, core.$ZodMapInternals<Key, Value>> {
   // _zod: core.$ZodMapInternals<Key, Value>;
 }
@@ -1342,7 +1342,7 @@ export function map<Key extends SomeType, Value extends SomeType>(
 }
 
 // ZodMiniSet
-export interface ZodMiniSet<T extends SomeType = core.$ZodType>
+export interface ZodMiniSet<out T extends SomeType = core.$ZodType>
   extends ZodMiniType<any, any, core.$ZodSetInternals<T>> {
   // _zod: core.$ZodSetInternals<T>;
 }
@@ -1411,7 +1411,7 @@ export function nativeEnum<T extends util.EnumLike>(entries: T, params?: string 
 }
 
 // ZodMiniLiteral
-export interface ZodMiniLiteral<T extends util.Literal = util.Literal>
+export interface ZodMiniLiteral<out T extends util.Literal = util.Literal>
   extends ZodMiniType<any, any, core.$ZodLiteralInternals<T>> {
   // _zod: core.$ZodLiteralInternals<T>;
 }
@@ -1458,7 +1458,7 @@ export function file(params?: string | core.$ZodFileParams): ZodMiniFile {
 }
 
 // ZodMiniTransform
-export interface ZodMiniTransform<O = unknown, I = unknown>
+export interface ZodMiniTransform<out O = unknown, out I = unknown>
   extends ZodMiniType<any, any, core.$ZodTransformInternals<O, I>> {
   // _zod: core.$ZodTransformInternals<O, I>;
 }
@@ -1481,7 +1481,7 @@ export function transform<I = unknown, O = I>(
 }
 
 // ZodMiniOptional
-export interface ZodMiniOptional<T extends SomeType = core.$ZodType>
+export interface ZodMiniOptional<out T extends SomeType = core.$ZodType>
   extends ZodMiniType<any, any, core.$ZodOptionalInternals<T>> {
   // _zod: core.$ZodOptionalInternals<T>;
 }
@@ -1502,7 +1502,7 @@ export function optional<T extends SomeType>(innerType: T): ZodMiniOptional<T> {
 }
 
 // ZodMiniExactOptional
-export interface ZodMiniExactOptional<T extends SomeType = core.$ZodType>
+export interface ZodMiniExactOptional<out T extends SomeType = core.$ZodType>
   extends ZodMiniType<any, any, core.$ZodExactOptionalInternals<T>> {
   // _zod: core.$ZodExactOptionalInternals<T>;
 }
@@ -1523,7 +1523,7 @@ export function exactOptional<T extends SomeType>(innerType: T): ZodMiniExactOpt
 }
 
 // ZodMiniNullable
-export interface ZodMiniNullable<T extends SomeType = core.$ZodType>
+export interface ZodMiniNullable<out T extends SomeType = core.$ZodType>
   extends ZodMiniType<any, any, core.$ZodNullableInternals<T>> {
   // _zod: core.$ZodNullableInternals<T>;
 }
@@ -1550,7 +1550,7 @@ export function nullish<T extends SomeType>(innerType: T): ZodMiniOptional<ZodMi
 }
 
 // ZodMiniDefault
-export interface ZodMiniDefault<T extends SomeType = core.$ZodType>
+export interface ZodMiniDefault<out T extends SomeType = core.$ZodType>
   extends ZodMiniType<any, any, core.$ZodDefaultInternals<T>> {
   // _zod: core.$ZodDefaultInternals<T>;
 }
@@ -1577,7 +1577,7 @@ export function _default<T extends SomeType>(
 }
 
 // ZodMiniPrefault
-export interface ZodMiniPrefault<T extends SomeType = core.$ZodType>
+export interface ZodMiniPrefault<out T extends SomeType = core.$ZodType>
   extends ZodMiniType<any, any, core.$ZodPrefaultInternals<T>> {
   // _zod: core.$ZodPrefaultInternals<T>;
 }
@@ -1603,7 +1603,7 @@ export function prefault<T extends SomeType>(
 }
 
 // ZodMiniNonOptional
-export interface ZodMiniNonOptional<T extends SomeType = core.$ZodType>
+export interface ZodMiniNonOptional<out T extends SomeType = core.$ZodType>
   extends ZodMiniType<any, any, core.$ZodNonOptionalInternals<T>> {
   // _zod: core.$ZodNonOptionalInternals<T>;
 }
@@ -1628,7 +1628,7 @@ export function nonoptional<T extends SomeType>(
 }
 
 // ZodMiniSuccess
-export interface ZodMiniSuccess<T extends SomeType = core.$ZodType>
+export interface ZodMiniSuccess<out T extends SomeType = core.$ZodType>
   extends ZodMiniType<any, any, core.$ZodSuccessInternals<T>> {
   // _zod: core.$ZodSuccessInternals<T>;
 }
@@ -1649,7 +1649,7 @@ export function success<T extends SomeType>(innerType: T): ZodMiniSuccess<T> {
 }
 
 // ZodMiniCatch
-export interface ZodMiniCatch<T extends SomeType = core.$ZodType>
+export interface ZodMiniCatch<out T extends SomeType = core.$ZodType>
   extends ZodMiniType<any, any, core.$ZodCatchInternals<T>> {
   // _zod: core.$ZodCatchInternals<T>;
 }
@@ -1691,7 +1691,7 @@ export function nan(params?: string | core.$ZodNaNParams): ZodMiniNaN {
 }
 
 // ZodMiniPipe
-export interface ZodMiniPipe<A extends SomeType = core.$ZodType, B extends SomeType = core.$ZodType>
+export interface ZodMiniPipe<out A extends SomeType = core.$ZodType, out B extends SomeType = core.$ZodType>
   extends ZodMiniType<any, any, core.$ZodPipeInternals<A, B>> {
   // _zod: core.$ZodPipeInternals<A, B>;
 }
@@ -1760,7 +1760,7 @@ export function invertCodec<A extends SomeType, B extends SomeType>(codec: ZodMi
 }
 
 // ZodMiniReadonly
-export interface ZodMiniReadonly<T extends SomeType = core.$ZodType>
+export interface ZodMiniReadonly<out T extends SomeType = core.$ZodType>
   extends ZodMiniType<any, any, core.$ZodReadonlyInternals<T>> {
   // _zod: core.$ZodReadonlyInternals<T>;
 }
@@ -1806,7 +1806,7 @@ export function templateLiteral<const Parts extends core.$ZodTemplateLiteralPart
 }
 
 // ZodMiniLazy
-export interface ZodMiniLazy<T extends SomeType = core.$ZodType>
+export interface ZodMiniLazy<out T extends SomeType = core.$ZodType>
   extends ZodMiniType<any, any, core.$ZodLazyInternals<T>> {
   // _zod: core.$ZodLazyInternals<T>;
 }
@@ -1831,7 +1831,7 @@ function _lazy<T extends SomeType>(getter: () => T): ZodMiniLazy<T> {
 export { _lazy as lazy };
 
 // ZodMiniPromise
-export interface ZodMiniPromise<T extends SomeType = core.$ZodType>
+export interface ZodMiniPromise<out T extends SomeType = core.$ZodType>
   extends ZodMiniType<any, any, core.$ZodPromiseInternals<T>> {
   // _zod: core.$ZodPromiseInternals<T>;
 }

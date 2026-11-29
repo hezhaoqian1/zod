@@ -643,10 +643,162 @@ type _CoreInferAndFlatLocks = [
   Expect<Equal<ReturnType<(typeof RefinedUnion)["parse"]>, string>>,
   Expect<Equal<(typeof _flatObjNarrowed)["shape"], (typeof _flatObj)["shape"]>>,
   Expect<Equal<ReturnType<(typeof _flatObjNarrowed)["parse"]>["a"], "ok">>,
+  Expect<Equal<z.ZodString["spa"], z.ZodString["safeParseAsync"]>>,
+  Expect<Equal<Parameters<z.ZodString["clone"]>[1], z.core.util.CloneParams | undefined>>,
+  Expect<Equal<Parameters<zm.ZodMiniString["clone"]>[1], z.core.util.CloneParams | undefined>>,
 ];
+
+// mini + core out-variance locks (positive widening + negative narrowing + invariant boundaries)
+function _checkMiniAndCoreVariance(vals: {
+  miniLit: zm.ZodMiniLiteral<"a">;
+  miniStr: zm.ZodMiniString;
+  miniExactOpt: zm.ZodMiniExactOptional<zm.ZodMiniLiteral<"a">>;
+  miniNull: zm.ZodMiniNullable<zm.ZodMiniLiteral<"a">>;
+  miniDef: zm.ZodMiniDefault<zm.ZodMiniLiteral<"a">>;
+  miniPref: zm.ZodMiniPrefault<zm.ZodMiniLiteral<"a">>;
+  miniNonOpt: zm.ZodMiniNonOptional<zm.ZodMiniOptional<zm.ZodMiniLiteral<"a">>>;
+  miniUnion: zm.ZodMiniUnion<readonly [zm.ZodMiniLiteral<"a">, zm.ZodMiniLiteral<"b">]>;
+  miniXor: zm.ZodMiniXor<readonly [zm.ZodMiniLiteral<"a">, zm.ZodMiniLiteral<"b">]>;
+  miniDu: zm.ZodMiniDiscriminatedUnion<readonly [zm.ZodMiniObject<{ k: zm.ZodMiniLiteral<"a"> }>], "k">;
+  miniInter: zm.ZodMiniIntersection<
+    zm.ZodMiniObject<{ a: zm.ZodMiniLiteral<"x"> }>,
+    zm.ZodMiniObject<{ b: zm.ZodMiniLiteral<1> }>
+  >;
+  miniPipe: zm.ZodMiniPipe<zm.ZodMiniString, zm.ZodMiniNumber>;
+  miniTx: zm.ZodMiniTransform<number, "a">;
+  miniRo: zm.ZodMiniReadonly<zm.ZodMiniLiteral<"a">>;
+  miniLazy: zm.ZodMiniLazy<zm.ZodMiniLiteral<"a">>;
+  miniCatch: zm.ZodMiniCatch<zm.ZodMiniLiteral<"a">>;
+  miniMap: zm.ZodMiniMap<zm.ZodMiniLiteral<"k">, zm.ZodMiniLiteral<1>>;
+  miniSet: zm.ZodMiniSet<zm.ZodMiniLiteral<"a">>;
+  miniProm: zm.ZodMiniPromise<zm.ZodMiniLiteral<"a">>;
+  miniSucc: zm.ZodMiniSuccess<zm.ZodMiniLiteral<"a">>;
+  miniCodec: zm.ZodMiniCodec<zm.ZodMiniString, zm.ZodMiniNumber>;
+  coreResNarrow: z.core.util.SafeParseResult<"a">;
+  coreResUnk: z.core.util.SafeParseResult<unknown>;
+  coreTupOptTail: z.core.$ZodTuple<[z.ZodString, z.ZodOptional<z.ZodNumber>], null>;
+  coreCodec: z.core.$ZodCodec<z.ZodString, z.ZodNumber>;
+  miniUnkPipe: zm.ZodMiniPipe<zm.ZodMiniType<unknown>, zm.ZodMiniType<unknown>>;
+  miniUnkLazy: zm.ZodMiniLazy<zm.ZodMiniType<unknown>>;
+  coreUnkArr: z.core.$ZodArray<z.core.$ZodType<unknown>>;
+  coreUnkOpt: z.core.$ZodOptional<z.core.$ZodType<unknown>>;
+}): void {
+  const _m1: zm.ZodMiniLiteral<string> = vals.miniLit;
+  const _m2: zm.ZodMiniExactOptional<zm.ZodMiniType<string>> = vals.miniExactOpt;
+  const _m3: zm.ZodMiniNullable<zm.ZodMiniType<string>> = vals.miniNull;
+  const _m4: zm.ZodMiniDefault<zm.ZodMiniType<string>> = vals.miniDef;
+  const _m5: zm.ZodMiniPrefault<zm.ZodMiniType<string>> = vals.miniPref;
+  const _m6: zm.ZodMiniNonOptional<zm.ZodMiniOptional<zm.ZodMiniType<string>>> = vals.miniNonOpt;
+  const _m7: zm.ZodMiniUnion<readonly zm.ZodMiniType<string>[]> = vals.miniUnion;
+  const _m8: zm.ZodMiniXor<readonly zm.ZodMiniType<string>[]> = vals.miniXor;
+  const _m9: zm.ZodMiniDiscriminatedUnion<readonly zm.ZodMiniType<unknown>[], string> = vals.miniDu;
+  const _m10: zm.ZodMiniIntersection<zm.ZodMiniType<unknown>, zm.ZodMiniType<unknown>> = vals.miniInter;
+  const _m11: zm.ZodMiniPipe<zm.ZodMiniType<string>, zm.ZodMiniType<number | string>> = vals.miniPipe;
+  const _m12: zm.ZodMiniTransform<number | string, string> = vals.miniTx;
+  const _m13: zm.ZodMiniReadonly<zm.ZodMiniType<string>> = vals.miniRo;
+  const _m14: zm.ZodMiniLazy<zm.ZodMiniType<string>> = vals.miniLazy;
+  const _m15: zm.ZodMiniCatch<zm.ZodMiniType<string>> = vals.miniCatch;
+  const _m16: zm.ZodMiniMap<zm.ZodMiniType<string>, zm.ZodMiniType<number>> = vals.miniMap;
+  const _m17: zm.ZodMiniSet<zm.ZodMiniType<string>> = vals.miniSet;
+  const _m18: zm.ZodMiniPromise<zm.ZodMiniType<string>> = vals.miniProm;
+  const _m19: zm.ZodMiniSuccess<zm.ZodMiniType<string>> = vals.miniSucc;
+
+  const _c1: z.core.$ZodType<unknown> = vals.miniStr;
+  const _c2: z.core.$ZodLiteral<string> = vals.miniLit;
+  const _c3: z.core.$ZodExactOptional<z.core.$ZodType<string>> = vals.miniExactOpt;
+  const _c4: z.core.$ZodNullable<z.core.$ZodType<string>> = vals.miniNull;
+  const _c5: z.core.$ZodDefault<z.core.$ZodType<string>> = vals.miniDef;
+  const _c6: z.core.$ZodPrefault<z.core.$ZodType<string>> = vals.miniPref;
+  const _c7: z.core.$ZodNonOptional<z.core.$ZodOptional<z.core.$ZodType<string>>> = vals.miniNonOpt;
+  const _c8: z.core.$ZodUnion<readonly z.core.$ZodType<string>[]> = vals.miniUnion;
+  const _c9: z.core.$ZodXor<readonly z.core.$ZodType<string>[]> = vals.miniXor;
+  const _c10: z.core.$ZodDiscriminatedUnion<readonly z.core.$ZodType<unknown>[], string> = vals.miniDu;
+  const _c11: z.core.$ZodIntersection<z.core.$ZodType<unknown>, z.core.$ZodType<unknown>> = vals.miniInter;
+  const _c12: z.core.$ZodPipe<z.core.$ZodType<string>, z.core.$ZodType<number | string>> = vals.miniPipe;
+  const _c13: z.core.$ZodTransform<number | string, string> = vals.miniTx;
+  const _c14: z.core.$ZodReadonly<z.core.$ZodType<string>> = vals.miniRo;
+  const _c15: z.core.$ZodLazy<z.core.$ZodType<string>> = vals.miniLazy;
+  const _c16: z.core.$ZodCatch<z.core.$ZodType<string>> = vals.miniCatch;
+  const _c17: z.core.$ZodMap<z.core.$ZodType<string>, z.core.$ZodType<number>> = vals.miniMap;
+  const _c18: z.core.$ZodSet<z.core.$ZodType<string>> = vals.miniSet;
+  const _c19: z.core.$ZodPromise<z.core.$ZodType<string>> = vals.miniProm;
+  const _c20: z.core.$ZodSuccess<z.core.$ZodType<string>> = vals.miniSucc;
+  const _c21: z.core.util.SafeParseResult<string> = vals.coreResNarrow;
+
+  // @ts-expect-error mini pipe unknown cannot narrow to string/number
+  const _nm1: zm.ZodMiniPipe<zm.ZodMiniString, zm.ZodMiniNumber> = vals.miniUnkPipe;
+  // @ts-expect-error mini lazy unknown cannot narrow to string
+  const _nm2: zm.ZodMiniLazy<zm.ZodMiniType<string>> = vals.miniUnkLazy;
+  // @ts-expect-error core array unknown cannot narrow to string
+  const _nc1: z.core.$ZodArray<z.core.$ZodType<string>> = vals.coreUnkArr;
+  // @ts-expect-error core optional unknown cannot narrow to string
+  const _nc2: z.core.$ZodOptional<z.core.$ZodType<string>> = vals.coreUnkOpt;
+  // @ts-expect-error core SafeParseResult<unknown> cannot narrow to string
+  const _nc3: z.core.util.SafeParseResult<string> = vals.coreResUnk;
+  // @ts-expect-error core $ZodTuple element mismatch must be rejected
+  const _nc4: z.core.$ZodTuple<[z.ZodString, z.ZodString], null> = vals.coreTupOptTail;
+  // @ts-expect-error mini codec transform parameter stays strictly contravariant
+  const _nc5: zm.ZodMiniCodec<zm.ZodMiniType<unknown>, zm.ZodMiniType<unknown>>["def"]["transform"] =
+    vals.miniCodec.def.transform;
+  // @ts-expect-error core codec transform parameter stays strictly contravariant
+  const _nc6: z.core.$ZodCodec<z.core.$ZodType<unknown>, z.core.$ZodType<unknown>>["_zod"]["def"]["transform"] =
+    vals.coreCodec._zod.def.transform;
+
+  void [
+    _m1,
+    _m2,
+    _m3,
+    _m4,
+    _m5,
+    _m6,
+    _m7,
+    _m8,
+    _m9,
+    _m10,
+    _m11,
+    _m12,
+    _m13,
+    _m14,
+    _m15,
+    _m16,
+    _m17,
+    _m18,
+    _m19,
+    _c1,
+    _c2,
+    _c3,
+    _c4,
+    _c5,
+    _c6,
+    _c7,
+    _c8,
+    _c9,
+    _c10,
+    _c11,
+    _c12,
+    _c13,
+    _c14,
+    _c15,
+    _c16,
+    _c17,
+    _c18,
+    _c19,
+    _c20,
+    _c21,
+    _nm1,
+    _nm2,
+    _nc1,
+    _nc2,
+    _nc3,
+    _nc4,
+    _nc5,
+    _nc6,
+  ];
+}
 
 function retainLocks(_locks?: [_EcosystemLocks, _PR5dLocks, _CoreInferAndFlatLocks]): boolean {
   void _checkFlatBaseBackcompat;
+  void _checkMiniAndCoreVariance;
   return _locks === undefined;
 }
 

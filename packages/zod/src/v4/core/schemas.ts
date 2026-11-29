@@ -191,9 +191,9 @@ export type $ZodStandardSchema<T> = StandardSchemaV1.Props<core.input<T>, core.o
 export type SomeType = { _zod: _$ZodTypeInternals };
 
 export interface $ZodType<
-  O = unknown,
-  I = unknown,
-  Internals extends $ZodTypeInternals<O, I> = $ZodTypeInternals<O, I>,
+  out O = unknown,
+  out I = unknown,
+  out Internals extends $ZodTypeInternals<O, I> = $ZodTypeInternals<O, I>,
 > {
   _zod: Internals;
   "~standard": $ZodStandardSchema<this>;
@@ -1830,12 +1830,12 @@ export const $ZodDate: core.$constructor<$ZodDate> = /*@__PURE__*/ core.$constru
 /////////////////////////////////////////
 /////////////////////////////////////////
 
-export interface $ZodArrayDef<T extends SomeType = $ZodType> extends $ZodTypeDef {
+export interface $ZodArrayDef<out T extends SomeType = $ZodType> extends $ZodTypeDef {
   type: "array";
   element: T;
 }
 
-export interface $ZodArrayInternals<T extends SomeType = $ZodType> extends _$ZodTypeInternals {
+export interface $ZodArrayInternals<out T extends SomeType = $ZodType> extends _$ZodTypeInternals {
   //$ZodTypeInternals<core.output<T>[], core.input<T>[]> {
   def: $ZodArrayDef<T>;
   isst: errors.$ZodIssueInvalidType;
@@ -1843,7 +1843,7 @@ export interface $ZodArrayInternals<T extends SomeType = $ZodType> extends _$Zod
   input: core.input<T>[];
 }
 
-export interface $ZodArray<T extends SomeType = $ZodType> extends $ZodType<any, any, $ZodArrayInternals<T>> {}
+export interface $ZodArray<out T extends SomeType = $ZodType> extends $ZodType<any, any, $ZodArrayInternals<T>> {}
 
 // an oversized container fails its leading size checks before any element is parsed
 function capSize(inst: $ZodType, size: (input: any) => number): void {
@@ -2066,7 +2066,7 @@ export type $catchall<T extends SomeType> = {
 
 export type $ZodShape = Readonly<{ [k: string]: $ZodType }>;
 
-export interface $ZodObjectDef<Shape extends $ZodShape = $ZodShape> extends $ZodTypeDef {
+export interface $ZodObjectDef<out Shape extends $ZodShape = $ZodShape> extends $ZodTypeDef {
   type: "object";
   shape: Shape;
   catchall?: $ZodType | undefined;
@@ -2400,7 +2400,7 @@ export const $ZodObjectJIT: core.$constructor<$ZodObject> = /*@__PURE__*/ core.$
 // core.output/core.input already distribute over unions
 export type $InferUnionOutput<T extends SomeType> = core.output<T>;
 export type $InferUnionInput<T extends SomeType> = core.input<T>;
-export interface $ZodUnionDef<Options extends readonly SomeType[] = readonly $ZodType[]> extends $ZodTypeDef {
+export interface $ZodUnionDef<out Options extends readonly SomeType[] = readonly $ZodType[]> extends $ZodTypeDef {
   type: "union";
   options: Options;
   inclusive?: boolean;
@@ -2409,7 +2409,8 @@ export interface $ZodUnionDef<Options extends readonly SomeType[] = readonly $Zo
 type IsOptionalIn<T extends SomeType> = T extends OptionalInSchema ? true : false;
 type IsOptionalOut<T extends SomeType> = T extends OptionalOutSchema ? true : false;
 
-export interface $ZodUnionInternals<T extends readonly SomeType[] = readonly $ZodType[]> extends _$ZodTypeInternals {
+export interface $ZodUnionInternals<out T extends readonly SomeType[] = readonly $ZodType[]>
+  extends _$ZodTypeInternals {
   def: $ZodUnionDef<T>;
   isst: errors.$ZodIssueInvalidUnion;
   pattern: T[number]["_zod"]["pattern"];
@@ -2421,7 +2422,7 @@ export interface $ZodUnionInternals<T extends readonly SomeType[] = readonly $Zo
   optout: IsOptionalOut<T[number]> extends false ? "optional" | undefined : "optional";
 }
 
-export interface $ZodUnion<T extends readonly SomeType[] = readonly $ZodType[]>
+export interface $ZodUnion<out T extends readonly SomeType[] = readonly $ZodType[]>
   extends $ZodType<any, any, $ZodUnionInternals<T>> {
   _zod: $ZodUnionInternals<T>;
 }
@@ -2642,9 +2643,10 @@ function handleExclusiveUnionResults(
   return final;
 }
 
-export interface $ZodXorInternals<T extends readonly SomeType[] = readonly $ZodType[]> extends $ZodUnionInternals<T> {}
+export interface $ZodXorInternals<out T extends readonly SomeType[] = readonly $ZodType[]>
+  extends $ZodUnionInternals<T> {}
 
-export interface $ZodXor<T extends readonly SomeType[] = readonly $ZodType[]>
+export interface $ZodXor<out T extends readonly SomeType[] = readonly $ZodType[]>
   extends $ZodType<any, any, $ZodXorInternals<T>> {
   _zod: $ZodXorInternals<T>;
 }
@@ -2694,16 +2696,16 @@ export const $ZodXor: core.$constructor<$ZodXor> = /*@__PURE__*/ core.$construct
 //////////////////////////////////////////////////////
 
 export interface $ZodDiscriminatedUnionDef<
-  Options extends readonly SomeType[] = readonly $ZodType[],
-  Disc extends string = string,
+  out Options extends readonly SomeType[] = readonly $ZodType[],
+  out Disc extends string = string,
 > extends $ZodUnionDef<Options> {
   discriminator: Disc;
   unionFallback?: boolean;
 }
 
 export interface $ZodDiscriminatedUnionInternals<
-  Options extends readonly SomeType[] = readonly $ZodType[],
-  Disc extends string = string,
+  out Options extends readonly SomeType[] = readonly $ZodType[],
+  out Disc extends string = string,
 > extends $ZodUnionInternals<Options> {
   def: $ZodDiscriminatedUnionDef<Options, Disc>;
   propValues: util.PropValues;
@@ -2769,8 +2771,8 @@ function discriminatorMap(def: $ZodDiscriminatedUnionDef<readonly SomeType[]>): 
 }
 
 export interface $ZodDiscriminatedUnion<
-  Options extends readonly SomeType[] = readonly $ZodType[],
-  Disc extends string = string,
+  out Options extends readonly SomeType[] = readonly $ZodType[],
+  out Disc extends string = string,
 > extends $ZodType {
   _zod: $ZodDiscriminatedUnionInternals<Options, Disc>;
 }
@@ -2865,14 +2867,14 @@ export const $ZodDiscriminatedUnion: core.$constructor<$ZodDiscriminatedUnion> =
 ////////////////////////////////////////////////
 ////////////////////////////////////////////////
 
-export interface $ZodIntersectionDef<Left extends SomeType = $ZodType, Right extends SomeType = $ZodType>
+export interface $ZodIntersectionDef<out Left extends SomeType = $ZodType, out Right extends SomeType = $ZodType>
   extends $ZodTypeDef {
   type: "intersection";
   left: Left;
   right: Right;
 }
 
-export interface $ZodIntersectionInternals<A extends SomeType = $ZodType, B extends SomeType = $ZodType>
+export interface $ZodIntersectionInternals<out A extends SomeType = $ZodType, out B extends SomeType = $ZodType>
   extends _$ZodTypeInternals {
   // $ZodTypeInternals<core.output<A> & core.output<B>, core.input<A> & core.input<B>>
   def: $ZodIntersectionDef<A, B>;
@@ -2883,7 +2885,8 @@ export interface $ZodIntersectionInternals<A extends SomeType = $ZodType, B exte
   input: core.input<A> & core.input<B>;
 }
 
-export interface $ZodIntersection<A extends SomeType = $ZodType, B extends SomeType = $ZodType> extends $ZodType {
+export interface $ZodIntersection<out A extends SomeType = $ZodType, out B extends SomeType = $ZodType>
+  extends $ZodType {
   _zod: $ZodIntersectionInternals<A, B>;
 }
 
@@ -3591,13 +3594,14 @@ export const $ZodRecord: core.$constructor<$ZodRecord> = /*@__PURE__*/ core.$con
 //////////                   //////////
 ///////////////////////////////////////
 ///////////////////////////////////////
-export interface $ZodMapDef<Key extends SomeType = $ZodType, Value extends SomeType = $ZodType> extends $ZodTypeDef {
+export interface $ZodMapDef<out Key extends SomeType = $ZodType, out Value extends SomeType = $ZodType>
+  extends $ZodTypeDef {
   type: "map";
   keyType: Key;
   valueType: Value;
 }
 
-export interface $ZodMapInternals<Key extends SomeType = $ZodType, Value extends SomeType = $ZodType>
+export interface $ZodMapInternals<out Key extends SomeType = $ZodType, out Value extends SomeType = $ZodType>
   extends $ZodTypeInternals<Map<core.output<Key>, core.output<Value>>, Map<core.input<Key>, core.input<Value>>> {
   def: $ZodMapDef<Key, Value>;
   isst: errors.$ZodIssueInvalidType | errors.$ZodIssueInvalidKey | errors.$ZodIssueInvalidElement<unknown>;
@@ -3605,7 +3609,7 @@ export interface $ZodMapInternals<Key extends SomeType = $ZodType, Value extends
   optout?: "optional" | undefined;
 }
 
-export interface $ZodMap<Key extends SomeType = $ZodType, Value extends SomeType = $ZodType> extends $ZodType {
+export interface $ZodMap<out Key extends SomeType = $ZodType, out Value extends SomeType = $ZodType> extends $ZodType {
   _zod: $ZodMapInternals<Key, Value>;
 }
 
@@ -3706,12 +3710,12 @@ function handleMapResult(
 //////////                   //////////
 ///////////////////////////////////////
 ///////////////////////////////////////
-export interface $ZodSetDef<T extends SomeType = $ZodType> extends $ZodTypeDef {
+export interface $ZodSetDef<out T extends SomeType = $ZodType> extends $ZodTypeDef {
   type: "set";
   valueType: T;
 }
 
-export interface $ZodSetInternals<T extends SomeType = $ZodType>
+export interface $ZodSetInternals<out T extends SomeType = $ZodType>
   extends $ZodTypeInternals<Set<core.output<T>>, Set<core.input<T>>> {
   def: $ZodSetDef<T>;
   isst: errors.$ZodIssueInvalidType;
@@ -3719,7 +3723,7 @@ export interface $ZodSetInternals<T extends SomeType = $ZodType>
   optout?: "optional" | undefined;
 }
 
-export interface $ZodSet<T extends SomeType = $ZodType> extends $ZodType {
+export interface $ZodSet<out T extends SomeType = $ZodType> extends $ZodType {
   _zod: $ZodSetInternals<T>;
 }
 
@@ -3840,19 +3844,19 @@ export const $ZodEnum: core.$constructor<$ZodEnum> = /*@__PURE__*/ core.$constru
 ////////////////////////////////////////
 ////////////////////////////////////////
 
-export interface $ZodLiteralDef<T extends util.Literal> extends $ZodTypeDef {
+export interface $ZodLiteralDef<out T extends util.Literal> extends $ZodTypeDef {
   type: "literal";
   values: T[];
 }
 
-export interface $ZodLiteralInternals<T extends util.Literal = util.Literal> extends $ZodTypeInternals<T, T> {
+export interface $ZodLiteralInternals<out T extends util.Literal = util.Literal> extends $ZodTypeInternals<T, T> {
   def: $ZodLiteralDef<T>;
   values: Set<T>;
   pattern: RegExp;
   isst: errors.$ZodIssueInvalidValue;
 }
 
-export interface $ZodLiteral<T extends util.Literal = util.Literal> extends $ZodType {
+export interface $ZodLiteral<out T extends util.Literal = util.Literal> extends $ZodType {
   _zod: $ZodLiteralInternals<T>;
 }
 
@@ -3999,12 +4003,12 @@ export interface $ZodTransformDef extends $ZodTypeDef {
   type: "transform";
   transform: (input: unknown, payload: ParsePayload<unknown>) => util.MaybeAsync<unknown>;
 }
-export interface $ZodTransformInternals<O = unknown, I = unknown> extends $ZodTypeInternals<O, I> {
+export interface $ZodTransformInternals<out O = unknown, out I = unknown> extends $ZodTypeInternals<O, I> {
   def: $ZodTransformDef;
   isst: never;
 }
 
-export interface $ZodTransform<O = unknown, I = unknown> extends $ZodType {
+export interface $ZodTransform<out O = unknown, out I = unknown> extends $ZodType {
   _zod: $ZodTransformInternals<O, I>;
 }
 
@@ -4049,12 +4053,12 @@ export const $ZodTransform: core.$constructor<$ZodTransform> = /*@__PURE__*/ cor
 //////////                        //////////
 ////////////////////////////////////////////
 ////////////////////////////////////////////
-export interface $ZodOptionalDef<T extends SomeType = $ZodType> extends $ZodTypeDef {
+export interface $ZodOptionalDef<out T extends SomeType = $ZodType> extends $ZodTypeDef {
   type: "optional";
   innerType: T;
 }
 
-export interface $ZodOptionalInternals<T extends SomeType = $ZodType>
+export interface $ZodOptionalInternals<out T extends SomeType = $ZodType>
   extends $ZodTypeInternals<core.output<T> | undefined, core.input<T> | undefined> {
   def: $ZodOptionalDef<T>;
   optin: "optional" | "defaulted";
@@ -4064,7 +4068,7 @@ export interface $ZodOptionalInternals<T extends SomeType = $ZodType>
   pattern: T["_zod"]["pattern"];
 }
 
-export interface $ZodOptional<T extends SomeType = $ZodType> extends $ZodType {
+export interface $ZodOptional<out T extends SomeType = $ZodType> extends $ZodType {
   _zod: $ZodOptionalInternals<T>;
 }
 
@@ -4116,16 +4120,16 @@ export const $ZodOptional: core.$constructor<$ZodOptional> = /*@__PURE__*/ core.
 ////////////////////////////////////////////////
 
 // Def extends $ZodOptionalDef (no additional fields needed)
-export interface $ZodExactOptionalDef<T extends SomeType = $ZodType> extends $ZodOptionalDef<T> {}
+export interface $ZodExactOptionalDef<out T extends SomeType = $ZodType> extends $ZodOptionalDef<T> {}
 
 // Internals extends $ZodOptionalInternals but narrows output/input types (removes | undefined)
-export interface $ZodExactOptionalInternals<T extends SomeType = $ZodType> extends $ZodOptionalInternals<T> {
+export interface $ZodExactOptionalInternals<out T extends SomeType = $ZodType> extends $ZodOptionalInternals<T> {
   def: $ZodExactOptionalDef<T>;
   output: core.output<T>; // NO | undefined (narrowed from parent)
   input: core.input<T>; // NO | undefined (narrowed from parent)
 }
 
-export interface $ZodExactOptional<T extends SomeType = $ZodType> extends $ZodType {
+export interface $ZodExactOptional<out T extends SomeType = $ZodType> extends $ZodType {
   _zod: $ZodExactOptionalInternals<T>;
 }
 
@@ -4153,12 +4157,12 @@ export const $ZodExactOptional: core.$constructor<$ZodExactOptional> = /*@__PURE
 //////////                        //////////
 ////////////////////////////////////////////
 ////////////////////////////////////////////
-export interface $ZodNullableDef<T extends SomeType = $ZodType> extends $ZodTypeDef {
+export interface $ZodNullableDef<out T extends SomeType = $ZodType> extends $ZodTypeDef {
   type: "nullable";
   innerType: T;
 }
 
-export interface $ZodNullableInternals<T extends SomeType = $ZodType>
+export interface $ZodNullableInternals<out T extends SomeType = $ZodType>
   extends $ZodTypeInternals<core.output<T> | null, core.input<T> | null> {
   def: $ZodNullableDef<T>;
   optin: T["_zod"]["optin"];
@@ -4168,7 +4172,7 @@ export interface $ZodNullableInternals<T extends SomeType = $ZodType>
   pattern: T["_zod"]["pattern"];
 }
 
-export interface $ZodNullable<T extends SomeType = $ZodType> extends $ZodType {
+export interface $ZodNullable<out T extends SomeType = $ZodType> extends $ZodType {
   _zod: $ZodNullableInternals<T>;
 }
 
@@ -4204,14 +4208,14 @@ export const $ZodNullable: core.$constructor<$ZodNullable> = /*@__PURE__*/ core.
 //////////                        //////////
 ////////////////////////////////////////////
 ////////////////////////////////////////////
-export interface $ZodDefaultDef<T extends SomeType = $ZodType> extends $ZodTypeDef {
+export interface $ZodDefaultDef<out T extends SomeType = $ZodType> extends $ZodTypeDef {
   type: "default";
   innerType: T;
   /** The default value. May be a getter. */
   defaultValue: util.NoUndefined<core.output<T>>;
 }
 
-export interface $ZodDefaultInternals<T extends SomeType = $ZodType>
+export interface $ZodDefaultInternals<out T extends SomeType = $ZodType>
   extends $ZodTypeInternals<util.NoUndefined<core.output<T>>, core.input<T> | undefined> {
   def: $ZodDefaultDef<T>;
   optin: "defaulted";
@@ -4220,7 +4224,7 @@ export interface $ZodDefaultInternals<T extends SomeType = $ZodType>
   values: T["_zod"]["values"];
 }
 
-export interface $ZodDefault<T extends SomeType = $ZodType> extends $ZodType {
+export interface $ZodDefault<out T extends SomeType = $ZodType> extends $ZodType {
   _zod: $ZodDefaultInternals<T>;
 }
 
@@ -4271,14 +4275,14 @@ function handleDefaultResult(payload: ParsePayload, def: $ZodDefaultDef) {
 ////////////////////////////////////////////
 ////////////////////////////////////////////
 
-export interface $ZodPrefaultDef<T extends SomeType = $ZodType> extends $ZodTypeDef {
+export interface $ZodPrefaultDef<out T extends SomeType = $ZodType> extends $ZodTypeDef {
   type: "prefault";
   innerType: T;
   /** The default value. May be a getter. */
   defaultValue: core.input<T>;
 }
 
-export interface $ZodPrefaultInternals<T extends SomeType = $ZodType>
+export interface $ZodPrefaultInternals<out T extends SomeType = $ZodType>
   extends $ZodTypeInternals<core.output<T>, core.input<T> | undefined> {
   def: $ZodPrefaultDef<T>;
   optin: "defaulted";
@@ -4287,7 +4291,7 @@ export interface $ZodPrefaultInternals<T extends SomeType = $ZodType>
   values: T["_zod"]["values"];
 }
 
-export interface $ZodPrefault<T extends SomeType = $ZodType> extends $ZodType {
+export interface $ZodPrefault<out T extends SomeType = $ZodType> extends $ZodType {
   _zod: $ZodPrefaultInternals<T>;
 }
 
@@ -4320,12 +4324,12 @@ export const $ZodPrefault: core.$constructor<$ZodPrefault> = /*@__PURE__*/ core.
 //////////                           //////////
 ///////////////////////////////////////////////
 ///////////////////////////////////////////////
-export interface $ZodNonOptionalDef<T extends SomeType = $ZodType> extends $ZodTypeDef {
+export interface $ZodNonOptionalDef<out T extends SomeType = $ZodType> extends $ZodTypeDef {
   type: "nonoptional";
   innerType: T;
 }
 
-export interface $ZodNonOptionalInternals<T extends SomeType = $ZodType>
+export interface $ZodNonOptionalInternals<out T extends SomeType = $ZodType>
   extends $ZodTypeInternals<util.NoUndefined<core.output<T>>, util.NoUndefined<core.input<T>>> {
   def: $ZodNonOptionalDef<T>;
   isst: errors.$ZodIssueInvalidType;
@@ -4334,7 +4338,7 @@ export interface $ZodNonOptionalInternals<T extends SomeType = $ZodType>
   optout: "optional" | undefined;
 }
 
-export interface $ZodNonOptional<T extends SomeType = $ZodType> extends $ZodType {
+export interface $ZodNonOptional<out T extends SomeType = $ZodType> extends $ZodType {
   _zod: $ZodNonOptionalInternals<T>;
 }
 
@@ -4417,19 +4421,20 @@ function handleNonOptionalResult(payload: ParsePayload, inst: $ZodNonOptional) {
 //////////                         //////////
 /////////////////////////////////////////////
 /////////////////////////////////////////////
-export interface $ZodSuccessDef<T extends SomeType = $ZodType> extends $ZodTypeDef {
+export interface $ZodSuccessDef<out T extends SomeType = $ZodType> extends $ZodTypeDef {
   type: "success";
   innerType: T;
 }
 
-export interface $ZodSuccessInternals<T extends SomeType = $ZodType> extends $ZodTypeInternals<boolean, core.input<T>> {
+export interface $ZodSuccessInternals<out T extends SomeType = $ZodType>
+  extends $ZodTypeInternals<boolean, core.input<T>> {
   def: $ZodSuccessDef<T>;
   isst: never;
   optin: T["_zod"]["optin"];
   optout: "optional" | undefined;
 }
 
-export interface $ZodSuccess<T extends SomeType = $ZodType> extends $ZodType {
+export interface $ZodSuccess<out T extends SomeType = $ZodType> extends $ZodType {
   _zod: $ZodSuccessInternals<T>;
 }
 
@@ -4469,13 +4474,13 @@ export interface $ZodCatchCtx extends ParsePayload {
   /** @deprecated Use `ctx.value` */
   input: unknown;
 }
-export interface $ZodCatchDef<T extends SomeType = $ZodType> extends $ZodTypeDef {
+export interface $ZodCatchDef<out T extends SomeType = $ZodType> extends $ZodTypeDef {
   type: "catch";
   innerType: T;
   catchValue: (ctx: $ZodCatchCtx) => unknown;
 }
 
-export interface $ZodCatchInternals<T extends SomeType = $ZodType>
+export interface $ZodCatchInternals<out T extends SomeType = $ZodType>
   extends $ZodTypeInternals<core.output<T>, core.input<T>> {
   def: $ZodCatchDef<T>;
   optin: T["_zod"]["optin"];
@@ -4484,7 +4489,7 @@ export interface $ZodCatchInternals<T extends SomeType = $ZodType>
   values: T["_zod"]["values"];
 }
 
-export interface $ZodCatch<T extends SomeType = $ZodType> extends $ZodType {
+export interface $ZodCatch<out T extends SomeType = $ZodType> extends $ZodType {
   _zod: $ZodCatchInternals<T>;
 }
 
@@ -4585,7 +4590,7 @@ export interface $ZodPipeDef<A extends SomeType = $ZodType, B extends SomeType =
   reverseTransform?: (value: core.input<B>, payload: ParsePayload<core.input<B>>) => util.MaybeAsync<core.output<A>>;
 }
 
-export interface $ZodPipeInternals<A extends SomeType = $ZodType, B extends SomeType = $ZodType>
+export interface $ZodPipeInternals<out A extends SomeType = $ZodType, out B extends SomeType = $ZodType>
   extends $ZodTypeInternals<core.output<B>, core.input<A>> {
   def: $ZodPipeDef<A, B>;
   isst: never;
@@ -4595,7 +4600,7 @@ export interface $ZodPipeInternals<A extends SomeType = $ZodType, B extends Some
   propValues: A["_zod"]["propValues"];
 }
 
-export interface $ZodPipe<A extends SomeType = $ZodType, B extends SomeType = $ZodType> extends $ZodType {
+export interface $ZodPipe<out A extends SomeType = $ZodType, out B extends SomeType = $ZodType> extends $ZodType {
   _zod: $ZodPipeInternals<A, B>;
 }
 
@@ -4759,12 +4764,12 @@ export const $ZodPreprocess: core.$constructor<$ZodPreprocess> = /*@__PURE__*/ c
 ////////////////////////////////////////////
 ////////////////////////////////////////////
 
-export interface $ZodReadonlyDef<T extends SomeType = $ZodType> extends $ZodTypeDef {
+export interface $ZodReadonlyDef<out T extends SomeType = $ZodType> extends $ZodTypeDef {
   type: "readonly";
   innerType: T;
 }
 
-export interface $ZodReadonlyInternals<T extends SomeType = $ZodType>
+export interface $ZodReadonlyInternals<out T extends SomeType = $ZodType>
   extends $ZodTypeInternals<util.MakeReadonly<core.output<T>>, util.MakeReadonly<core.input<T>>> {
   def: $ZodReadonlyDef<T>;
   optin: T["_zod"]["optin"];
@@ -4774,7 +4779,7 @@ export interface $ZodReadonlyInternals<T extends SomeType = $ZodType>
   values: T["_zod"]["values"];
 }
 
-export interface $ZodReadonly<T extends SomeType = $ZodType> extends $ZodType {
+export interface $ZodReadonly<out T extends SomeType = $ZodType> extends $ZodType {
   _zod: $ZodReadonlyInternals<T>;
 }
 
@@ -5197,18 +5202,18 @@ export const $ZodFunction: core.$constructor<$ZodFunction> = /*@__PURE__*/ core.
 //////////                     //////////
 /////////////////////////////////////////
 /////////////////////////////////////////
-export interface $ZodPromiseDef<T extends SomeType = $ZodType> extends $ZodTypeDef {
+export interface $ZodPromiseDef<out T extends SomeType = $ZodType> extends $ZodTypeDef {
   type: "promise";
   innerType: T;
 }
 
-export interface $ZodPromiseInternals<T extends SomeType = $ZodType>
+export interface $ZodPromiseInternals<out T extends SomeType = $ZodType>
   extends $ZodTypeInternals<Promise<core.output<T>>, util.MaybeAsync<core.input<T>>> {
   def: $ZodPromiseDef<T>;
   isst: never;
 }
 
-export interface $ZodPromise<T extends SomeType = $ZodType> extends $ZodType {
+export interface $ZodPromise<out T extends SomeType = $ZodType> extends $ZodType {
   _zod: $ZodPromiseInternals<T>;
 }
 
@@ -5231,12 +5236,12 @@ export const $ZodPromise: core.$constructor<$ZodPromise> = /*@__PURE__*/ core.$c
 //////////////////////////////////////////
 //////////////////////////////////////////
 
-export interface $ZodLazyDef<T extends SomeType = $ZodType> extends $ZodTypeDef {
+export interface $ZodLazyDef<out T extends SomeType = $ZodType> extends $ZodTypeDef {
   type: "lazy";
   getter: () => T;
 }
 
-export interface $ZodLazyInternals<T extends SomeType = $ZodType>
+export interface $ZodLazyInternals<out T extends SomeType = $ZodType>
   extends $ZodTypeInternals<core.output<T>, core.input<T>> {
   def: $ZodLazyDef<T>;
   isst: never;
@@ -5248,7 +5253,7 @@ export interface $ZodLazyInternals<T extends SomeType = $ZodType>
   optout: T["_zod"]["optout"];
 }
 
-export interface $ZodLazy<T extends SomeType = $ZodType> extends $ZodType {
+export interface $ZodLazy<out T extends SomeType = $ZodType> extends $ZodType {
   _zod: $ZodLazyInternals<T>;
 }
 
