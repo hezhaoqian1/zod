@@ -470,3 +470,51 @@ test("async checks run sequentially, honor abort/when/mutations, keep issue orde
     process.off("unhandledRejection", onUnhandled);
   }
 });
+
+test("containers silence discarded pending rejections when a sibling throws synchronously", async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    const asyncReject = z.string().refine(async () => {
+      throw new Error("pending");
+    });
+    const syncThrow = z.string().refine(() => {
+      throw new Error("sync boom");
+    });
+    const hybrid = z.string().refine((v) => {
+      if (v === "throw") throw new Error("sync boom");
+      return Promise.reject(new Error("pending"));
+    });
+
+    const cases: Array<() => Promise<unknown>> = [
+      () => z.object({ a: asyncReject, b: syncThrow }).parseAsync({ a: "x", b: "y" }),
+      () => z.object({ a: asyncReject }).catchall(syncThrow).parseAsync({ a: "x", extra: "y" }),
+      () => z.object({}).catchall(hybrid).parseAsync({ first: "reject", second: "throw" }),
+      () => z.array(hybrid).parseAsync(["reject", "throw"]),
+      () => z.tuple([asyncReject, syncThrow]).parseAsync(["x", "y"]),
+      () => z.tuple([asyncReject], syncThrow).parseAsync(["x", "y"]),
+      () => z.record(z.enum(["a", "b"]), hybrid).parseAsync({ a: "reject", b: "throw" }),
+      () => z.record(z.string(), hybrid).parseAsync({ a: "reject", b: "throw" }),
+      () => z.map(asyncReject, syncThrow).parseAsync(new Map([["k", "v"]])),
+      () =>
+        z.map(z.string(), hybrid).parseAsync(
+          new Map([
+            ["a", "reject"],
+            ["b", "throw"],
+          ])
+        ),
+      () => z.set(hybrid).parseAsync(new Set(["reject", "throw"])),
+      () => z.intersection(z.object({ a: asyncReject }), z.object({ b: syncThrow })).parseAsync({ a: "x", b: "y" }),
+    ];
+
+    for (const run of cases) {
+      await expect(run()).rejects.toThrow("sync boom");
+    }
+
+    await new Promise((r) => setTimeout(r, 0));
+    expect(unhandled).toEqual([]);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+});
