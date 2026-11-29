@@ -108,7 +108,7 @@ export interface ZodType<
   refine<Ch extends (arg: core.output<this>) => unknown | Promise<unknown>>(
     check: Ch,
     params?: string | core.$ZodCustomParams
-  ): Ch extends (arg: any) => arg is infer R ? this & ZodType<R, core.input<this>> : this;
+  ): Ch extends (arg: any) => arg is infer R ? ZodType<R, core.input<this>> & this : this;
   superRefine(
     refinement: (arg: core.output<this>, ctx: core.$RefinementCtx<core.output<this>>) => void | Promise<void>,
     params?: core.$ZodSuperRefineParams
@@ -365,7 +365,7 @@ export const ZodType: core.$constructor<ZodType> = /*@__PURE__*/ core.$construct
 
 // ZodString
 export interface _ZodString<T extends core.$ZodStringInternals<unknown> = core.$ZodStringInternals<unknown>>
-  extends _ZodType<T> {
+  extends ZodType<any, any, T> {
   format: string | null;
   minLength: number | null;
   maxLength: number | null;
@@ -1114,7 +1114,7 @@ export function hash<Alg extends util.HashAlgorithm, Enc extends util.HashEncodi
 
 // ZodNumber
 export interface _ZodNumber<Internals extends core.$ZodNumberInternals = core.$ZodNumberInternals>
-  extends _ZodType<Internals> {
+  extends ZodType<any, any, Internals> {
   gt(value: number, params?: string | core.$ZodCheckGreaterThanParams): this;
   /** Identical to .min() */
   gte(value: number, params?: string | core.$ZodCheckGreaterThanParams): this;
@@ -1272,7 +1272,8 @@ export function uint32(params?: string | core.$ZodCheckNumberFormatParams): ZodU
 }
 
 // boolean
-export interface _ZodBoolean<T extends core.$ZodBooleanInternals = core.$ZodBooleanInternals> extends _ZodType<T> {}
+export interface _ZodBoolean<T extends core.$ZodBooleanInternals = core.$ZodBooleanInternals>
+  extends ZodType<any, any, T> {}
 export interface ZodBoolean extends _ZodBoolean<core.$ZodBooleanInternals<boolean>> {}
 export const ZodBoolean: core.$constructor<ZodBoolean> = /*@__PURE__*/ core.$constructor("ZodBoolean", (inst, def) => {
   core.$ZodBoolean.init(inst, def);
@@ -1285,7 +1286,8 @@ export function boolean(params?: string | core.$ZodBooleanParams): ZodBoolean {
 }
 
 // bigint
-export interface _ZodBigInt<T extends core.$ZodBigIntInternals = core.$ZodBigIntInternals> extends _ZodType<T> {
+export interface _ZodBigInt<T extends core.$ZodBigIntInternals = core.$ZodBigIntInternals>
+  extends ZodType<any, any, T> {
   gte(value: bigint, params?: string | core.$ZodCheckGreaterThanParams): this;
   /** Alias of `.gte()` */
   min(value: bigint, params?: string | core.$ZodCheckGreaterThanParams): this;
@@ -1387,7 +1389,7 @@ export function uint64(params?: string | core.$ZodBigIntFormatParams): ZodUInt64
 }
 
 // symbol
-export interface ZodSymbol extends _ZodType<core.$ZodSymbolInternals> {}
+export interface ZodSymbol extends ZodType<any, any, core.$ZodSymbolInternals> {}
 export const ZodSymbol: core.$constructor<ZodSymbol> = /*@__PURE__*/ core.$constructor("ZodSymbol", (inst, def) => {
   core.$ZodSymbol.init(inst, def);
   ZodType.init(inst, def);
@@ -1399,7 +1401,7 @@ export function symbol(params?: string | core.$ZodSymbolParams): ZodSymbol {
 }
 
 // ZodUndefined
-export interface ZodUndefined extends _ZodType<core.$ZodUndefinedInternals> {}
+export interface ZodUndefined extends ZodType<any, any, core.$ZodUndefinedInternals> {}
 export const ZodUndefined: core.$constructor<ZodUndefined> = /*@__PURE__*/ core.$constructor(
   "ZodUndefined",
   (inst, def) => {
@@ -1415,7 +1417,7 @@ function _undefined(params?: string | core.$ZodUndefinedParams): ZodUndefined {
 export { _undefined as undefined };
 
 // ZodNull
-export interface ZodNull extends _ZodType<core.$ZodNullInternals> {}
+export interface ZodNull extends ZodType<any, any, core.$ZodNullInternals> {}
 export const ZodNull: core.$constructor<ZodNull> = /*@__PURE__*/ core.$constructor("ZodNull", (inst, def) => {
   core.$ZodNull.init(inst, def);
   ZodType.init(inst, def);
@@ -1428,7 +1430,7 @@ function _null(params?: string | core.$ZodNullParams): ZodNull {
 export { _null as null };
 
 // ZodAny
-export interface ZodAny extends _ZodType<core.$ZodAnyInternals> {}
+export interface ZodAny extends ZodType<any, any, core.$ZodAnyInternals> {}
 export const ZodAny: core.$constructor<ZodAny> = /*@__PURE__*/ core.$constructor("ZodAny", (inst, def) => {
   core.$ZodAny.init(inst, def);
   ZodType.init(inst, def);
@@ -1440,7 +1442,7 @@ export function any(): ZodAny {
 }
 
 // ZodUnknown
-export interface ZodUnknown extends _ZodType<core.$ZodUnknownInternals> {}
+export interface ZodUnknown extends ZodType<any, any, core.$ZodUnknownInternals> {}
 export const ZodUnknown: core.$constructor<ZodUnknown> = /*@__PURE__*/ core.$constructor("ZodUnknown", (inst, def) => {
   core.$ZodUnknown.init(inst, def);
   ZodType.init(inst, def);
@@ -1452,7 +1454,7 @@ export function unknown(): ZodUnknown {
 }
 
 // ZodNever
-export interface ZodNever extends _ZodType<core.$ZodNeverInternals> {}
+export interface ZodNever extends ZodType<any, any, core.$ZodNeverInternals> {}
 export const ZodNever: core.$constructor<ZodNever> = /*@__PURE__*/ core.$constructor("ZodNever", (inst, def) => {
   core.$ZodNever.init(inst, def);
   ZodType.init(inst, def);
@@ -1464,7 +1466,7 @@ export function never(params?: string | core.$ZodNeverParams): ZodNever {
 }
 
 // ZodVoid
-export interface ZodVoid extends _ZodType<core.$ZodVoidInternals> {}
+export interface ZodVoid extends ZodType<any, any, core.$ZodVoidInternals> {}
 export const ZodVoid: core.$constructor<ZodVoid> = /*@__PURE__*/ core.$constructor("ZodVoid", (inst, def) => {
   core.$ZodVoid.init(inst, def);
   ZodType.init(inst, def);
@@ -1477,7 +1479,7 @@ function _void(params?: string | core.$ZodVoidParams): ZodVoid {
 export { _void as void };
 
 // ZodDate
-export interface _ZodDate<T extends core.$ZodDateInternals = core.$ZodDateInternals> extends _ZodType<T> {
+export interface _ZodDate<T extends core.$ZodDateInternals = core.$ZodDateInternals> extends ZodType<any, any, T> {
   min(value: number | Date, params?: string | core.$ZodCheckGreaterThanParams): this;
   max(value: number | Date, params?: string | core.$ZodCheckLessThanParams): this;
 
@@ -1519,8 +1521,7 @@ export function date(params?: string | core.$ZodDateParams): ZodDate {
 
 // ZodArray
 export interface ZodArray<out T extends core.SomeType = core.$ZodType>
-  extends _ZodType<core.$ZodArrayInternals<T>>,
-    core.$ZodArray<T> {
+  extends ZodType<any, any, core.$ZodArrayInternals<T>> {
   element: T;
   min(minLength: number, params?: string | core.$ZodCheckMinLengthParams): this;
   nonempty(params?: string | core.$ZodCheckMinLengthParams): this;
@@ -1585,9 +1586,7 @@ export interface ZodObject<
   /** @ts-ignore Cast variance */
   out Shape extends core.$ZodShape = core.$ZodLooseShape,
   out Config extends core.$ZodObjectConfig = core.$strip,
-> extends _ZodType<core.$ZodObjectInternals<Shape, Config>>,
-    core.$ZodObject<Shape, Config> {
-  "~standard": ZodStandardSchemaWithJSON<this>;
+> extends ZodType<any, any, core.$ZodObjectInternals<Shape, Config>> {
   shape: Shape;
 
   keyof(): ZodEnum<util.ToEnum<keyof Shape & string>>;
@@ -1776,9 +1775,7 @@ export function looseObject<T extends core.$ZodLooseShape>(
 
 // ZodUnion
 export interface ZodUnion<out T extends readonly core.SomeType[] = readonly core.$ZodType[]>
-  extends _ZodType<core.$ZodUnionInternals<T>>,
-    core.$ZodUnion<T> {
-  "~standard": ZodStandardSchemaWithJSON<this>;
+  extends ZodType<any, any, core.$ZodUnionInternals<T>> {
   options: T;
 }
 export const ZodUnion: core.$constructor<ZodUnion> = /*@__PURE__*/ core.$constructor("ZodUnion", (inst, def) => {
@@ -1801,9 +1798,7 @@ export function union<const T extends readonly core.SomeType[]>(
 
 // ZodXor
 export interface ZodXor<T extends readonly core.SomeType[] = readonly core.$ZodType[]>
-  extends _ZodType<core.$ZodXorInternals<T>>,
-    core.$ZodXor<T> {
-  "~standard": ZodStandardSchemaWithJSON<this>;
+  extends ZodType<any, any, core.$ZodXorInternals<T>> {
   options: T;
 }
 export const ZodXor: core.$constructor<ZodXor> = /*@__PURE__*/ core.$constructor("ZodXor", (inst, def) => {
@@ -1832,9 +1827,7 @@ export function xor<const T extends readonly core.SomeType[]>(
 export interface ZodDiscriminatedUnion<
   Options extends readonly core.SomeType[] = readonly core.$ZodType[],
   Disc extends string = string,
-> extends ZodUnion<Options>,
-    core.$ZodDiscriminatedUnion<Options, Disc> {
-  "~standard": ZodStandardSchemaWithJSON<this>;
+> extends ZodUnion<Options> {
   _zod: core.$ZodDiscriminatedUnionInternals<Options, Disc>;
   def: core.$ZodDiscriminatedUnionDef<Options, Disc>;
 }
@@ -1867,10 +1860,7 @@ export function discriminatedUnion<
 export interface ZodIntersection<
   out A extends core.SomeType = core.$ZodType,
   out B extends core.SomeType = core.$ZodType,
-> extends _ZodType<core.$ZodIntersectionInternals<A, B>>,
-    core.$ZodIntersection<A, B> {
-  "~standard": ZodStandardSchemaWithJSON<this>;
-}
+> extends ZodType<any, any, core.$ZodIntersectionInternals<A, B>> {}
 export const ZodIntersection: core.$constructor<ZodIntersection> = /*@__PURE__*/ core.$constructor(
   "ZodIntersection",
   (inst, def) => {
@@ -1895,9 +1885,7 @@ export function intersection<T extends core.SomeType, U extends core.SomeType>(
 export interface ZodTuple<
   T extends util.TupleItems = readonly core.$ZodType[],
   Rest extends core.SomeType | null = core.$ZodType | null,
-> extends _ZodType<core.$ZodTupleInternals<T, Rest>>,
-    core.$ZodTuple<T, Rest> {
-  "~standard": ZodStandardSchemaWithJSON<this>;
+> extends ZodType<any, any, core.$ZodTupleInternals<T, Rest>> {
   rest<Rest extends core.SomeType = core.$ZodType>(rest: Rest): ZodTuple<T, Rest>;
   partial(): ZodTuple<{ -readonly [k in keyof T]: ZodOptional<T[k]> }, Rest>;
 }
@@ -1958,9 +1946,7 @@ export function tuple(
 export interface ZodRecord<
   Key extends core.$ZodRecordKey = core.$ZodRecordKey,
   Value extends core.SomeType = core.$ZodType,
-> extends _ZodType<core.$ZodRecordInternals<Key, Value>>,
-    core.$ZodRecord<Key, Value> {
-  "~standard": ZodStandardSchemaWithJSON<this>;
+> extends ZodType<any, any, core.$ZodRecordInternals<Key, Value>> {
   keyType: Key;
   valueType: Value;
 }
@@ -2026,9 +2012,7 @@ export function looseRecord<Key extends core.$ZodRecordKey, Value extends core.S
 
 // ZodMap
 export interface ZodMap<Key extends core.SomeType = core.$ZodType, Value extends core.SomeType = core.$ZodType>
-  extends _ZodType<core.$ZodMapInternals<Key, Value>>,
-    core.$ZodMap<Key, Value> {
-  "~standard": ZodStandardSchemaWithJSON<this>;
+  extends ZodType<any, any, core.$ZodMapInternals<Key, Value>> {
   keyType: Key;
   valueType: Value;
   min(minSize: number, params?: string | core.$ZodCheckMinSizeParams): this;
@@ -2063,10 +2047,7 @@ export function map<Key extends core.SomeType, Value extends core.SomeType>(
 }
 
 // ZodSet
-export interface ZodSet<T extends core.SomeType = core.$ZodType>
-  extends _ZodType<core.$ZodSetInternals<T>>,
-    core.$ZodSet<T> {
-  "~standard": ZodStandardSchemaWithJSON<this>;
+export interface ZodSet<T extends core.SomeType = core.$ZodType> extends ZodType<any, any, core.$ZodSetInternals<T>> {
   min(minSize: number, params?: string | core.$ZodCheckMinSizeParams): this;
   nonempty(params?: string | core.$ZodCheckMinSizeParams): this;
   max(maxSize: number, params?: string | core.$ZodCheckMaxSizeParams): this;
@@ -2099,9 +2080,7 @@ export function set<Value extends core.SomeType>(
 export interface ZodEnum<
   /** @ts-ignore Cast variance */
   out T extends util.EnumLike = util.EnumLike,
-> extends _ZodType<core.$ZodEnumInternals<T>>,
-    core.$ZodEnum<T> {
-  "~standard": ZodStandardSchemaWithJSON<this>;
+> extends ZodType<any, any, core.$ZodEnumInternals<T>> {
   enum: T;
   options: Array<T[keyof T]>;
 
@@ -2191,9 +2170,7 @@ export function nativeEnum<T extends util.EnumLike>(entries: T, params?: string 
 
 // ZodLiteral
 export interface ZodLiteral<T extends util.Literal = util.Literal>
-  extends _ZodType<core.$ZodLiteralInternals<T>>,
-    core.$ZodLiteral<T> {
-  "~standard": ZodStandardSchemaWithJSON<this>;
+  extends ZodType<any, any, core.$ZodLiteralInternals<T>> {
   values: Set<T>;
   /** @legacy Use `.values` instead. Accessing this property will throw an error if the literal accepts multiple values. */
   value: T;
@@ -2230,8 +2207,7 @@ export function literal(value: any, params: any) {
 }
 
 // ZodFile
-export interface ZodFile extends _ZodType<core.$ZodFileInternals>, core.$ZodFile {
-  "~standard": ZodStandardSchemaWithJSON<this>;
+export interface ZodFile extends ZodType<any, any, core.$ZodFileInternals> {
   min(size: number, params?: string | core.$ZodCheckMinSizeParams): this;
   max(size: number, params?: string | core.$ZodCheckMaxSizeParams): this;
   mime(types: util.MimeTypes | Array<util.MimeTypes>, params?: string | core.$ZodCheckMimeTypeParams): this;
@@ -2252,10 +2228,7 @@ export function file(params?: string | core.$ZodFileParams): ZodFile {
 
 // ZodTransform
 export interface ZodTransform<out O = unknown, out I = unknown>
-  extends _ZodType<core.$ZodTransformInternals<O, I>>,
-    core.$ZodTransform<O, I> {
-  "~standard": ZodStandardSchemaWithJSON<this>;
-}
+  extends ZodType<any, any, core.$ZodTransformInternals<O, I>> {}
 export const ZodTransform: core.$constructor<ZodTransform> = /*@__PURE__*/ core.$constructor(
   "ZodTransform",
   (inst, def) => {
@@ -2312,9 +2285,7 @@ export function transform<I = unknown, O = I>(
 
 // ZodOptional
 export interface ZodOptional<out T extends core.SomeType = core.$ZodType>
-  extends _ZodType<core.$ZodOptionalInternals<T>>,
-    core.$ZodOptional<T> {
-  "~standard": ZodStandardSchemaWithJSON<this>;
+  extends ZodType<any, any, core.$ZodOptionalInternals<T>> {
   unwrap(): T;
 }
 export const ZodOptional: core.$constructor<ZodOptional> = /*@__PURE__*/ core.$constructor(
@@ -2337,9 +2308,7 @@ export function optional<T extends core.SomeType>(innerType: T): ZodOptional<T> 
 
 // ZodExactOptional
 export interface ZodExactOptional<out T extends core.SomeType = core.$ZodType>
-  extends _ZodType<core.$ZodExactOptionalInternals<T>>,
-    core.$ZodExactOptional<T> {
-  "~standard": ZodStandardSchemaWithJSON<this>;
+  extends ZodType<any, any, core.$ZodExactOptionalInternals<T>> {
   unwrap(): T;
 }
 export const ZodExactOptional: core.$constructor<ZodExactOptional> = /*@__PURE__*/ core.$constructor(
@@ -2362,9 +2331,7 @@ export function exactOptional<T extends core.SomeType>(innerType: T): ZodExactOp
 
 // ZodNullable
 export interface ZodNullable<out T extends core.SomeType = core.$ZodType>
-  extends _ZodType<core.$ZodNullableInternals<T>>,
-    core.$ZodNullable<T> {
-  "~standard": ZodStandardSchemaWithJSON<this>;
+  extends ZodType<any, any, core.$ZodNullableInternals<T>> {
   unwrap(): T;
 }
 export const ZodNullable: core.$constructor<ZodNullable> = /*@__PURE__*/ core.$constructor(
@@ -2392,9 +2359,7 @@ export function nullish<T extends core.SomeType>(innerType: T): ZodOptional<ZodN
 
 // ZodDefault
 export interface ZodDefault<out T extends core.SomeType = core.$ZodType>
-  extends _ZodType<core.$ZodDefaultInternals<T>>,
-    core.$ZodDefault<T> {
-  "~standard": ZodStandardSchemaWithJSON<this>;
+  extends ZodType<any, any, core.$ZodDefaultInternals<T>> {
   unwrap(): T;
   /** @deprecated Use `.unwrap()` instead. */
   removeDefault(): T;
@@ -2423,9 +2388,7 @@ export function _default<T extends core.SomeType>(
 
 // ZodPrefault
 export interface ZodPrefault<out T extends core.SomeType = core.$ZodType>
-  extends _ZodType<core.$ZodPrefaultInternals<T>>,
-    core.$ZodPrefault<T> {
-  "~standard": ZodStandardSchemaWithJSON<this>;
+  extends ZodType<any, any, core.$ZodPrefaultInternals<T>> {
   unwrap(): T;
 }
 export const ZodPrefault: core.$constructor<ZodPrefault> = /*@__PURE__*/ core.$constructor(
@@ -2453,9 +2416,7 @@ export function prefault<T extends core.SomeType>(
 
 // ZodNonOptional
 export interface ZodNonOptional<out T extends core.SomeType = core.$ZodType>
-  extends _ZodType<core.$ZodNonOptionalInternals<T>>,
-    core.$ZodNonOptional<T> {
-  "~standard": ZodStandardSchemaWithJSON<this>;
+  extends ZodType<any, any, core.$ZodNonOptionalInternals<T>> {
   unwrap(): T;
 }
 export const ZodNonOptional: core.$constructor<ZodNonOptional> = /*@__PURE__*/ core.$constructor(
@@ -2482,9 +2443,7 @@ export function nonoptional<T extends core.SomeType>(
 
 // ZodSuccess
 export interface ZodSuccess<T extends core.SomeType = core.$ZodType>
-  extends _ZodType<core.$ZodSuccessInternals<T>>,
-    core.$ZodSuccess<T> {
-  "~standard": ZodStandardSchemaWithJSON<this>;
+  extends ZodType<any, any, core.$ZodSuccessInternals<T>> {
   unwrap(): T;
 }
 export const ZodSuccess: core.$constructor<ZodSuccess> = /*@__PURE__*/ core.$constructor("ZodSuccess", (inst, def) => {
@@ -2504,9 +2463,7 @@ export function success<T extends core.SomeType>(innerType: T): ZodSuccess<T> {
 
 // ZodCatch
 export interface ZodCatch<out T extends core.SomeType = core.$ZodType>
-  extends _ZodType<core.$ZodCatchInternals<T>>,
-    core.$ZodCatch<T> {
-  "~standard": ZodStandardSchemaWithJSON<this>;
+  extends ZodType<any, any, core.$ZodCatchInternals<T>> {
   unwrap(): T;
   /** @deprecated Use `.unwrap()` instead. */
   removeCatch(): T;
@@ -2535,9 +2492,7 @@ function _catch<T extends core.SomeType>(
 export { _catch as catch };
 
 // ZodNaN
-export interface ZodNaN extends _ZodType<core.$ZodNaNInternals>, core.$ZodNaN {
-  "~standard": ZodStandardSchemaWithJSON<this>;
-}
+export interface ZodNaN extends ZodType<any, any, core.$ZodNaNInternals> {}
 export const ZodNaN: core.$constructor<ZodNaN> = /*@__PURE__*/ core.$constructor("ZodNaN", (inst, def) => {
   core.$ZodNaN.init(inst, def);
   ZodType.init(inst, def);
@@ -2550,9 +2505,7 @@ export function nan(params?: string | core.$ZodNaNParams): ZodNaN {
 
 // ZodPipe
 export interface ZodPipe<out A extends core.SomeType = core.$ZodType, out B extends core.SomeType = core.$ZodType>
-  extends _ZodType<core.$ZodPipeInternals<A, B>>,
-    core.$ZodPipe<A, B> {
-  "~standard": ZodStandardSchemaWithJSON<this>;
+  extends ZodType<any, any, core.$ZodPipeInternals<A, B>> {
   in: A;
   out: B;
 }
@@ -2580,9 +2533,7 @@ export function pipe(in_: core.SomeType, out: core.SomeType) {
 
 // ZodCodec
 export interface ZodCodec<A extends core.SomeType = core.$ZodType, B extends core.SomeType = core.$ZodType>
-  extends ZodPipe<A, B>,
-    core.$ZodCodec<A, B> {
-  "~standard": ZodStandardSchemaWithJSON<this>;
+  extends ZodPipe<A, B> {
   _zod: core.$ZodCodecInternals<A, B>;
   def: core.$ZodCodecDef<A, B>;
 }
@@ -2621,9 +2572,7 @@ export function invertCodec<A extends core.SomeType, B extends core.SomeType>(co
 
 // ZodPreprocess
 export interface ZodPreprocess<B extends core.SomeType = core.$ZodType, I = unknown>
-  extends ZodPipe<core.$ZodTransform<unknown, I>, B>,
-    core.$ZodPreprocess<B, I> {
-  "~standard": ZodStandardSchemaWithJSON<this>;
+  extends ZodPipe<core.$ZodTransform<unknown, I>, B> {
   _zod: core.$ZodPreprocessInternals<B, I>;
   def: core.$ZodPreprocessDef<B, I>;
 }
@@ -2637,9 +2586,7 @@ export const ZodPreprocess: core.$constructor<ZodPreprocess> = /*@__PURE__*/ cor
 
 // ZodReadonly
 export interface ZodReadonly<out T extends core.SomeType = core.$ZodType>
-  extends _ZodType<core.$ZodReadonlyInternals<T>>,
-    core.$ZodReadonly<T> {
-  "~standard": ZodStandardSchemaWithJSON<this>;
+  extends ZodType<any, any, core.$ZodReadonlyInternals<T>> {
   unwrap(): T;
 }
 export const ZodReadonly: core.$constructor<ZodReadonly> = /*@__PURE__*/ core.$constructor(
@@ -2662,10 +2609,7 @@ export function readonly<T extends core.SomeType>(innerType: T): ZodReadonly<T> 
 
 // ZodTemplateLiteral
 export interface ZodTemplateLiteral<Template extends string = string>
-  extends _ZodType<core.$ZodTemplateLiteralInternals<Template>>,
-    core.$ZodTemplateLiteral<Template> {
-  "~standard": ZodStandardSchemaWithJSON<this>;
-}
+  extends ZodType<any, any, core.$ZodTemplateLiteralInternals<Template>> {}
 export const ZodTemplateLiteral: core.$constructor<ZodTemplateLiteral> = /*@__PURE__*/ core.$constructor(
   "ZodTemplateLiteral",
   (inst, def) => {
@@ -2687,10 +2631,7 @@ export function templateLiteral<const Parts extends core.$ZodTemplateLiteralPart
 }
 
 // ZodLazy
-export interface ZodLazy<T extends core.SomeType = core.$ZodType>
-  extends _ZodType<core.$ZodLazyInternals<T>>,
-    core.$ZodLazy<T> {
-  "~standard": ZodStandardSchemaWithJSON<this>;
+export interface ZodLazy<T extends core.SomeType = core.$ZodType> extends ZodType<any, any, core.$ZodLazyInternals<T>> {
   unwrap(): T;
 }
 export const ZodLazy: core.$constructor<ZodLazy> = /*@__PURE__*/ core.$constructor("ZodLazy", (inst, def) => {
@@ -2710,9 +2651,7 @@ export function lazy<T extends core.SomeType>(getter: () => T): ZodLazy<T> {
 
 // ZodPromise
 export interface ZodPromise<T extends core.SomeType = core.$ZodType>
-  extends _ZodType<core.$ZodPromiseInternals<T>>,
-    core.$ZodPromise<T> {
-  "~standard": ZodStandardSchemaWithJSON<this>;
+  extends ZodType<any, any, core.$ZodPromiseInternals<T>> {
   unwrap(): T;
 }
 export const ZodPromise: core.$constructor<ZodPromise> = /*@__PURE__*/ core.$constructor("ZodPromise", (inst, def) => {
@@ -2734,7 +2673,7 @@ export function promise<T extends core.SomeType>(innerType: T): ZodPromise<T> {
 export interface ZodFunction<
   Args extends core.$ZodFunctionIn = core.$ZodFunctionIn,
   Returns extends core.$ZodFunctionOut = core.$ZodFunctionOut,
-> extends _ZodType<core.$ZodFunctionInternals<Args, Returns>>,
+> extends ZodType<any, any, core.$ZodFunctionInternals<Args, Returns>>,
     core.$ZodFunction<Args, Returns> {
   "~standard": ZodStandardSchemaWithJSON<this>;
   _def: core.$ZodFunctionDef<Args, Returns>;
@@ -2798,11 +2737,7 @@ export function _function(params?: {
 export { _function as function };
 
 // ZodCustom
-export interface ZodCustom<O = unknown, I = unknown>
-  extends _ZodType<core.$ZodCustomInternals<O, I>>,
-    core.$ZodCustom<O, I> {
-  "~standard": ZodStandardSchemaWithJSON<this>;
-}
+export interface ZodCustom<O = unknown, I = unknown> extends ZodType<any, any, core.$ZodCustomInternals<O, I>> {}
 export const ZodCustom: core.$constructor<ZodCustom> = /*@__PURE__*/ core.$constructor("ZodCustom", (inst, def) => {
   core.$ZodCustom.init(inst, def);
   ZodType.init(inst, def);

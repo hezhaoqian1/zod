@@ -2397,9 +2397,9 @@ export const $ZodObjectJIT: core.$constructor<$ZodObject> = /*@__PURE__*/ core.$
 //////////                    ///////////
 /////////////////////////////////////////
 /////////////////////////////////////////
-// use generic to distribute union types
-export type $InferUnionOutput<T extends SomeType> = T extends any ? core.output<T> : never;
-export type $InferUnionInput<T extends SomeType> = T extends any ? core.input<T> : never;
+// core.output/core.input already distribute over unions
+export type $InferUnionOutput<T extends SomeType> = core.output<T>;
+export type $InferUnionInput<T extends SomeType> = core.input<T>;
 export interface $ZodUnionDef<Options extends readonly SomeType[] = readonly $ZodType[]> extends $ZodTypeDef {
   type: "union";
   options: Options;

@@ -496,7 +496,157 @@ type _PR5dLocks = [
   Expect<Equal<z.output<typeof PipeGenericResult>, number>>,
 ];
 
-function retainLocks(_locks?: [_EcosystemLocks, _PR5dLocks]): boolean {
+// core interface infer extraction, backcompat base aliases, $replace, and recursive tree locks
+const _flatObj = z.object({ a: z.string(), b: z.number().optional() });
+const _flatArr = z.array(z.string());
+const _flatUni = z.union([z.string(), z.number()]);
+const _flatXor = z.xor([z.string(), z.number()]);
+const _flatDu = z.discriminatedUnion("k", [z.object({ k: z.literal("a") }), z.object({ k: z.literal("b") })]);
+const _flatInter = z.intersection(z.object({ a: z.string() }), z.object({ b: z.number() }));
+const _flatTup = z.tuple([z.string(), z.number()], z.boolean());
+const _flatRec = z.record(z.string(), z.number());
+const _flatMap = z.map(z.string(), z.number());
+const _flatSet = z.set(z.string());
+const _flatEnm = z.enum(["a", "b"]);
+const _flatLit = z.literal("x");
+const _flatOpt = z.string().optional();
+const _flatEopt = z.exactOptional(z.string());
+const _flatNul = z.string().nullable();
+const _flatDef = z.string().default("x");
+const _flatPre = z.string().prefault("x");
+const _flatNonopt = _flatOpt.nonoptional();
+const _flatCat = z.string().catch("x");
+const _flatPipe = z.string().pipe(z.string());
+const _flatCod = z.codec(z.string(), z.number(), { decode: Number, encode: String });
+const _flatPpr = z.preprocess((v) => String(v), z.string());
+const _flatRo = z.object({ a: z.string() }).readonly();
+const _flatTpl = z.templateLiteral(["a_", z.number()]);
+const _flatLzy = z.lazy(() => z.string());
+const _flatPrm = z.promise(z.string());
+const _flatTx = z.transform((x: string) => x.length);
+const _flatCst = z.custom<Date>((v) => v instanceof Date);
+const _flatMiniObj = zm.object({ a: zm.string() });
+const _flatMiniArr = zm.array(zm.string());
+const _flatMiniOpt = zm.optional(zm.string());
+const _flatMiniCod = zm.codec(zm.string(), zm.number(), { decode: Number, encode: String });
+const _flatObjNarrowed = _flatObj.refine((v): v is { a: "ok"; b?: number | undefined } => v.a === "ok");
+const _flatRecursiveTree = z.object({
+  id: z.string(),
+  get children() {
+    return z.array(_flatRecursiveTree).optional();
+  },
+});
+
+function _checkFlatBaseBackcompat(): void {
+  const _a1: z.core.$ZodObject = _flatObj;
+  const _a2: z.core.$ZodArray = _flatArr;
+  const _a3: z.core.$ZodUnion = _flatUni;
+  const _a4: z.core.$ZodDiscriminatedUnion = _flatDu;
+  const _a5: z.core.$ZodPipe = _flatPipe;
+  const _a6: z.core.$ZodCodec = _flatCod;
+  const _a7: z.core.$ZodPreprocess = _flatPpr;
+  const _b1: z._ZodType = _flatObj;
+  const _b2: z._ZodBoolean = z.boolean();
+  const _b3: zm._ZodMiniString = zm.string();
+  const _b4: zm._ZodMiniString = zm.email();
+  void [_a1, _a2, _a3, _a4, _a5, _a6, _a7, _b1, _b2, _b3, _b4, _flatRecursiveTree];
+}
+
+type _ReplaceMetaShape = {
+  out: z.core.$output;
+  inp: z.core.$input;
+  arr: z.core.$output[];
+  fn: (x: z.core.$input) => z.core.$output;
+  nested: { s: string; u: unknown; n: number | undefined };
+};
+
+type _CoreInferAndFlatLocks = [
+  Expect<
+    Equal<
+      typeof _flatObj extends z.core.$ZodObject<infer S, infer C> ? [S, C] : never,
+      [(typeof _flatObj)["shape"], z.core.$strip]
+    >
+  >,
+  Expect<Equal<typeof _flatArr extends z.core.$ZodArray<infer T> ? T : never, z.ZodString>>,
+  Expect<Equal<typeof _flatUni extends z.core.$ZodUnion<infer T> ? T : never, readonly [z.ZodString, z.ZodNumber]>>,
+  Expect<Equal<typeof _flatXor extends z.core.$ZodXor<infer T> ? T : never, readonly [z.ZodString, z.ZodNumber]>>,
+  Expect<Equal<typeof _flatDu extends z.core.$ZodDiscriminatedUnion<infer _O, infer D> ? D : never, "k">>,
+  Expect<
+    Equal<
+      typeof _flatInter extends z.core.$ZodIntersection<infer A, infer B> ? [z.output<A>, z.output<B>] : never,
+      [{ a: string }, { b: number }]
+    >
+  >,
+  Expect<Equal<typeof _flatTup extends z.core.$ZodTuple<infer _T, infer R> ? R : never, z.ZodBoolean>>,
+  Expect<
+    Equal<typeof _flatRec extends z.core.$ZodRecord<infer K, infer V> ? [K, V] : never, [z.ZodString, z.ZodNumber]>
+  >,
+  Expect<Equal<typeof _flatMap extends z.core.$ZodMap<infer K, infer V> ? [K, V] : never, [z.ZodString, z.ZodNumber]>>,
+  Expect<Equal<typeof _flatSet extends z.core.$ZodSet<infer T> ? T : never, z.ZodString>>,
+  Expect<Equal<typeof _flatEnm extends z.core.$ZodEnum<infer T> ? T : never, { a: "a"; b: "b" }>>,
+  Expect<Equal<typeof _flatLit extends z.core.$ZodLiteral<infer T> ? T : never, "x">>,
+  Expect<Equal<typeof _flatOpt extends z.core.$ZodOptional<infer T> ? T : never, z.ZodString>>,
+  Expect<Equal<typeof _flatEopt extends z.core.$ZodExactOptional<infer T> ? T : never, z.ZodString>>,
+  Expect<Equal<typeof _flatNul extends z.core.$ZodNullable<infer T> ? T : never, z.ZodString>>,
+  Expect<Equal<typeof _flatDef extends z.core.$ZodDefault<infer T> ? T : never, z.ZodString>>,
+  Expect<Equal<typeof _flatPre extends z.core.$ZodPrefault<infer T> ? T : never, z.ZodString>>,
+  Expect<Equal<typeof _flatNonopt extends z.core.$ZodNonOptional<infer T> ? T : never, typeof _flatOpt>>,
+  Expect<Equal<typeof _flatCat extends z.core.$ZodCatch<infer T> ? T : never, z.ZodString>>,
+  Expect<
+    Equal<typeof _flatPipe extends z.core.$ZodPipe<infer A, infer B> ? [A, B] : never, [z.ZodString, z.ZodString]>
+  >,
+  Expect<
+    Equal<typeof _flatCod extends z.core.$ZodCodec<infer A, infer B> ? [A, B] : never, [z.ZodString, z.ZodNumber]>
+  >,
+  Expect<
+    Equal<typeof _flatPpr extends z.core.$ZodPreprocess<infer B, infer I> ? [B, I] : never, [z.ZodString, unknown]>
+  >,
+  Expect<
+    Equal<
+      typeof _flatRo extends z.core.$ZodReadonly<infer T> ? T : never,
+      z.ZodObject<{ a: z.ZodString }, z.core.$strip>
+    >
+  >,
+  Expect<Equal<typeof _flatTpl extends z.core.$ZodTemplateLiteral<infer T> ? T : never, `a_${number}`>>,
+  Expect<Equal<typeof _flatLzy extends z.core.$ZodLazy<infer T> ? T : never, z.ZodString>>,
+  Expect<Equal<typeof _flatPrm extends z.core.$ZodPromise<infer T> ? T : never, z.ZodString>>,
+  Expect<Equal<typeof _flatTx extends z.core.$ZodTransform<infer O, infer I> ? [O, I] : never, [number, string]>>,
+  Expect<Equal<typeof _flatCst extends z.core.$ZodCustom<infer O, infer I> ? [O, I] : never, [Date, Date]>>,
+  Expect<
+    Equal<
+      typeof _flatMiniObj extends z.core.$ZodObject<infer S, infer C> ? [S, C] : never,
+      [(typeof _flatMiniObj)["shape"], z.core.$strip]
+    >
+  >,
+  Expect<Equal<typeof _flatMiniArr extends z.core.$ZodArray<infer T> ? T : never, zm.ZodMiniString<string>>>,
+  Expect<Equal<typeof _flatMiniOpt extends z.core.$ZodOptional<infer T> ? T : never, zm.ZodMiniString<string>>>,
+  Expect<
+    Equal<
+      typeof _flatMiniCod extends z.core.$ZodCodec<infer A, infer B> ? [A, B] : never,
+      [zm.ZodMiniString<string>, zm.ZodMiniNumber<number>]
+    >
+  >,
+  Expect<
+    Equal<
+      z.core.$replace<_ReplaceMetaShape, typeof _flatCod>,
+      {
+        out: number;
+        inp: string;
+        arr: number[];
+        fn: (x: string) => number;
+        nested: { s: string; u: unknown; n: number | undefined };
+      }
+    >
+  >,
+  Expect<Equal<z.core.$replace<any, typeof _flatCod>, any>>,
+  Expect<Equal<z.core.$replace<never, typeof _flatCod>, never>>,
+  Expect<Equal<ReturnType<(typeof RefinedUnion)["parse"]>, string>>,
+  Expect<Equal<(typeof _flatObjNarrowed)["shape"], (typeof _flatObj)["shape"]>>,
+  Expect<Equal<ReturnType<(typeof _flatObjNarrowed)["parse"]>["a"], "ok">>,
+];
+
+function retainLocks(_locks?: [_EcosystemLocks, _PR5dLocks, _CoreInferAndFlatLocks]): boolean {
+  void _checkFlatBaseBackcompat;
   return _locks === undefined;
 }
 
