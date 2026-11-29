@@ -2428,10 +2428,18 @@ export interface $ZodUnion<T extends readonly SomeType[] = readonly $ZodType[]>
   _zod: $ZodUnionInternals<T>;
 }
 
+// attach no-op rejection handlers to discarded pending branch promises
+function silenceAsync(results: util.MaybeAsync<ParsePayload>[]) {
+  for (const r of results) {
+    if (r instanceof Promise) r.catch(() => {});
+  }
+}
+
 function handleUnionResults(results: ParsePayload[], final: ParsePayload, inst: $ZodUnion, ctx?: ParseContext) {
   for (const result of results) {
     if (result.issues.length === 0) {
       final.value = result.value;
+      if (result.memo) final.memo = true;
       return final;
     }
   }
@@ -2442,8 +2450,12 @@ function handleUnionResults(results: ParsePayload[], final: ParsePayload, inst: 
     matched = results.filter((r) => !r.aborted && r.issues.every((iss) => iss.continue !== undefined));
   }
   if (matched.length === 1) {
-    final.value = matched[0].value;
-    return matched[0];
+    const m = matched[0]!;
+    if (!final.issues.length) return m;
+    final.value = m.value;
+    if (m.memo) final.memo = true;
+    for (const iss of m.issues) final.issues.push(iss);
+    return final;
   }
 
   return pushUnionIssues(results, final, inst, ctx);
@@ -2586,21 +2598,33 @@ export const $ZodUnion: core.$constructor<$ZodUnion> = /*@__PURE__*/ core.$const
     let async = false;
 
     const results: util.MaybeAsync<ParsePayload>[] = [];
-    for (const option of def.options) {
-      const result = option._zod.run(
-        {
-          value: payload.value,
-          issues: [],
-        },
-        ctx
-      );
-      if (result instanceof Promise) {
-        results.push(result);
-        async = true;
-      } else {
-        if (result.issues.length === 0) return result;
-        results.push(result);
+    try {
+      for (const option of def.options) {
+        const result = option._zod.run(
+          {
+            value: payload.value,
+            issues: [],
+          },
+          ctx
+        );
+        if (result instanceof Promise) {
+          results.push(result);
+          async = true;
+        } else if (result.issues.length === 0) {
+          if (!async) {
+            payload.value = result.value;
+            if (result.memo) payload.memo = true;
+            return payload;
+          }
+          results.push(result);
+          break;
+        } else {
+          results.push(result);
+        }
       }
+    } catch (err) {
+      if (async) silenceAsync(results);
+      throw err;
     }
 
     if (!async) return handleUnionResults(results as ParsePayload[], payload, inst, ctx);
@@ -2622,7 +2646,9 @@ function handleExclusiveUnionResults(
   }
 
   if (matches.length === 1) {
-    final.value = results[matches[0]].value;
+    const winner = results[matches[0]!]!;
+    final.value = winner.value;
+    if (winner.memo) final.memo = true;
     return final;
   }
 
@@ -2665,20 +2691,25 @@ export const $ZodXor: core.$constructor<$ZodXor> = /*@__PURE__*/ core.$construct
     let async = false;
 
     const results: util.MaybeAsync<ParsePayload>[] = [];
-    for (const option of def.options) {
-      const result = option._zod.run(
-        {
-          value: payload.value,
-          issues: [],
-        },
-        ctx
-      );
-      if (result instanceof Promise) {
-        results.push(result);
-        async = true;
-      } else {
-        results.push(result);
+    try {
+      for (const option of def.options) {
+        const result = option._zod.run(
+          {
+            value: payload.value,
+            issues: [],
+          },
+          ctx
+        );
+        if (result instanceof Promise) {
+          results.push(result);
+          async = true;
+        } else {
+          results.push(result);
+        }
       }
+    } catch (err) {
+      if (async) silenceAsync(results);
+      throw err;
     }
 
     if (!async) return handleExclusiveUnionResults(results as ParsePayload[], payload, inst, ctx);

@@ -437,3 +437,79 @@ test("union handles 150k shared issues without stack overflow and buckets distin
   // previously ~1,500-1,900ms quadratic; linear bucketing finishes in well under 500ms even under load
   expect(elapsed).toBeLessThan(500);
 });
+
+test("union and xor preserve async branch precedence, silence discarded rejections, and retain upstream pipe issues", async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    // earlier async branch takes precedence over later sync match
+    const asyncFirst = z.union([
+      z.string().transform(async (s) => `first:${s}`),
+      z.string().transform((s) => `second:${s}`),
+    ]);
+    expect(await asyncFirst.parseAsync("x")).toBe("first:x");
+
+    // failing earlier async branch falls through to sync match without invoking branches after the sync match
+    let thirdRan = false;
+    const asyncFallback = z.union([
+      z.string().refine(async () => false),
+      z.string().transform((s) => `second:${s}`),
+      z.any().transform(() => {
+        thirdRan = true;
+        return "third";
+      }),
+    ]);
+    expect(await asyncFallback.parseAsync("x")).toBe("second:x");
+    expect(thirdRan).toBe(false);
+
+    // rejecting earlier async branch rejects cleanly instead of leaking unhandledRejection while later sync branch matches
+    const asyncRejectFirst = z.union([
+      z.string().refine(async () => {
+        throw new Error("b0");
+      }),
+      z.string(),
+    ]);
+    await expect(asyncRejectFirst.parseAsync("x")).rejects.toThrow("b0");
+
+    // sync throw in a later branch silences already-started pending rejections in both union and xor
+    const syncThrowAfterAsync = [
+      z.string().refine(async () => {
+        throw new Error("pending");
+      }),
+      z.string().refine(() => {
+        throw new Error("sync boom");
+      }),
+    ] as const;
+    await expect(z.union(syncThrowAfterAsync).parseAsync("x")).rejects.toThrow("sync boom");
+    await expect(z.xor(syncThrowAfterAsync).parseAsync("x")).rejects.toThrow("sync boom");
+
+    // strictObject().pipe(union) preserves unrecognized_keys on both matching and single-matched-issue paths
+    const pipedMatch = z
+      .strictObject({ a: z.string() })
+      .pipe(z.union([z.object({ a: z.string() }), z.object({ a: z.literal("alt") })]));
+    expect(pipedMatch.safeParse({ a: "ok" })).toEqual({ success: true, data: { a: "ok" } });
+    for (const res of [
+      pipedMatch.safeParse({ a: "ok", extra: 1 }),
+      await pipedMatch.safeParseAsync({ a: "ok", extra: 1 }),
+      z.compile(pipedMatch).safeParse({ a: "ok", extra: 1 }),
+    ]) {
+      expect(res.success).toBe(false);
+      if (!res.success) expect(res.error.issues.map((i) => i.code)).toEqual(["unrecognized_keys"]);
+    }
+
+    const pipedSingleIssue = z
+      .strictObject({ a: z.string() })
+      .pipe(z.union([z.object({ a: z.string().min(5) }), z.object({ a: z.literal("alt") })]));
+    const singleRes = pipedSingleIssue.safeParse({ a: "ok", extra: 1 });
+    expect(singleRes.success).toBe(false);
+    if (!singleRes.success) {
+      expect(singleRes.error.issues.map((i) => i.code)).toEqual(["unrecognized_keys", "too_small"]);
+    }
+
+    await new Promise((r) => setTimeout(r, 0));
+    expect(unhandled).toEqual([]);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+});
