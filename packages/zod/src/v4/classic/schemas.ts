@@ -1,10 +1,10 @@
-import type { $ZodBigIntFormats } from "../core/checks.js";
+import type { $ZodBigIntFormats, $ZodNumberFormats } from "../core/checks.js";
 import * as core from "../core/index.js";
-import { util, type $ZodNumberFormats } from "../core/index.js";
 import * as processors from "../core/json-schema-processors.js";
 import * as regexes from "../core/regexes.js";
 import type { StandardSchemaWithJSONProps } from "../core/standard-schema.js";
 import { createStandardJSONSchemaMethod, createToJSONSchemaMethod } from "../core/to-json-schema.js";
+import * as util from "../core/util.js";
 import en from "../locales/en.js";
 
 import * as checks from "./checks.js";
@@ -2480,7 +2480,7 @@ function _catch<T extends core.SomeType>(
   return new ZodCatch({
     type: "catch",
     innerType: innerType as any as core.$ZodType,
-    catchValue: (typeof catchValue === "function" ? catchValue : core.util.constantCatch(catchValue)) as (
+    catchValue: (typeof catchValue === "function" ? catchValue : util.constantCatch(catchValue)) as (
       ctx: core.$ZodCatchCtx
     ) => core.output<T>,
   }) as any;
