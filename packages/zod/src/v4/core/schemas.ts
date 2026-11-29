@@ -240,7 +240,8 @@ export const $ZodType: core.$constructor<$ZodType> = /*@__PURE__*/ core.$constru
             continue;
           }
           const currLen = payload.issues.length;
-          const _ = ch._zod.check(payload as any);
+          const runCheck = (ch._zod as any)._run;
+          const _ = runCheck ? runCheck(payload, ctx) : ch._zod.check(payload as any);
 
           if (_ instanceof Promise) {
             if (ctx?.async === false) util.throwAsync(_);
@@ -331,6 +332,7 @@ export function standardProps(inst: $ZodType): StandardSchemaV1.Props<any, any> 
       try {
         const r = inst._zod.run({ value, issues: [] }, ctx);
         if (!(r instanceof Promise)) return toStandardResult(r, ctx);
+        r.catch(() => {});
       } catch (_) {}
       // async function so a synchronously throwing check rejects instead of escaping validate
       return validateAsync(inst, value);
@@ -3468,6 +3470,11 @@ export interface $ZodRecord<Key extends $ZodRecordKey = $ZodRecordKey, Value ext
   _zod: $ZodRecordInternals<Key, Value>;
 }
 
+function throwAsyncKey(p: Promise<unknown>): never {
+  p.catch(() => {});
+  throw new Error("Async schemas not supported in object keys currently");
+}
+
 export const $ZodRecord: core.$constructor<$ZodRecord> = /*@__PURE__*/ core.$constructor("$ZodRecord", (inst, def) => {
   $ZodType.init(inst, def);
   const memo = core.globalConfig.memoizer;
@@ -3502,9 +3509,7 @@ export const $ZodRecord: core.$constructor<$ZodRecord> = /*@__PURE__*/ core.$con
             // a declared __proto__ is stripped but is not an unrecognized key
             if (key === "__proto__") continue;
             const keyResult = def.keyType._zod.run({ value: key, issues: [] }, ctx);
-            if (keyResult instanceof Promise) {
-              throw new Error("Async schemas not supported in object keys currently");
-            }
+            if (keyResult instanceof Promise) throwAsyncKey(keyResult);
             if (keyResult.issues.length) {
               payload.issues.push({
                 code: "invalid_key",
@@ -3574,17 +3579,13 @@ export const $ZodRecord: core.$constructor<$ZodRecord> = /*@__PURE__*/ core.$con
         for (const key of Reflect.ownKeys(input)) {
           if (!Object.prototype.propertyIsEnumerable.call(input, key)) continue;
           let keyResult = def.keyType._zod.run({ value: key, issues: [] }, ctx);
-          if (keyResult instanceof Promise) {
-            throw new Error("Async schemas not supported in object keys currently");
-          }
+          if (keyResult instanceof Promise) throwAsyncKey(keyResult);
 
           // retry numeric strings as numbers only when the string pass failed
           const checkNumericKey = keyResult.issues.length && typeof key === "string" && regexes.number.test(key);
           if (checkNumericKey) {
             const retryResult = def.keyType._zod.run({ value: Number(key), issues: [] }, ctx);
-            if (retryResult instanceof Promise) {
-              throw new Error("Async schemas not supported in object keys currently");
-            }
+            if (retryResult instanceof Promise) throwAsyncKey(retryResult);
             if (retryResult.issues.length === 0) {
               keyResult = retryResult;
             }

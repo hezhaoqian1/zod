@@ -512,6 +512,69 @@ test("containers silence discarded pending rejections when a sibling throws sync
       await expect(run()).rejects.toThrow("sync boom");
     }
 
+    // record async keys on all 3 paths silence rejecting key/retry promises before throwing
+    const asyncKeyReject = async () => {
+      throw new Error("key boom");
+    };
+    await expect(z.record(z.string().refine(asyncKeyReject), z.string()).parseAsync({ a: "x" })).rejects.toThrow(
+      "Async schemas not supported in object keys currently"
+    );
+    await expect(z.record(z.enum(["a"]).refine(asyncKeyReject), z.string()).parseAsync({ a: "x" })).rejects.toThrow(
+      "Async schemas not supported in object keys currently"
+    );
+    await expect(z.record(z.number().refine(asyncKeyReject), z.string()).parseAsync({ "42": "x" })).rejects.toThrow(
+      "Async schemas not supported in object keys currently"
+    );
+
+    // z.properties and z.property enforce async:false on sync parse and silence discarded pending rejections on parseAsync
+    const propChecked = z.object({ a: z.any(), b: z.any() }).check(
+      z.properties({
+        a: asyncReject,
+        b: syncThrow,
+      })
+    );
+    expect(() => propChecked.parse({ a: "ok", b: "ok" })).toThrow(z.core.$ZodAsyncError);
+    await expect(propChecked.parseAsync({ a: "ok", b: "ok" })).rejects.toThrow("sync boom");
+    const propPromiseChecked = z.object({ a: z.any(), b: z.any() }).check(
+      z.properties({
+        a: z.promise(z.string()),
+        b: syncThrow,
+      })
+    );
+    expect(() => propPromiseChecked.parse({ a: Promise.reject(new Error("prom")), b: "ok" })).toThrow(
+      z.core.$ZodAsyncError
+    );
+    await expect(propPromiseChecked.parseAsync({ a: Promise.reject(new Error("prom")), b: "ok" })).rejects.toThrow(
+      "sync boom"
+    );
+    expect(() =>
+      z
+        .any()
+        .check(z.property("a", z.promise(z.string())))
+        .parse({ a: Promise.reject(new Error("prop-prom")) })
+    ).toThrow(z.core.$ZodAsyncError);
+
+    // user check callbacks receive only payload without leaking internal ctx
+    const checkArities: number[] = [];
+    z.string()
+      .check(
+        z.check((...args: unknown[]) => {
+          checkArities.push(args.length);
+        })
+      )
+      .parse("ok");
+    expect(checkArities).toEqual([1]);
+
+    // Standard Schema validate silences a rejected Promise returned despite ctx.async === false
+    const customAsync = z.string();
+    let calls = 0;
+    customAsync._zod.run = () => {
+      calls++;
+      if (calls === 1) return Promise.reject(new Error("ignored-sync"));
+      return Promise.resolve({ value: "ok", issues: [] });
+    };
+    expect(await customAsync["~standard"].validate("ok")).toEqual({ value: "ok" });
+
     await new Promise((r) => setTimeout(r, 0));
     expect(unhandled).toEqual([]);
   } finally {
