@@ -191,8 +191,8 @@ export type $ZodStandardSchema<T> = StandardSchemaV1.Props<core.input<T>, core.o
 export type SomeType = { _zod: _$ZodTypeInternals };
 
 export interface $ZodType<
-  out O = unknown,
-  out I = unknown,
+  O = unknown,
+  I = unknown,
   out Internals extends $ZodTypeInternals<O, I> = $ZodTypeInternals<O, I>,
 > {
   _zod: Internals;
@@ -3042,9 +3042,17 @@ export type $InferTupleInputType<T extends util.TupleItems, Rest extends SomeTyp
 type TupleInputTypeNoOptionals<T extends readonly any[]> = {
   -readonly [k in keyof T]: core.input<T[k]>;
 };
-type TupleInputTypeAllOptionals<T extends readonly any[]> = {
-  -readonly [k in keyof T]?: core.input<T[k]>;
-};
+type TupleInputTypeAllOptionals<T extends readonly any[], Acc extends any[] = []> = T extends readonly [
+  infer A,
+  infer B,
+  infer C,
+  infer D,
+  ...infer Rest,
+]
+  ? TupleInputTypeAllOptionals<Rest, [...Acc, core.input<A>?, core.input<B>?, core.input<C>?, core.input<D>?]>
+  : T extends readonly [infer A, ...infer Rest]
+    ? TupleInputTypeAllOptionals<Rest, [...Acc, core.input<A>?]>
+    : Acc;
 type TupleInputTail1<T extends readonly any[], Acc extends any[] = []> = T extends readonly [
   ...infer Prefix,
   infer Tail extends SomeType,
@@ -3100,9 +3108,17 @@ export type $InferTupleOutputType<T extends util.TupleItems, Rest extends SomeTy
 type TupleOutputTypeNoOptionals<T extends readonly any[]> = {
   -readonly [k in keyof T]: core.output<T[k]>;
 };
-type TupleOutputTypeAllOptionals<T extends readonly any[]> = {
-  -readonly [k in keyof T]?: core.output<T[k]>;
-};
+type TupleOutputTypeAllOptionals<T extends readonly any[], Acc extends any[] = []> = T extends readonly [
+  infer A,
+  infer B,
+  infer C,
+  infer D,
+  ...infer Rest,
+]
+  ? TupleOutputTypeAllOptionals<Rest, [...Acc, core.output<A>?, core.output<B>?, core.output<C>?, core.output<D>?]>
+  : T extends readonly [infer A, ...infer Rest]
+    ? TupleOutputTypeAllOptionals<Rest, [...Acc, core.output<A>?]>
+    : Acc;
 type TupleOutputTail1<T extends readonly any[], Acc extends any[] = []> = T extends readonly [
   ...infer Prefix,
   infer Tail extends SomeType,

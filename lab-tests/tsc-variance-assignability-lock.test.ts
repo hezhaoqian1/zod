@@ -646,6 +646,19 @@ type _CoreInferAndFlatLocks = [
   Expect<Equal<z.ZodString["spa"], z.ZodString["safeParseAsync"]>>,
   Expect<Equal<Parameters<z.ZodString["clone"]>[1], z.core.util.CloneParams | undefined>>,
   Expect<Equal<Parameters<zm.ZodMiniString["clone"]>[1], z.core.util.CloneParams | undefined>>,
+  Expect<Equal<Parameters<(typeof _flatObjNarrowed)["clone"]>[0], z.core.$ZodTypeDef | undefined>>,
+  Expect<
+    Equal<
+      z.core.$InferTupleOutputType<[a: z.ZodOptional<z.ZodString>, b: z.ZodOptional<z.ZodNumber>], null>,
+      [(string | undefined)?, (number | undefined)?]
+    >
+  >,
+  Expect<
+    Equal<
+      z.core.$InferTupleInputType<[a: z.ZodOptional<z.ZodString>, b: z.ZodOptional<z.ZodNumber>], null>,
+      [(string | undefined)?, (number | undefined)?]
+    >
+  >,
 ];
 
 // mini + core out-variance locks (positive widening + negative narrowing + invariant boundaries)
@@ -682,6 +695,8 @@ function _checkMiniAndCoreVariance(vals: {
   miniUnkLazy: zm.ZodMiniLazy<zm.ZodMiniType<unknown>>;
   coreUnkArr: z.core.$ZodArray<z.core.$ZodType<unknown>>;
   coreUnkOpt: z.core.$ZodOptional<z.core.$ZodType<unknown>>;
+  coreNarrowInt: z.core.$ZodType<unknown, unknown, z.core.$ZodStringInternals<string>>;
+  coreHalfNarrowInt: z.core.$ZodType<string, unknown, z.core.$ZodStringInternals<string>>;
 }): void {
   const _m1: zm.ZodMiniLiteral<string> = vals.miniLit;
   const _m2: zm.ZodMiniExactOptional<zm.ZodMiniType<string>> = vals.miniExactOpt;
@@ -724,6 +739,8 @@ function _checkMiniAndCoreVariance(vals: {
   const _c19: z.core.$ZodPromise<z.core.$ZodType<string>> = vals.miniProm;
   const _c20: z.core.$ZodSuccess<z.core.$ZodType<string>> = vals.miniSucc;
   const _c21: z.core.util.SafeParseResult<string> = vals.coreResNarrow;
+  const _c22: z.core.$ZodType<string, string> = vals.coreNarrowInt;
+  const _c23: z.core.$ZodType<string, string> = vals.coreHalfNarrowInt;
 
   // @ts-expect-error mini pipe unknown cannot narrow to string/number
   const _nm1: zm.ZodMiniPipe<zm.ZodMiniString, zm.ZodMiniNumber> = vals.miniUnkPipe;
@@ -785,6 +802,8 @@ function _checkMiniAndCoreVariance(vals: {
     _c19,
     _c20,
     _c21,
+    _c22,
+    _c23,
     _nm1,
     _nm2,
     _nc1,
