@@ -100,12 +100,15 @@ export const ZodMiniType: core.$constructor<ZodMiniType> = /*@__PURE__*/ core.$c
 );
 
 export interface _ZodMiniString<T extends core.$ZodStringInternals<unknown> = core.$ZodStringInternals<unknown>>
-  extends ZodMiniType<any, any, T> {
+  extends ZodMiniType<any, any, T>,
+    core.$ZodString<T["input"]> {
   _zod: T;
 }
 
 // ZodMiniString
-export interface ZodMiniString<Input = unknown> extends ZodMiniType<any, any, core.$ZodStringInternals<Input>> {}
+export interface ZodMiniString<Input = unknown>
+  extends _ZodMiniString<core.$ZodStringInternals<Input>>,
+    core.$ZodString<Input> {}
 export const ZodMiniString: core.$constructor<ZodMiniString> = /*@__PURE__*/ core.$constructor(
   "ZodMiniString",
   (inst, def) => {
@@ -121,7 +124,7 @@ export function string(params?: string | core.$ZodStringParams): ZodMiniString<s
 
 // ZodMiniStringFormat
 export interface ZodMiniStringFormat<Format extends string = string>
-  extends ZodMiniType<any, any, core.$ZodStringFormatInternals<Format>>,
+  extends _ZodMiniString<core.$ZodStringFormatInternals<Format>>,
     core.$ZodStringFormat<Format> {
   // _zod: core.$ZodStringFormatInternals<Format>;
 }
@@ -134,7 +137,7 @@ export const ZodMiniStringFormat: core.$constructor<ZodMiniStringFormat> = /*@__
 );
 
 // ZodMiniEmail
-export interface ZodMiniEmail extends ZodMiniType<any, any, core.$ZodEmailInternals> {}
+export interface ZodMiniEmail extends _ZodMiniString<core.$ZodEmailInternals> {}
 export const ZodMiniEmail: core.$constructor<ZodMiniEmail> = /*@__PURE__*/ core.$constructor(
   "ZodMiniEmail",
   (inst, def) => {
@@ -149,7 +152,7 @@ export function email(params?: string | core.$ZodEmailParams): ZodMiniEmail {
 }
 
 // ZodMiniGUID
-export interface ZodMiniGUID extends ZodMiniType<any, any, core.$ZodGUIDInternals> {
+export interface ZodMiniGUID extends _ZodMiniString<core.$ZodGUIDInternals> {
   // _zod: core.$ZodGUIDInternals;
 }
 export const ZodMiniGUID: core.$constructor<ZodMiniGUID> = /*@__PURE__*/ core.$constructor(
@@ -166,7 +169,7 @@ export function guid(params?: string | core.$ZodGUIDParams): ZodMiniGUID {
 }
 
 // ZodMiniUUID
-export interface ZodMiniUUID extends ZodMiniType<any, any, core.$ZodUUIDInternals> {
+export interface ZodMiniUUID extends _ZodMiniString<core.$ZodUUIDInternals> {
   // _zod: core.$ZodUUIDInternals;
 }
 export const ZodMiniUUID: core.$constructor<ZodMiniUUID> = /*@__PURE__*/ core.$constructor(
@@ -202,7 +205,7 @@ export function uuidv7(params?: string | core.$ZodUUIDv7Params): ZodMiniUUID {
 }
 
 // ZodMiniURL
-export interface ZodMiniURL extends ZodMiniType<any, any, core.$ZodURLInternals> {
+export interface ZodMiniURL extends _ZodMiniString<core.$ZodURLInternals> {
   // _zod: core.$ZodURLInternals;
 }
 export const ZodMiniURL: core.$constructor<ZodMiniURL> = /*@__PURE__*/ core.$constructor("ZodMiniURL", (inst, def) => {
@@ -225,7 +228,7 @@ export function httpUrl(params?: string | Omit<core.$ZodURLParams, "protocol" | 
 }
 
 // ZodMiniEmoji
-export interface ZodMiniEmoji extends ZodMiniType<any, any, core.$ZodEmojiInternals> {
+export interface ZodMiniEmoji extends _ZodMiniString<core.$ZodEmojiInternals> {
   // _zod: core.$ZodEmojiInternals;
 }
 export const ZodMiniEmoji: core.$constructor<ZodMiniEmoji> = /*@__PURE__*/ core.$constructor(
@@ -242,7 +245,7 @@ export function emoji(params?: string | core.$ZodEmojiParams): ZodMiniEmoji {
 }
 
 // ZodMiniNanoID
-export interface ZodMiniNanoID extends ZodMiniType<any, any, core.$ZodNanoIDInternals> {
+export interface ZodMiniNanoID extends _ZodMiniString<core.$ZodNanoIDInternals> {
   // _zod: core.$ZodNanoIDInternals;
 }
 export const ZodMiniNanoID: core.$constructor<ZodMiniNanoID> = /*@__PURE__*/ core.$constructor(
@@ -264,7 +267,7 @@ export function nanoid(params?: string | core.$ZodNanoIDParams): ZodMiniNanoID {
  * (timestamps embedded in the id). Use {@link ZodMiniCUID2} instead.
  * See https://github.com/paralleldrive/cuid.
  */
-export interface ZodMiniCUID extends ZodMiniType<any, any, core.$ZodCUIDInternals> {
+export interface ZodMiniCUID extends _ZodMiniString<core.$ZodCUIDInternals> {
   // _zod: core.$ZodCUIDInternals;
 }
 /**
@@ -293,7 +296,7 @@ export function cuid(params?: string | core.$ZodCUIDParams): ZodMiniCUID {
 }
 
 // ZodMiniCUID2
-export interface ZodMiniCUID2 extends ZodMiniType<any, any, core.$ZodCUID2Internals> {
+export interface ZodMiniCUID2 extends _ZodMiniString<core.$ZodCUID2Internals> {
   // _zod: core.$ZodCUID2Internals;
 }
 export const ZodMiniCUID2: core.$constructor<ZodMiniCUID2> = /*@__PURE__*/ core.$constructor(
@@ -310,7 +313,7 @@ export function cuid2(params?: string | core.$ZodCUID2Params): ZodMiniCUID2 {
 }
 
 // ZodMiniULID
-export interface ZodMiniULID extends ZodMiniType<any, any, core.$ZodULIDInternals> {
+export interface ZodMiniULID extends _ZodMiniString<core.$ZodULIDInternals> {
   // _zod: core.$ZodULIDInternals;
 }
 export const ZodMiniULID: core.$constructor<ZodMiniULID> = /*@__PURE__*/ core.$constructor(
@@ -327,7 +330,7 @@ export function ulid(params?: string | core.$ZodULIDParams): ZodMiniULID {
 }
 
 // ZodMiniXID
-export interface ZodMiniXID extends ZodMiniType<any, any, core.$ZodXIDInternals> {
+export interface ZodMiniXID extends _ZodMiniString<core.$ZodXIDInternals> {
   // _zod: core.$ZodXIDInternals;
 }
 export const ZodMiniXID: core.$constructor<ZodMiniXID> = /*@__PURE__*/ core.$constructor("ZodMiniXID", (inst, def) => {
@@ -341,7 +344,7 @@ export function xid(params?: string | core.$ZodXIDParams): ZodMiniXID {
 }
 
 // ZodMiniKSUID
-export interface ZodMiniKSUID extends ZodMiniType<any, any, core.$ZodKSUIDInternals> {
+export interface ZodMiniKSUID extends _ZodMiniString<core.$ZodKSUIDInternals> {
   // _zod: core.$ZodKSUIDInternals;
 }
 export const ZodMiniKSUID: core.$constructor<ZodMiniKSUID> = /*@__PURE__*/ core.$constructor(
@@ -358,7 +361,7 @@ export function ksuid(params?: string | core.$ZodKSUIDParams): ZodMiniKSUID {
 }
 
 // ZodMiniIPv4
-export interface ZodMiniIPv4 extends ZodMiniType<any, any, core.$ZodIPv4Internals> {
+export interface ZodMiniIPv4 extends _ZodMiniString<core.$ZodIPv4Internals> {
   // _zod: core.$ZodIPv4Internals;
 }
 export const ZodMiniIPv4: core.$constructor<ZodMiniIPv4> = /*@__PURE__*/ core.$constructor(
@@ -375,7 +378,7 @@ export function ipv4(params?: string | core.$ZodIPv4Params): ZodMiniIPv4 {
 }
 
 // ZodMiniIPv6
-export interface ZodMiniIPv6 extends ZodMiniType<any, any, core.$ZodIPv6Internals> {
+export interface ZodMiniIPv6 extends _ZodMiniString<core.$ZodIPv6Internals> {
   // _zod: core.$ZodIPv6Internals;
 }
 export const ZodMiniIPv6: core.$constructor<ZodMiniIPv6> = /*@__PURE__*/ core.$constructor(
@@ -392,7 +395,7 @@ export function ipv6(params?: string | core.$ZodIPv6Params): ZodMiniIPv6 {
 }
 
 // ZodMiniCIDRv4
-export interface ZodMiniCIDRv4 extends ZodMiniType<any, any, core.$ZodCIDRv4Internals> {
+export interface ZodMiniCIDRv4 extends _ZodMiniString<core.$ZodCIDRv4Internals> {
   // _zod: core.$ZodCIDRv4Internals;
 }
 export const ZodMiniCIDRv4: core.$constructor<ZodMiniCIDRv4> = /*@__PURE__*/ core.$constructor(
@@ -409,7 +412,7 @@ export function cidrv4(params?: string | core.$ZodCIDRv4Params): ZodMiniCIDRv4 {
 }
 
 // ZodMiniCIDRv6
-export interface ZodMiniCIDRv6 extends ZodMiniType<any, any, core.$ZodCIDRv6Internals> {
+export interface ZodMiniCIDRv6 extends _ZodMiniString<core.$ZodCIDRv6Internals> {
   // _zod: core.$ZodCIDRv6Internals;
 }
 export const ZodMiniCIDRv6: core.$constructor<ZodMiniCIDRv6> = /*@__PURE__*/ core.$constructor(
@@ -426,7 +429,7 @@ export function cidrv6(params?: string | core.$ZodCIDRv6Params): ZodMiniCIDRv6 {
 }
 
 // ZodMiniMAC
-export interface ZodMiniMAC extends ZodMiniType<any, any, core.$ZodMACInternals> {
+export interface ZodMiniMAC extends _ZodMiniString<core.$ZodMACInternals> {
   // _zod: core.$ZodMACInternals;
 }
 export const ZodMiniMAC: core.$constructor<ZodMiniMAC> = /*@__PURE__*/ core.$constructor("ZodMiniMAC", (inst, def) => {
@@ -440,7 +443,7 @@ export function mac(params?: string | core.$ZodMACParams): ZodMiniMAC {
 }
 
 // ZodMiniBase64
-export interface ZodMiniBase64 extends ZodMiniType<any, any, core.$ZodBase64Internals> {
+export interface ZodMiniBase64 extends _ZodMiniString<core.$ZodBase64Internals> {
   // _zod: core.$ZodBase64Internals;
 }
 export const ZodMiniBase64: core.$constructor<ZodMiniBase64> = /*@__PURE__*/ core.$constructor(
@@ -456,7 +459,7 @@ export function base64(params?: string | core.$ZodBase64Params): ZodMiniBase64 {
 }
 
 // ZodMiniBase64URL
-export interface ZodMiniBase64URL extends ZodMiniType<any, any, core.$ZodBase64URLInternals> {
+export interface ZodMiniBase64URL extends _ZodMiniString<core.$ZodBase64URLInternals> {
   // _zod: core.$ZodBase64URLInternals;
 }
 export const ZodMiniBase64URL: core.$constructor<ZodMiniBase64URL> = /*@__PURE__*/ core.$constructor(
@@ -472,7 +475,7 @@ export function base64url(params?: string | core.$ZodBase64URLParams): ZodMiniBa
 }
 
 // ZodMiniE164
-export interface ZodMiniE164 extends ZodMiniType<any, any, core.$ZodE164Internals> {
+export interface ZodMiniE164 extends _ZodMiniString<core.$ZodE164Internals> {
   // _zod: core.$ZodE164Internals;
 }
 export const ZodMiniE164: core.$constructor<ZodMiniE164> = /*@__PURE__*/ core.$constructor(
@@ -489,7 +492,7 @@ export function e164(params?: string | core.$ZodE164Params): ZodMiniE164 {
 }
 
 // ZodMiniCreditCard
-export interface ZodMiniCreditCard extends ZodMiniType<any, any, core.$ZodCreditCardInternals> {}
+export interface ZodMiniCreditCard extends _ZodMiniString<core.$ZodCreditCardInternals> {}
 export const ZodMiniCreditCard: core.$constructor<ZodMiniCreditCard> = /*@__PURE__*/ core.$constructor(
   "ZodMiniCreditCard",
   (inst, def) => {
@@ -504,7 +507,7 @@ export function creditCard(params?: string | core.$ZodCreditCardParams): ZodMini
 }
 
 // ZodMiniIBAN
-export interface ZodMiniIBAN extends ZodMiniType<any, any, core.$ZodIBANInternals> {}
+export interface ZodMiniIBAN extends _ZodMiniString<core.$ZodIBANInternals> {}
 export const ZodMiniIBAN: core.$constructor<ZodMiniIBAN> = /*@__PURE__*/ core.$constructor(
   "ZodMiniIBAN",
   (inst, def) => {
@@ -519,7 +522,7 @@ export function iban(params?: string | core.$ZodIBANParams): ZodMiniIBAN {
 }
 
 // ZodMiniJWT
-export interface ZodMiniJWT extends ZodMiniType<any, any, core.$ZodJWTInternals> {
+export interface ZodMiniJWT extends _ZodMiniString<core.$ZodJWTInternals> {
   // _zod: core.$ZodJWTInternals;
 }
 export const ZodMiniJWT: core.$constructor<ZodMiniJWT> = /*@__PURE__*/ core.$constructor("ZodMiniJWT", (inst, def) => {
@@ -588,7 +591,9 @@ export function hash<Alg extends util.HashAlgorithm, Enc extends util.HashEncodi
 }
 
 // ZodMiniNumber
-export interface ZodMiniNumber<Input = unknown> extends ZodMiniType<any, any, core.$ZodNumberInternals<Input>> {}
+export interface ZodMiniNumber<Input = unknown>
+  extends ZodMiniType<any, any, core.$ZodNumberInternals<Input>>,
+    core.$ZodNumber<Input> {}
 export const ZodMiniNumber: core.$constructor<ZodMiniNumber> = /*@__PURE__*/ core.$constructor(
   "ZodMiniNumber",
   (inst, def) => {
@@ -672,7 +677,9 @@ export function boolean(params?: string | core.$ZodBooleanParams): ZodMiniBoolea
 }
 
 // ZodMiniBigInt
-export interface ZodMiniBigInt<T = unknown> extends ZodMiniType<any, any, core.$ZodBigIntInternals<T>> {
+export interface ZodMiniBigInt<T = unknown>
+  extends ZodMiniType<any, any, core.$ZodBigIntInternals<T>>,
+    core.$ZodBigInt<T> {
   // _zod: core.$ZodBigIntInternals<T>;
 }
 export const ZodMiniBigInt: core.$constructor<ZodMiniBigInt> = /*@__PURE__*/ core.$constructor(
@@ -858,7 +865,8 @@ export function date(params?: string | core.$ZodDateParams): ZodMiniDate<Date> {
 
 // ZodMiniArray
 export interface ZodMiniArray<out T extends SomeType = core.$ZodType>
-  extends ZodMiniType<any, any, core.$ZodArrayInternals<T>> {
+  extends ZodMiniType<any, any, core.$ZodArrayInternals<T>>,
+    core.$ZodArray<T> {
   // _zod: core.$ZodArrayInternals<T>;
 }
 export const ZodMiniArray: core.$constructor<ZodMiniArray> = /*@__PURE__*/ core.$constructor(
@@ -891,7 +899,8 @@ export interface ZodMiniObject<
   /** @ts-ignore Cast variance */
   out Shape extends core.$ZodShape = core.$ZodShape,
   out Config extends core.$ZodObjectConfig = core.$strip,
-> extends ZodMiniType<any, any, core.$ZodObjectInternals<Shape, Config>> {
+> extends ZodMiniType<any, any, core.$ZodObjectInternals<Shape, Config>>,
+    core.$ZodObject<Shape, Config> {
   shape: Shape;
 }
 export const ZodMiniObject: core.$constructor<ZodMiniObject> = /*@__PURE__*/ core.$constructor(
@@ -1482,7 +1491,8 @@ export function transform<I = unknown, O = I>(
 
 // ZodMiniOptional
 export interface ZodMiniOptional<out T extends SomeType = core.$ZodType>
-  extends ZodMiniType<any, any, core.$ZodOptionalInternals<T>> {
+  extends ZodMiniType<any, any, core.$ZodOptionalInternals<T>>,
+    core.$ZodOptional<T> {
   // _zod: core.$ZodOptionalInternals<T>;
 }
 export const ZodMiniOptional: core.$constructor<ZodMiniOptional> = /*@__PURE__*/ core.$constructor(
@@ -1503,7 +1513,8 @@ export function optional<T extends SomeType>(innerType: T): ZodMiniOptional<T> {
 
 // ZodMiniExactOptional
 export interface ZodMiniExactOptional<out T extends SomeType = core.$ZodType>
-  extends ZodMiniType<any, any, core.$ZodExactOptionalInternals<T>> {
+  extends ZodMiniType<any, any, core.$ZodExactOptionalInternals<T>>,
+    core.$ZodExactOptional<T> {
   // _zod: core.$ZodExactOptionalInternals<T>;
 }
 export const ZodMiniExactOptional: core.$constructor<ZodMiniExactOptional> = /*@__PURE__*/ core.$constructor(
@@ -1717,7 +1728,8 @@ export function pipe<
 
 // ZodMiniCodec
 export interface ZodMiniCodec<A extends SomeType = core.$ZodType, B extends SomeType = core.$ZodType>
-  extends ZodMiniPipe<A, B> {
+  extends ZodMiniPipe<A, B>,
+    core.$ZodCodec<A, B> {
   _zod: core.$ZodCodecInternals<A, B>;
   def: core.$ZodCodecDef<A, B>;
 }

@@ -193,7 +193,7 @@ export type SomeType = { _zod: _$ZodTypeInternals };
 export interface $ZodType<
   O = unknown,
   I = unknown,
-  out Internals extends $ZodTypeInternals<O, I> = $ZodTypeInternals<O, I>,
+  Internals extends $ZodTypeInternals<O, I> = $ZodTypeInternals<O, I>,
 > {
   _zod: Internals;
   "~standard": $ZodStandardSchema<this>;
@@ -1843,7 +1843,7 @@ export interface $ZodArrayInternals<out T extends SomeType = $ZodType> extends _
   input: core.input<T>[];
 }
 
-export interface $ZodArray<out T extends SomeType = $ZodType> extends $ZodType<any, any, $ZodArrayInternals<T>> {}
+export interface $ZodArray<T extends SomeType = $ZodType> extends $ZodType<any, any, $ZodArrayInternals<T>> {}
 
 // an oversized container fails its leading size checks before any element is parsed
 function capSize(inst: $ZodType, size: (input: any) => number): void {
@@ -2422,7 +2422,7 @@ export interface $ZodUnionInternals<out T extends readonly SomeType[] = readonly
   optout: IsOptionalOut<T[number]> extends false ? "optional" | undefined : "optional";
 }
 
-export interface $ZodUnion<out T extends readonly SomeType[] = readonly $ZodType[]>
+export interface $ZodUnion<T extends readonly SomeType[] = readonly $ZodType[]>
   extends $ZodType<any, any, $ZodUnionInternals<T>> {
   _zod: $ZodUnionInternals<T>;
 }
@@ -2646,7 +2646,7 @@ function handleExclusiveUnionResults(
 export interface $ZodXorInternals<out T extends readonly SomeType[] = readonly $ZodType[]>
   extends $ZodUnionInternals<T> {}
 
-export interface $ZodXor<out T extends readonly SomeType[] = readonly $ZodType[]>
+export interface $ZodXor<T extends readonly SomeType[] = readonly $ZodType[]>
   extends $ZodType<any, any, $ZodXorInternals<T>> {
   _zod: $ZodXorInternals<T>;
 }
@@ -2771,8 +2771,8 @@ function discriminatorMap(def: $ZodDiscriminatedUnionDef<readonly SomeType[]>): 
 }
 
 export interface $ZodDiscriminatedUnion<
-  out Options extends readonly SomeType[] = readonly $ZodType[],
-  out Disc extends string = string,
+  Options extends readonly SomeType[] = readonly $ZodType[],
+  Disc extends string = string,
 > extends $ZodType {
   _zod: $ZodDiscriminatedUnionInternals<Options, Disc>;
 }
@@ -2885,8 +2885,7 @@ export interface $ZodIntersectionInternals<out A extends SomeType = $ZodType, ou
   input: core.input<A> & core.input<B>;
 }
 
-export interface $ZodIntersection<out A extends SomeType = $ZodType, out B extends SomeType = $ZodType>
-  extends $ZodType {
+export interface $ZodIntersection<A extends SomeType = $ZodType, B extends SomeType = $ZodType> extends $ZodType {
   _zod: $ZodIntersectionInternals<A, B>;
 }
 
@@ -3625,7 +3624,7 @@ export interface $ZodMapInternals<out Key extends SomeType = $ZodType, out Value
   optout?: "optional" | undefined;
 }
 
-export interface $ZodMap<out Key extends SomeType = $ZodType, out Value extends SomeType = $ZodType> extends $ZodType {
+export interface $ZodMap<Key extends SomeType = $ZodType, Value extends SomeType = $ZodType> extends $ZodType {
   _zod: $ZodMapInternals<Key, Value>;
 }
 
@@ -3739,7 +3738,7 @@ export interface $ZodSetInternals<out T extends SomeType = $ZodType>
   optout?: "optional" | undefined;
 }
 
-export interface $ZodSet<out T extends SomeType = $ZodType> extends $ZodType {
+export interface $ZodSet<T extends SomeType = $ZodType> extends $ZodType {
   _zod: $ZodSetInternals<T>;
 }
 
@@ -3872,7 +3871,7 @@ export interface $ZodLiteralInternals<out T extends util.Literal = util.Literal>
   isst: errors.$ZodIssueInvalidValue;
 }
 
-export interface $ZodLiteral<out T extends util.Literal = util.Literal> extends $ZodType {
+export interface $ZodLiteral<T extends util.Literal = util.Literal> extends $ZodType {
   _zod: $ZodLiteralInternals<T>;
 }
 
@@ -4024,7 +4023,7 @@ export interface $ZodTransformInternals<out O = unknown, out I = unknown> extend
   isst: never;
 }
 
-export interface $ZodTransform<out O = unknown, out I = unknown> extends $ZodType {
+export interface $ZodTransform<O = unknown, I = unknown> extends $ZodType {
   _zod: $ZodTransformInternals<O, I>;
 }
 
@@ -4084,7 +4083,7 @@ export interface $ZodOptionalInternals<out T extends SomeType = $ZodType>
   pattern: T["_zod"]["pattern"];
 }
 
-export interface $ZodOptional<out T extends SomeType = $ZodType> extends $ZodType {
+export interface $ZodOptional<T extends SomeType = $ZodType> extends $ZodType {
   _zod: $ZodOptionalInternals<T>;
 }
 
@@ -4145,7 +4144,7 @@ export interface $ZodExactOptionalInternals<out T extends SomeType = $ZodType> e
   input: core.input<T>; // NO | undefined (narrowed from parent)
 }
 
-export interface $ZodExactOptional<out T extends SomeType = $ZodType> extends $ZodType {
+export interface $ZodExactOptional<T extends SomeType = $ZodType> extends $ZodType {
   _zod: $ZodExactOptionalInternals<T>;
 }
 
@@ -4188,7 +4187,7 @@ export interface $ZodNullableInternals<out T extends SomeType = $ZodType>
   pattern: T["_zod"]["pattern"];
 }
 
-export interface $ZodNullable<out T extends SomeType = $ZodType> extends $ZodType {
+export interface $ZodNullable<T extends SomeType = $ZodType> extends $ZodType {
   _zod: $ZodNullableInternals<T>;
 }
 
@@ -4240,7 +4239,7 @@ export interface $ZodDefaultInternals<out T extends SomeType = $ZodType>
   values: T["_zod"]["values"];
 }
 
-export interface $ZodDefault<out T extends SomeType = $ZodType> extends $ZodType {
+export interface $ZodDefault<T extends SomeType = $ZodType> extends $ZodType {
   _zod: $ZodDefaultInternals<T>;
 }
 
@@ -4307,7 +4306,7 @@ export interface $ZodPrefaultInternals<out T extends SomeType = $ZodType>
   values: T["_zod"]["values"];
 }
 
-export interface $ZodPrefault<out T extends SomeType = $ZodType> extends $ZodType {
+export interface $ZodPrefault<T extends SomeType = $ZodType> extends $ZodType {
   _zod: $ZodPrefaultInternals<T>;
 }
 
@@ -4354,7 +4353,7 @@ export interface $ZodNonOptionalInternals<out T extends SomeType = $ZodType>
   optout: "optional" | undefined;
 }
 
-export interface $ZodNonOptional<out T extends SomeType = $ZodType> extends $ZodType {
+export interface $ZodNonOptional<T extends SomeType = $ZodType> extends $ZodType {
   _zod: $ZodNonOptionalInternals<T>;
 }
 
@@ -4450,7 +4449,7 @@ export interface $ZodSuccessInternals<out T extends SomeType = $ZodType>
   optout: "optional" | undefined;
 }
 
-export interface $ZodSuccess<out T extends SomeType = $ZodType> extends $ZodType {
+export interface $ZodSuccess<T extends SomeType = $ZodType> extends $ZodType {
   _zod: $ZodSuccessInternals<T>;
 }
 
@@ -4505,7 +4504,7 @@ export interface $ZodCatchInternals<out T extends SomeType = $ZodType>
   values: T["_zod"]["values"];
 }
 
-export interface $ZodCatch<out T extends SomeType = $ZodType> extends $ZodType {
+export interface $ZodCatch<T extends SomeType = $ZodType> extends $ZodType {
   _zod: $ZodCatchInternals<T>;
 }
 
@@ -4616,7 +4615,7 @@ export interface $ZodPipeInternals<out A extends SomeType = $ZodType, out B exte
   propValues: A["_zod"]["propValues"];
 }
 
-export interface $ZodPipe<out A extends SomeType = $ZodType, out B extends SomeType = $ZodType> extends $ZodType {
+export interface $ZodPipe<A extends SomeType = $ZodType, B extends SomeType = $ZodType> extends $ZodType {
   _zod: $ZodPipeInternals<A, B>;
 }
 
@@ -4795,7 +4794,7 @@ export interface $ZodReadonlyInternals<out T extends SomeType = $ZodType>
   values: T["_zod"]["values"];
 }
 
-export interface $ZodReadonly<out T extends SomeType = $ZodType> extends $ZodType {
+export interface $ZodReadonly<T extends SomeType = $ZodType> extends $ZodType {
   _zod: $ZodReadonlyInternals<T>;
 }
 
@@ -5229,7 +5228,7 @@ export interface $ZodPromiseInternals<out T extends SomeType = $ZodType>
   isst: never;
 }
 
-export interface $ZodPromise<out T extends SomeType = $ZodType> extends $ZodType {
+export interface $ZodPromise<T extends SomeType = $ZodType> extends $ZodType {
   _zod: $ZodPromiseInternals<T>;
 }
 
@@ -5269,7 +5268,7 @@ export interface $ZodLazyInternals<out T extends SomeType = $ZodType>
   optout: T["_zod"]["optout"];
 }
 
-export interface $ZodLazy<out T extends SomeType = $ZodType> extends $ZodType {
+export interface $ZodLazy<T extends SomeType = $ZodType> extends $ZodType {
   _zod: $ZodLazyInternals<T>;
 }
 

@@ -815,9 +815,49 @@ function _checkMiniAndCoreVariance(vals: {
   ];
 }
 
+declare module "zod/v4/core" {
+  interface $ZodArray {
+    _lockCoreArrTag?: string;
+  }
+  interface $ZodOptional {
+    _lockCoreOptTag?: string;
+  }
+  interface $ZodUnion {
+    _lockCoreUnionTag?: string;
+  }
+  interface $ZodPipe {
+    _lockCorePipeTag?: string;
+  }
+  interface $ZodString {
+    _lockCoreStrTag?: string;
+  }
+}
+
+function _checkCoreAugmentationInheritance(vals: {
+  arr: z.ZodArray<z.ZodString>;
+  opt: z.ZodOptional<z.ZodString>;
+  union: z.ZodUnion<readonly [z.ZodString, z.ZodNumber]>;
+  pipe: z.ZodPipe<z.ZodString, z.ZodString>;
+  miniArr: zm.ZodMiniArray<zm.ZodMiniString<string>>;
+  miniOpt: zm.ZodMiniOptional<zm.ZodMiniString<string>>;
+  miniStr: zm.ZodMiniString<string>;
+  miniEmail: zm.ZodMiniEmail;
+}): void {
+  const _a: string | undefined = vals.arr._lockCoreArrTag;
+  const _b: string | undefined = vals.opt._lockCoreOptTag;
+  const _c: string | undefined = vals.union._lockCoreUnionTag;
+  const _d: string | undefined = vals.pipe._lockCorePipeTag;
+  const _e: string | undefined = vals.miniArr._lockCoreArrTag;
+  const _f: string | undefined = vals.miniOpt._lockCoreOptTag;
+  const _g: string | undefined = vals.miniStr._lockCoreStrTag;
+  const _h: string | undefined = vals.miniEmail._lockCoreStrTag;
+  void [_a, _b, _c, _d, _e, _f, _g, _h];
+}
+
 function retainLocks(_locks?: [_EcosystemLocks, _PR5dLocks, _CoreInferAndFlatLocks]): boolean {
   void _checkFlatBaseBackcompat;
   void _checkMiniAndCoreVariance;
+  void _checkCoreAugmentationInheritance;
   return _locks === undefined;
 }
 

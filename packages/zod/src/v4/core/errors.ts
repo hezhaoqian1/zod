@@ -220,7 +220,7 @@ export interface $ZodErrorMap<T extends $ZodIssueBase = $ZodIssue> {
 ////////////////////////    ERROR CLASS   ////////////////////////
 
 // const ZOD_ERROR: symbol = Symbol.for("{{zod.error}}");
-export interface $ZodError<out T = unknown> extends Error {
+export interface $ZodError<T = unknown> extends Error {
   type: T;
   issues: $ZodIssue[];
   _zod: {
