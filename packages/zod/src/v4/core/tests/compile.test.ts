@@ -2249,3 +2249,61 @@ test("compiled record preserves loose symbol keys, skips output in assertOnly, a
   );
   expect(islandSibling.parse({ a: "3", b: "c@d.com" })).toEqual({ a: 3, b: "c@d.com" });
 });
+
+test("compiled objects inline plain optional/default fields, keep literal heads, and preserve absent-key semantics", () => {
+  const plainOpt = z.object({
+    id: z.number(),
+    name: z.string(),
+    role: z.enum(["a", "b"]).default("a"),
+    meta: z.object({ flag: z.boolean() }).optional(),
+    tail: z.number(),
+  });
+  const code = compileFn(plainOpt, { debug: true }).code!;
+  expect(code).not.toContain("(() =>");
+  expect(code).toContain('{ "id":');
+  const assertCode = compileFn(plainOpt, { assertOnly: true, debug: true }).code!;
+  expect(assertCode).not.toContain("(() =>");
+  expect(assertCode).not.toMatch(/= \{/);
+
+  const compiled = compile(plainOpt, { strict: true });
+  expect(Object.keys(compiled.parse({ id: 1, name: "x", meta: { flag: true }, tail: 2 }))).toEqual([
+    "id",
+    "name",
+    "role",
+    "meta",
+    "tail",
+  ]);
+  expect(Object.keys(compiled.parse({ id: 1, name: "x", tail: 2 }))).toEqual(["id", "name", "role", "tail"]);
+  expect(z.validate(compiled, { id: 1, name: "x", meta: { flag: true }, tail: 2 })).toBe(true);
+  expect(z.validate(compiled, { id: 1, name: "x", meta: { flag: "no" }, tail: 2 })).toBe(false);
+
+  // checked optional and exactOptional still swallow failure only when the key is absent
+  const checkedOpt = compile(
+    z.object({
+      a: z
+        .string()
+        .optional()
+        .refine((v) => v !== undefined),
+      b: z.string().exactOptional(),
+    }),
+    { strict: true }
+  );
+  expect(checkedOpt.parse({})).toEqual({});
+  expect(checkedOpt.safeParse({ a: undefined }).success).toBe(false);
+  expect(checkedOpt.safeParse({ b: undefined }).success).toBe(false);
+  expect(checkedOpt.parse({ a: "ok", b: "ok" })).toEqual({ a: "ok", b: "ok" });
+
+  // islanded promise-returning prefault under optional must not be swallowed on absent key
+  const asyncDefOpt = compile(
+    z.object({
+      a: z.coerce
+        .string()
+        .refine(() => Promise.resolve(true))
+        .prefault("x")
+        .optional(),
+    }),
+    { strict: true }
+  );
+  expect(() => asyncDefOpt.parse({})).toThrow(z.core.$ZodAsyncError);
+  expect(() => z.validate(asyncDefOpt, {})).toThrow(z.core.$ZodAsyncError);
+});

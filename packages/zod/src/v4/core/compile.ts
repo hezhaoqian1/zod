@@ -1259,7 +1259,7 @@ function generateObjectCheck(
     const inputVar = newVar(ctx);
     doc.write(`const ${inputVar} = ${accessor}[${kx}];`);
 
-    if (propSchema._zod.optin !== undefined) {
+    if (propSchema._zod.optin !== undefined && needsAbsentFallback(propSchema)) {
       // Any optin rung means the key may be omitted. The runtime runs the property anyway and ignores issues only when the key is genuinely absent, which is what makes exactOptional compositional.
       const outputVar = newVar(ctx);
       doc.write(`let ${outputVar} = (() => {`);
@@ -1272,7 +1272,7 @@ function generateObjectCheck(
       doc.write(`})();`);
 
       // the runtime ignores an absent key's issues, not a bail-out
-      if (propSchema._zod.optout === "optional" && !bails) {
+      if (!bails) {
         doc.write(`if (${outputVar} === INVALID) {`);
         doc.indented((d) => {
           d.write(`if (${kx} in ${accessor}) return INVALID;`);
@@ -1319,7 +1319,6 @@ function generateObjectCheck(
 
   // defaulted required outputs keep their keys even when undefined
   const outputVar = newVar(ctx);
-  const hasConditionalKeys = allKeys.some((k) => mayOmitUndefined(propShape[k]!) || dropsWhenAbsent(propShape[k]!));
 
   // Assert mode: every declared key is validated above, so the output literal and the unknown-key copy are pure waste. A `never` catchall already emitted its rejection loop; a schema catchall still has to validate the values it would otherwise have stored.
   if (!buildsValue) {
@@ -1338,21 +1337,23 @@ function generateObjectCheck(
     return null;
   }
 
-  if (!hasConditionalKeys) {
-    const propLiterals = allKeys.map((k) => `${propKey(k)}: ${propOutputs.get(k)}`).join(", ");
-    doc.write(`const ${outputVar} = { ${propLiterals} };`);
-  } else {
-    doc.write(`const ${outputVar} = {};`);
-    for (const k of allKeys) {
-      const kx = keyExpr(k);
-      const out = propOutputs.get(k);
-      if (dropsWhenAbsent(propShape[k]!)) {
-        doc.write(`if (${kx} in ${accessor}) ${outputVar}[${kx}] = ${out};`);
-      } else if (mayOmitUndefined(propShape[k]!)) {
-        doc.write(`if (${out} !== undefined || ${kx} in ${accessor}) ${outputVar}[${kx}] = ${out};`);
-      } else {
-        doc.write(`${outputVar}[${kx}] = ${out};`);
-      }
+  const firstConditional = allKeys.findIndex((k) => mayOmitUndefined(propShape[k]!) || dropsWhenAbsent(propShape[k]!));
+  const headEnd = firstConditional === -1 ? allKeys.length : firstConditional;
+  const headLiterals = allKeys
+    .slice(0, headEnd)
+    .map((k) => `${propKey(k)}: ${propOutputs.get(k)}`)
+    .join(", ");
+  doc.write(headLiterals ? `const ${outputVar} = { ${headLiterals} };` : `const ${outputVar} = {};`);
+  for (let i = headEnd; i < allKeys.length; i++) {
+    const k = allKeys[i]!;
+    const kx = keyExpr(k);
+    const out = propOutputs.get(k);
+    if (dropsWhenAbsent(propShape[k]!)) {
+      doc.write(`if (${kx} in ${accessor}) ${outputVar}[${kx}] = ${out};`);
+    } else if (mayOmitUndefined(propShape[k]!)) {
+      doc.write(`if (${out} !== undefined || ${kx} in ${accessor}) ${outputVar}[${kx}] = ${out};`);
+    } else {
+      doc.write(`${outputVar}[${kx}] = ${out};`);
     }
   }
 
@@ -1435,6 +1436,12 @@ function generateOptionalCheck(
 
 function isExactOptional(schema: SomeType): boolean {
   return (schema._zod as { traits?: Set<string> }).traits?.has("$ZodExactOptional") === true;
+}
+
+function needsAbsentFallback(schema: SomeType): boolean {
+  if (schema._zod.optout !== "optional") return false;
+  // plain $ZodOptional without wrapper checks never fails on undefined, so absent keys cannot hit the swallow branch
+  return schema._zod.def.type !== "optional" || isExactOptional(schema) || !!schema._zod.def.checks?.length;
 }
 
 // A value-level fast path reads an absent key as `undefined`, so z.undefined(), z.any() and unions containing undefined would accept a missing property the runtime rejects.
