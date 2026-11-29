@@ -573,3 +573,52 @@ test("absent optional tail slots do not execute item refinements or transforms",
   expect(tailRuns).toBe(1);
   expect(afterDefaultRuns).toBe(1);
 });
+
+test("rest tuple enforces optinStart minimum length and matches fixed tuple abort semantics", async () => {
+  for (const s of [
+    z.tuple([z.unknown()]).rest(z.string()),
+    z.tuple([z.any()]).rest(z.string()),
+    z.tuple([z.undefined()]).rest(z.string()),
+  ]) {
+    const r = s.safeParse([]);
+    expect(r.success).toBe(false);
+    expect(r.error!.issues).toMatchObject([
+      { code: "too_small", minimum: 1, inclusive: true, origin: "array", path: [] },
+    ]);
+    expect(s.parse([undefined])).toEqual([undefined]);
+    expect(s.parse([undefined, "ok"])).toEqual([undefined, "ok"]);
+  }
+
+  const reqUndef = z.tuple([z.string(), z.undefined()]).rest(z.number());
+  expect(reqUndef.safeParse(["a"]).error!.issues).toMatchObject([{ code: "too_small", minimum: 2, path: [] }]);
+  expect(reqUndef.parse(["a", undefined, 1])).toEqual(["a", undefined, 1]);
+
+  const interiorOpt = z.tuple([z.string(), z.number().optional(), z.unknown()]).rest(z.boolean());
+  for (const short of [[], ["a"], ["a", 1]]) {
+    expect(interiorOpt.safeParse(short).error!.issues).toMatchObject([{ code: "too_small", minimum: 3, path: [] }]);
+  }
+  expect(interiorOpt.parse(["a", undefined, undefined, true])).toEqual(["a", undefined, undefined, true]);
+
+  // under-length rest tuple must abort before running fixed item refinements (sync and async)
+  let runs = 0;
+  const sideEffect = z
+    .tuple([
+      z.string().refine(() => {
+        runs++;
+        return true;
+      }),
+    ])
+    .rest(z.number());
+  expect(sideEffect.safeParse([]).error!.issues).toMatchObject([{ code: "too_small", minimum: 1, path: [] }]);
+  expect((await sideEffect.safeParseAsync([])).error!.issues).toMatchObject([
+    { code: "too_small", minimum: 1, path: [] },
+  ]);
+  expect(runs).toBe(0);
+
+  // trailing defaulted/optional slots remain omittable on rest tuples, and empty fixed tuple stays valid on []
+  const withDefault = z.tuple([z.string(), z.string().default("d")]).rest(z.number());
+  expect(withDefault.safeParse([]).error!.issues).toMatchObject([{ code: "too_small", minimum: 1, path: [] }]);
+  expect(withDefault.parse(["a"])).toEqual(["a", "d"]);
+  expect(withDefault.parse(["a", "b", 1])).toEqual(["a", "b", 1]);
+  expect(z.tuple([]).rest(z.string()).parse([])).toEqual([]);
+});

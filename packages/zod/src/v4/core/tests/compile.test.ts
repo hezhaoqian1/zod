@@ -650,6 +650,20 @@ test("matches Zod: tuple", () => {
   expectMatch(schema, ["hello", 42, true, false]);
   expectMatch(schema, ["hello", 42, "not boolean"]);
   expectMatch(schema, ["hello"]);
+
+  const unkRest = z.tuple([z.unknown()]).rest(z.string());
+  expectMatch(unkRest, []);
+  expectMatch(unkRest, [undefined]);
+  expectMatch(unkRest, [undefined, "ok"]);
+
+  const undefRest = z.tuple([z.undefined()]).rest(z.string());
+  expectMatch(undefRest, []);
+  expectMatch(undefRest, [undefined]);
+
+  const defRest = z.tuple([z.string(), z.string().default("d")]).rest(z.number());
+  expectMatch(defRest, []);
+  expectMatch(defRest, ["a"]);
+  expectMatch(defRest, ["a", "b", 1]);
 });
 
 // === Union ===

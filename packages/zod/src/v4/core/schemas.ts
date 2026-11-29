@@ -3197,29 +3197,27 @@ export const $ZodTuple: core.$constructor<$ZodTuple> = /*@__PURE__*/ core.$const
     }
 
     const len = input.length;
-    if (!def.rest) {
-      optinStart ??= getTupleOptStart(items, "optin");
-      if (len < optinStart) {
-        payload.issues.push({
-          code: "too_small",
-          minimum: optinStart,
-          inclusive: true,
-          input,
-          inst,
-          origin: "array" as const,
-        });
-        return payload;
-      }
-      if (len > items.length) {
-        payload.issues.push({
-          code: "too_big",
-          maximum: items.length,
-          inclusive: true,
-          input,
-          inst,
-          origin: "array" as const,
-        });
-      }
+    optinStart ??= getTupleOptStart(items, "optin");
+    if (len < optinStart) {
+      payload.issues.push({
+        code: "too_small",
+        minimum: optinStart,
+        inclusive: true,
+        input,
+        inst,
+        origin: "array" as const,
+      });
+      return payload;
+    }
+    if (!def.rest && len > items.length) {
+      payload.issues.push({
+        code: "too_big",
+        maximum: items.length,
+        inclusive: true,
+        input,
+        inst,
+        origin: "array" as const,
+      });
     }
 
     const out = def.rest && len > items.length ? Array(len) : [];
