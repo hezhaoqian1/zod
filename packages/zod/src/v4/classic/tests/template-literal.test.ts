@@ -986,3 +986,88 @@ test("linear NFA defends multi-enum, named capture, large bounded quantifiers, a
   expect(lookbehind.safeParse("ab").success).toBe(false);
   expect(lookbehind.safeParse("xbb").success).toBe(false);
 }, 120_000);
+
+test("linear NFA stays O(N) on disjoint repeat intervals, large enums/literals, and regular RegExp escapes", () => {
+  const words500 = Array.from({ length: 500 }, (_, i) => `item_${String(i).padStart(4, "0")}`) as [string, ...string[]];
+  const disjointRep = z.templateLiteral([z.string().regex(/^(?:ab)*$/), z.string().min(10000).max(20000), "x"]);
+  const lookaheadDisjoint = z.templateLiteral([z.string().regex(/^(?:a|b)*(?=(?:ab)*.{2000,5000}x).*$/)]);
+  const bigEnumNum = z.templateLiteral([z.enum(words500), "-", z.number(), z.number(), z.number()]);
+  const longLitNum = z.templateLiteral(["x".repeat(4100), z.number(), z.number(), z.number()]);
+  const largeNonAtom = z.templateLiteral([z.string().regex(/^(?:a|aa){1,5000}$/)]);
+  const largePrefixNested = z.templateLiteral([z.string().regex(/^(?:ab){2050}(a+)+$/)]);
+  const quantLa = z.templateLiteral([z.string().regex(/^(?=a)?(a+)+$/)]);
+  const ctrlEsc = z.templateLiteral([z.string().regex(/^\cA?(a+)+$/)]);
+  const modGrp = z.templateLiteral([z.string().regex(/^(?i:x)?(a+)+$/)]);
+  const annexRange = z.templateLiteral([z.string().regex(/^[\d-a]?(a+)+$/)]);
+
+  const redosCases: [z.ZodTemplateLiteral<string>, string][] = [
+    [disjointRep, `${"ab".repeat(10_000)}y`],
+    [lookaheadDisjoint, `${"ab".repeat(5_000)}y`],
+    [bigEnumNum, `item_0000-${"1".repeat(1500)}a`],
+    [longLitNum, `${"x".repeat(4100)}${"1".repeat(1000)}a`],
+    [largeNonAtom, `${"a".repeat(39)}b`],
+    [largePrefixNested, `${"ab".repeat(2050)}${"a".repeat(25)}b`],
+    [quantLa, `${"a".repeat(25)}b`],
+    [ctrlEsc, `${"a".repeat(25)}b`],
+    [modGrp, `${"a".repeat(25)}b`],
+    [annexRange, `${"a".repeat(25)}b`],
+  ];
+
+  for (const [schema, payload] of redosCases) {
+    for (const target of [schema, z.compile(schema, { strict: true })]) {
+      expect(target.safeParse(payload).success).toBe(false);
+      let best = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < 3; i++) {
+        const start = performance.now();
+        target.safeParse(payload);
+        best = Math.min(best, performance.now() - start);
+      }
+      expect(best).toBeLessThan(50);
+    }
+  }
+
+  // semantic parity for repeat-queue, trie factoring, and newly supported RegExp constructs
+  const smallDisjoint = z.templateLiteral([z.string().regex(/^(?:ab)*$/), z.string().min(4).max(6), "x"]);
+  const quantLaPos = z.templateLiteral([z.string().regex(/^(?=a)+a+$/), "!"]);
+  const quantLaNeg = z.templateLiteral([z.string().regex(/^(?!a)?[ab]+$/), "!"]);
+  const quantLaNegReq = z.templateLiteral([z.string().regex(/^(?!a)+[ab]+$/), "!"]);
+  const ctrlVariants = z.templateLiteral([z.string().regex(/^(?:\cA|\c0|[\c0]|[\c_]|[\c!]|\c)(?:a+)+$/)]);
+  const annexVariants = z.templateLiteral([z.string().regex(/^(?:[\d-a-z]|[a-\d-z])(?:a+)+$/)]);
+  const modVariants = z.templateLiteral([
+    z.string().regex(/^(?:(?i:a(?-i:b))|(?i:[^a])|(?i:é)|(?s:.)|x\n(?m:^a$)\ny)(?:a+)+$/),
+  ]);
+  const trieMixed = z.templateLiteral([z.string().regex(/^(?:foo|foobar|foo|\d+|)(?:a+)+$/)]);
+
+  const parityCases: [z.ZodTemplateLiteral<string>, string[]][] = [
+    [smallDisjoint, ["", "abcdx", "ababax", "abababx", "ababababx", "abababababx", "ab1234x", "ab123x", "ab1234567x"]],
+    [quantLa, ["a", "aaaa", "b", "ab"]],
+    [quantLaPos, ["a!", "aaa!", "b!", "!"]],
+    [quantLaNeg, ["a!", "b!", "ab!", "!"]],
+    [quantLaNegReq, ["a!", "b!", "ba!", "!"]],
+    [ctrlVariants, ["\x01a", "\\c0a", "\x10a", "\x1fa", "\\a", "ca", "!a", "\\ca", "0a", "xa"]],
+    [annexVariants, ["5a", "-a", "aa", "za", "ma", "ba"]],
+    [modVariants, ["Aba", "ABa", "aba", "ba", "aa", "Aa", "Éa", "éa", "\na", "x\na\nya", "x\nba\nya"]],
+    [trieMixed, ["fooa", "foobara", "123a", "a", "foa", ""]],
+  ];
+  for (const [schema, inputs] of parityCases) {
+    const compiled = z.compile(schema, { strict: true });
+    for (const s of inputs) {
+      const expected = schema._zod.pattern.test(s);
+      expect(schema.safeParse(s).success, `${schema._zod.pattern.source} on ${JSON.stringify(s)}`).toBe(expected);
+      expect(compiled.safeParse(s).success, `compiled ${schema._zod.pattern.source} on ${JSON.stringify(s)}`).toBe(
+        expected
+      );
+    }
+  }
+  expect(bigEnumNum.safeParse("item_0499-123").success).toBe(true);
+  expect(bigEnumNum.safeParse("item_0500-123").success).toBe(false);
+  expect(longLitNum.safeParse(`${"x".repeat(4100)}123`).success).toBe(true);
+  expect(largeNonAtom.safeParse("a".repeat(500)).success).toBe(true);
+  expect(largeNonAtom.safeParse("").success).toBe(false);
+  const smallNonAtom = z.templateLiteral([z.string().regex(/^(?:a|aa){2,5}$/)]);
+  expect(smallNonAtom.safeParse("a").success).toBe(false);
+  expect(smallNonAtom.safeParse("aa").success).toBe(true);
+  expect(smallNonAtom.safeParse("a".repeat(10)).success).toBe(true);
+  expect(smallNonAtom.safeParse("a".repeat(11)).success).toBe(false);
+  expect(largePrefixNested.safeParse(`${"ab".repeat(2050)}aaa`).success).toBe(true);
+}, 120_000);
