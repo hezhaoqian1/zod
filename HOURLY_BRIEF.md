@@ -1,7 +1,7 @@
 # HOURLY BRIEF — Zod v4 Lab (Retrospective 4-Axis Quality Audit & Fixes)
 
-- **Updated**: 2026-11-29 12:24 +08:00 | **Branch**: `ai-lab/zod-perf-hardening` (base `d40c329`, `zod@4.6.7`)
-- **Push Status**: 24 clean local commits (`c1628e5..HEAD`) awaiting local GitHub keyring refresh (`gh auth refresh -h github.com`).
+- **Updated**: 2026-11-29 13:46 +08:00 | **Branch**: `ai-lab/zod-perf-hardening` (base `d40c329`, `zod@4.6.7`)
+- **Push Status**: 25 clean local commits (`c1628e5..HEAD`) awaiting local GitHub keyring refresh (`gh auth refresh -h github.com`).
 
 ## 1. Latest Commits Landed
 | Commit | Scope | Key Verified Impact |
@@ -34,13 +34,18 @@
 - **Huge fixed-arity (`K = 1,000 / 5,000` positional items) & trailing optionals (`K = 1,000`)**: $O(1)$ construction (`0.017–0.018 ms`, all V8 `fast`); `valid` `classic.parse` `0.070 / 0.740 ms` (`compile` `0.060 / 0.397 ms`); `z.compile()` scales linearly (`7.44 / 37.18 ms`, `5.4 / 27.0 MB`); `opt1k` empty `[]` hits truncation fast path in `0.000–0.001 ms`.
 - **Two notable gaps observed**: (1) `rest50k bad[0]` / `bad[2]` `classic.validate` still takes `0.180–0.202 ms` (`compile.validate` `0.000 ms`) because `Array(len)` is allocated before checking fixed items; (2) fixed-arity `bad[0]` `classic.validate` does not abort early across positional items (`K=5,000`: `0.894 ms` / `0.74 MB` vs `compile.validate` `0.002 ms`, `447×`).
 
-## 4. `zod/mini` Extreme Nesting Type Expansion (`tsc --extendedDiagnostics`, `--built` `.d.ts` vs `zod/v4` classic, no code changes)
-- **Exact depth ceilings (`mini` and `classic` match on every single pattern)**:
-  - `recordDeep`: **`maxOk = 31`** (`TS2589` @ `32`, `2,276` inst, `0.10s`); `tupleDeep`: **`maxOk = 31`** (`TS2589` @ `32`, `4,364` inst, `0.13s`).
-  - `interDeep`: **`maxOk = 46`** (`TS2589` @ `47`, `29,551` inst, `0.12s`); `extendChain`: **`maxOk = 46`** (`TS2589` @ `47`, `19,045` inst, `0.08s`); `arrayDeep`: **`maxOk = 47`** (`TS2589` @ `48`, `2,052` inst, `0.07s`); `unionDeep`: **`maxOk = 48`** (`TS2589` @ `49`, `36,402` inst, `0.13s`).
-  - `objDeep` / `objOptDef` forced structural assignment (`const out: z.infer<typeof s> = lit`): **`maxOk = 99`** (`TS2321` @ `100`, TS's own comparison stack limit; `22,737 / 39,005` inst, `0.18 / 0.28s`, linear ~`226 / 388` inst/level).
-  - `objDeep` / `objOptDef` deep path access (`x.a...v`) & `.d.ts` emit (`declaration: true`), `wrapperDeep`, `pipeDeep`: **all `>= 120`** with no `TS2589`/`TS7056` (`objDeep.access@120` `27,483` inst / `0.09s`, `objOptDef.access@120` `42,142` inst / `0.33s`, `wrapperDeep@120` `6,380` inst, `pipeDeep@120` `12,114` inst).
-- **`mini` vs `classic` instantiation delta at equal depth**: objects/arrays/tuples/records/unions/intersections match within `±5%`; `pipeDeep` is **`-15%..-19%` lighter** in `mini` (`12,114` vs `15,047` @ `120`), while `wrapperDeep` (**`+29%..+35%`**, `6,380` vs `4,944` @ `120`) and `extendChain` (**`+24%`**, `19,045` vs `15,294` @ `46`) instantiate more in `mini`. `--built` `.d.ts` is `15×–117×` fewer instantiations than `@zod/source` (`objDeep@40`: `1,166` / `0.04s` vs `136,844` / `1.24s`).
+## 4. `zod/mini` Extreme Nesting Type Expansion (`tsc --extendedDiagnostics`, TS 5.5.4, `--built` `.d.ts` vs `@zod/source` on `f2dfb3d`, no code changes)
+- **Exact depth ceilings (`mini` and `classic` match on every pattern)**:
+  - `recordDeep`: **`maxOk = 31`** (`TS2589` @ `32` with full input/output expansion; `--built` `1,405` inst / `0.12s` vs `@zod/source` `137,245` / `3.76s`).
+  - `tupleDeep`: **`maxOk = 31`** (`TS2589` @ `32` in both modes; `--built` `2,468` / `0.16s` vs `@zod/source` `138,315` / `2.86s`).
+  - `interDeep`: **`maxOk = 46`** (`TS2589` @ `47` in both modes; `--built` `25,477` / `0.20s` vs `@zod/source` `161,332` / `2.95s`, `+25.5k` net).
+  - `extendChain`: **`maxOk = 46`** (`TS2589` @ `47` in both modes; `--built` `18,755` / `0.14s` vs `@zod/source` `154,258` / `3.46s`, `+18.5k` net).
+  - `arrayDeep`: **`maxOk = 47`** (`TS2589` @ `48` built, `OK` @ `48` source; `--built` `1,560` / `0.09s` vs `@zod/source` `137,432` / `4.23s`).
+  - `unionDeep`: **`maxOk = 48`** (`TS2589` @ `49` for nested objects; `--built` `4,891` / `0.30s` vs `@zod/source` `140,629` / `2.94s`).
+  - `objDeepAssign` / `objOptDefAssign`: **`maxOk = 99`** (`TS2321` @ `100` in both modes; `--built` `13,098 / 17,771` inst, `0.21 / 0.30s` vs `@zod/source` `149,003 / 153,506` inst, `3.69 / 4.05s`, linear ~`132 / 178` net inst/level).
+  - `objDeepAccess`, `wrapperDeep`, `pipeDeep`: **all `>= 120`** with no `TS2589`/`TS7056` (`--built` `15,828 / 6,359 / 8,409` inst, `0.21 / 0.21 / 0.29s` vs `@zod/source` `151,733 / 142,117 / 143,936` inst, `3.81 / 4.03 / 3.52s`).
+- **`mini` vs `classic` & source vs built**: `pipeDeep` is **`-15%..-19%` lighter** in `mini`, while `wrapperDeep` (**`+29%..+35%`**) and `extendChain` (**`+24%`**) instantiate more in `mini`. Source mode carries a fixed `~135.8k` inst / `~2.7–3.5s` Zod source check baseline; net per-level instantiations match `--built` 1-to-1.
+- **Full `tsc-realworld` baseline on `f2dfb3d`**: `--built` `.d.ts` `178,175` inst / `43,140` types / `159,891 KB` / `0.69s` check (`1.14s` total); `@zod/source` `621,151` inst / `190,534` types / `384,536 KB` / `3.60s` check (`4.13s` total). Top trace hotspot in both modes: `ZodObject/ZodLazy --> ZodType` spending 91–95% of structural check time inside `ZodType.refine`'s conditional return type (`184.6ms` in `api-router.ts`).
 
 ## 5. Next Single-Point Candidates
 - Ready next: (a) User-facing TypeScript type-checking speedup protected by both `tsc-type-equality-lock.test.ts` and `variance-assignability-lock.test.ts` (reporting both `@zod/source` and `--built` `.d.ts` numbers), (b) JSON Schema (`toJSONSchema` / `fromJSONSchema`) performance & round-trip soundness audit, or (c) GitHub push of all 24 local commits once keyring refreshes (`gh auth refresh -h github.com`).
