@@ -1254,6 +1254,47 @@ test("a non-enumerable key does not count for z.object", () => {
   expect(z.core.isRecursiveSchema(object(false))).toBe(false);
 });
 
+test("isRecursiveSchema walks z.property and z.properties checks", () => {
+  const viaProp: any = z.any().check(z.property("next", z.lazy(() => viaProp).optional()));
+  expect(z.core.isRecursiveSchema(viaProp)).toBe(true);
+  expect(() => z.compile(viaProp, { strict: true })).toThrow(z.ZodCompileUnsupportedError);
+
+  const viaProps: any = z.any().check(z.properties({ next: z.lazy(() => viaProps).optional() }));
+  expect(z.core.isRecursiveSchema(viaProps)).toBe(true);
+  expect(() => z.compile(viaProps, { strict: true })).toThrow(z.ZodCompileUnsupportedError);
+
+  // z.properties reads every own key, so a non-enumerable or getter edge still counts
+  const nonEnumShape: Record<string, any> = {};
+  const viaNonEnum: any = z.any().check(z.properties(nonEnumShape));
+  Object.defineProperty(nonEnumShape, "next", {
+    value: z.lazy(() => viaNonEnum).optional(),
+    enumerable: false,
+    configurable: true,
+  });
+  expect(z.core.isRecursiveSchema(viaNonEnum)).toBe(true);
+
+  const viaGetter: any = z.any().check(
+    z.properties({
+      get next() {
+        return viaGetter;
+      },
+    })
+  );
+  expect(z.core.isRecursiveSchema(viaGetter)).toBe(true);
+
+  const nonRecProp = z.any().check(
+    z.property(
+      "a",
+      z.lazy(() => z.string())
+    )
+  );
+  const nonRecProps = z.any().check(z.properties({ a: z.lazy(() => z.string()) }));
+  expect(z.core.isRecursiveSchema(nonRecProp)).toBe(false);
+  expect(z.core.isRecursiveSchema(nonRecProps)).toBe(false);
+  expect(() => z.compile(nonRecProp, { strict: true })).not.toThrow();
+  expect(() => z.compile(nonRecProps, { strict: true })).not.toThrow();
+});
+
 test("the walk stays exact where nothing is deferred", () => {
   let deep: any = z.string();
   for (let i = 0; i < 300; i++) deep = z.object({ v: deep });

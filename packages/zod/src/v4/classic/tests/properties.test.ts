@@ -121,6 +121,36 @@ test("z.properties compiled and interpreted agree on a nullish value", () => {
   ).toEqual(expected);
 });
 
+test("z.property compiled and interpreted agree on a nullish value", () => {
+  const s = z.any().check(z.property("a", z.string()), z.property("b", z.number()));
+  const compiled = z.compile(s, { strict: true });
+  const expected = [["invalid_type", []]];
+  for (const input of [null, undefined]) {
+    expect(s.safeParse(input).error!.issues.map((i) => [i.code, i.path])).toEqual(expected);
+    expect(compiled.safeParse(input).error!.issues.map((i) => [i.code, i.path])).toEqual(expected);
+    expect(s.validate(input)).toBe(false);
+    expect(compiled.validate(input)).toBe(false);
+  }
+
+  const withNull = z.union([z.any().check(z.property("a", z.string())), z.null()]);
+  expect(withNull.parse(null)).toBe(null);
+  expect(z.compile(withNull, { strict: true }).parse(null)).toBe(null);
+
+  const customErr = z.any().check(z.property("a", z.string(), "need obj"));
+  expect(customErr.safeParse(null).error!.issues[0]!.message).toBe("need obj");
+
+  const strLen = z.string().check(z.property("length", z.number().min(3)));
+  expect(strLen.parse("abc")).toBe("abc");
+  expect(z.compile(strLen, { strict: true }).parse("abc")).toBe("abc");
+  expect(strLen.safeParse("ab").error!.issues.map((i) => i.path)).toEqual([["length"]]);
+  expect(
+    z
+      .compile(strLen, { strict: true })
+      .safeParse("ab")
+      .error!.issues.map((i) => i.path)
+  ).toEqual([["length"]]);
+});
+
 test("z.properties with a custom when refuses to compile", () => {
   // `when` is not publicly settable, since it gates the assertion inside the run loop. A hand-built def can still carry one, and compiling it must refuse rather than run the shape unconditionally: a union branch compiles to its own IIFE, so a wrong rejection is absorbed as a branch failure with no fallback.
   const p = new z.core.$ZodCheckProperties({ check: "properties", shape: { a: z.literal("x") }, when: () => false });

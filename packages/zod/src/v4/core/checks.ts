@@ -1015,6 +1015,11 @@ export const $ZodCheckProperty: core.$constructor<$ZodCheckProperty> = /*@__PURE
     $ZodCheck.init(inst, def);
 
     inst._zod.check = (payload) => {
+      // the base schema already typed the value, so only a nullish one is rejected here
+      if (payload.value == null) {
+        payload.issues.push({ expected: "object", code: "invalid_type", input: payload.value, inst });
+        return;
+      }
       const result = def.schema._zod.run(
         {
           value: (payload.value as any)[def.property],

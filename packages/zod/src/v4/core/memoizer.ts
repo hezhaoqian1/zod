@@ -280,6 +280,16 @@ function isRecursive(inst: $ZodType, stack: Set<object>, resolve: boolean): Answ
     }
   }
 
+  if ((result as Answer) !== PROVEN && def.checks) {
+    for (const ch of def.checks) {
+      const cdef = ch?._zod?.def;
+      if (!cdef) continue;
+      if (cdef.check === "property") check(cdef.schema);
+      else if (cdef.check === "properties" && cdef.shape) merge(shape(cdef.shape, false));
+      if ((result as Answer) === PROVEN) break;
+    }
+  }
+
   stack.delete(inst);
   return settle(inst, result);
 }

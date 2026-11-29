@@ -2145,7 +2145,7 @@ test("compiled z.property reads getters once, supports symbols, and islands non-
   expect(badIsland.success).toBe(false);
   expect(badIsland.error!.issues[0].path).toEqual(["n"]);
 
-  // primitive, missing property, and eager null-throw parity
+  // primitive, missing property, and nullish rejection parity
   const primCompiled = compile(z.string().check(z.property("length", z.number().min(3))), { strict: true });
   expect(primCompiled.safeParse("abc").success).toBe(true);
   const badPrim = primCompiled.safeParse("hi");
@@ -2157,8 +2157,10 @@ test("compiled z.property reads getters once, supports symbols, and islands non-
   expect(badMiss.success).toBe(false);
   expect(badMiss.error!.issues[0].path).toEqual(["missing"]);
 
-  const anyPropCompiled = compile(z.any().check(z.property("a", z.any())), { strict: true });
-  expect(() => anyPropCompiled.safeParse(null)).toThrow(TypeError);
+  const anyProp = z.any().check(z.property("a", z.any()));
+  const anyPropCompiled = compile(anyProp, { strict: true });
+  expect(anyPropCompiled.safeParse(null).error!.issues.map((i) => [i.code, i.path])).toEqual([["invalid_type", []]]);
+  expect(anyProp.safeParse(null).error!.issues.map((i) => [i.code, i.path])).toEqual([["invalid_type", []]]);
 });
 
 test("compiled tuple gates rest maxLength, supports assert-only validate, and truncates optional tails via label", () => {

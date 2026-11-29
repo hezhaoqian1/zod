@@ -693,6 +693,8 @@ function generatePropertyCheck(
   def: checks.$ZodCheckPropertyDef,
   accessor: string
 ): void {
+  // matches the runtime gate: the base schema already typed the value, so only a nullish one is rejected
+  doc.write(`if (${accessor} == null) return INVALID;`);
   const key = def.property as string | symbol;
   const keyExpr = typeof key === "symbol" ? addConstant(ctx, key) : util.esc(key);
   // cache the property read so a getter runs once, matching the runtime
