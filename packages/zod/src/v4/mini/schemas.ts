@@ -60,11 +60,11 @@ export const ZodMiniType: core.$constructor<ZodMiniType> = /*@__PURE__*/ core.$c
     set with(value: ZodMiniType["check"]) {
       util.own(this, "with", value);
     },
-    parse(data, params) {
-      return parse.parse(this, data, params, { callee: this.parse });
+    parse: function _parse(data, params) {
+      return parse.parse(this, data, params, { callee: _parse });
     },
-    parseAsync(data, params) {
-      return parse.parseAsync(this, data, params, { callee: this.parseAsync });
+    parseAsync: async function _parseAsync(data, params) {
+      return await parse.parseAsync(this, data, params, { callee: _parseAsync });
     },
     safeParse(data, params) {
       return parse.safeParse(this, data, params);
@@ -74,28 +74,15 @@ export const ZodMiniType: core.$constructor<ZodMiniType> = /*@__PURE__*/ core.$c
     },
     check(...checks) {
       const def = this.def;
-      return core.clone(
-        this,
-        // preserve def getters without pulling util.mergeDefs into mini
-        Object.defineProperties(
-          {},
-          {
-            ...Object.getOwnPropertyDescriptors(def),
-            checks: {
-              value: [
-                ...(def.checks ?? []),
-                ...checks.map((ch) =>
-                  typeof ch === "function" ? { _zod: { check: ch, def: { check: "custom" }, onattach: [] } } : ch
-                ),
-              ],
-              writable: true,
-              enumerable: true,
-              configurable: true,
-            },
-          }
-        ) as typeof def,
-        { parent: true }
-      );
+      // preserve def getters without pulling util.mergeDefs into mini
+      const next = Object.defineProperties({}, Object.getOwnPropertyDescriptors(def)) as typeof def;
+      util.own(next, "checks", [
+        ...(def.checks ?? []),
+        ...checks.map((ch) =>
+          typeof ch === "function" ? { _zod: { check: ch, def: { check: "custom" }, onattach: [] } } : ch
+        ),
+      ]);
+      return core.clone(this, next, { parent: true });
     },
     clone(_def, params) {
       return core.clone(this, _def, params);
@@ -108,7 +95,7 @@ export const ZodMiniType: core.$constructor<ZodMiniType> = /*@__PURE__*/ core.$c
       return this;
     },
     apply(fn: any, ...args: any[]) {
-      return args.length === 0 ? fn(this) : fn(this, ...args);
+      return fn(this, ...args);
     },
   }
 );

@@ -1188,3 +1188,38 @@ test("check preserves def getters without invoking them and skips parent clone m
   expect(z.safeParse(checked, { a: "ok" }).success).toBe(true);
   expect(reads).toBe(1);
 });
+
+test("parse and parseAsync capture the caller stack frame instead of core/parse", async () => {
+  const s = z.string();
+  const { parse } = s;
+  const suspending = s.check(z.refine(async () => false, "nope"));
+
+  for (const run of [() => s.parse(123), () => parse(123), () => s.parseAsync(123), () => suspending.parseAsync("x")]) {
+    let err: unknown;
+    try {
+      await run();
+    } catch (e) {
+      err = e;
+    }
+    const firstFrame = String((err as Error).stack)
+      .split("\n")
+      .find((line) => line.trim().startsWith("at "));
+    expect(firstFrame).toBeDefined();
+    expect(firstFrame).toContain("index.test.ts");
+    expect(firstFrame).not.toContain("parse.ts");
+  }
+
+  // safeDecode/safeDecodeAsync stay distinct functions while preserving round-trip behavior
+  expect(z.safeDecode).not.toBe(z.safeParse);
+  expect(z.safeDecodeAsync).not.toBe(z.safeParseAsync);
+  const codec = z.codec(z.string(), z.number(), {
+    decode: (v) => Number(v),
+    encode: (v) => String(v),
+  });
+  expect(z.safeDecode(codec, "42")).toEqual({ success: true, data: 42 });
+  expect(z.safeEncode(codec, 42)).toEqual({ success: true, data: "42" });
+  expect(await z.safeDecodeAsync(codec, "42")).toEqual({ success: true, data: 42 });
+  expect(await z.safeEncodeAsync(codec, 42)).toEqual({ success: true, data: "42" });
+  expect(z.safeDecode(codec, 123 as any).success).toBe(false);
+  expect(z.safeEncode(codec, "bad" as any).success).toBe(false);
+});
