@@ -1153,4 +1153,67 @@ test("linear NFA handles Annex B escapes, lookbehind, deep parens, large enums, 
   expect(compiledNullB.safeParse("a!a").success).toBe(true);
   expect(pureLargeEnum.safeParse(`${words2000[1999]}1234`).success).toBe(true);
   expect(pureLargeEnum.safeParse(`missing1234`).success).toBe(false);
+
+  // shared NFA frame strRing isolation across early matches, depth-0 schemas, and lookaheads
+  const d0Clean = z.templateLiteral([z.string().regex(/(a+)+b/)]);
+  const d0Victim = z.templateLiteral([z.string().regex(/(?:zzzzzzzzzzzzzzzzzzzzzzzzz)Q(?:y|yy)*/)]);
+  for (const poison of [
+    z.templateLiteral([z.string().regex(/(?:[z]+z+|(?:[x-y][x-y])|zzzzzzzzzzzzzzzzzzzz.)/)]),
+    z.templateLiteral([z.string().regex(/(?:[z]+z+|(?:[x-y][x-y][x-y])|zzzzzzzzzzzzzzzzzzzz.)/)]),
+  ]) {
+    poison.safeParse("z".repeat(20));
+    d0Clean.safeParse("a");
+    expect(d0Victim.safeParse("z".repeat(26)).success).toBe(false);
+  }
+  for (const selfP of [
+    z.templateLiteral([z.string().regex(/(?=(?:z|zzzzzzzzzz))(?=(?:z|zz)+)(?=(?:zzzzzzzzzzzzzzzzzzzz)..Q)z+z+/)]),
+    z.templateLiteral([z.string().regex(/(?=(?:z|zzzzzzzzzz))(?=(?:z|zz)+)(?=(?:zzzzzzzzzzzzzzzzzzzz)Q)z+z+/)]),
+  ]) {
+    expect(selfP.safeParse("z".repeat(25)).success).toBe(false);
+  }
+  z.templateLiteral([z.string().regex(/(?=(?:z|zzzzzzzzzz|zzzzzzzzzz.))z+z+/)]).safeParse("z".repeat(15));
+  z.templateLiteral([z.string().regex(/(?=(?:a|b)+)z+z+/)]).safeParse("z".repeat(5));
+  z.templateLiteral([z.string().regex(/(?=(?:zzzzzzzzzzzzzzzzzzzz)Q)z+z+/)]).safeParse("z".repeat(25));
+  const afterNeg = z.templateLiteral([z.string().regex(new RegExp(`c+(?=${"ab".repeat(35)})(?:a|b)+`))]);
+  for (let i = 0; i < 4; i++) expect(afterNeg.safeParse(`cc${"ab".repeat(35)}`).success).toBe(true);
+
+  // deeply nested groups/lookarounds avoid call-stack overflow, and nested/padded repeats stay linear
+  const deepSeq = z.templateLiteral([z.string().regex(new RegExp(`${"(?:a".repeat(4000)}(a+)+b${")".repeat(4000)}`))]);
+  const deepLa = z.templateLiteral([z.string().regex(new RegExp(`${"(?=".repeat(2000)}a${")".repeat(2000)}(a+)+b`))]);
+  const nestedNull = z.templateLiteral([z.string().regex(/^(?:(?:(?:a|aa){0,30}){0,30}){0,30}b$/)]);
+  const paddedAb = z.templateLiteral([z.string().regex(/^(a+)+b(?:ab){0,40000}$/)]);
+  const paddedAlt = z.templateLiteral([z.string().regex(/^(?:a|aa){1,40000}b$/)]);
+  for (const [schema, payload] of [
+    [deepSeq, `${"a".repeat(20)}!`],
+    [deepLa, `${"a".repeat(26)}!`],
+    [nestedNull, `${"a".repeat(26)}!`],
+    [paddedAb, `${"a".repeat(28)}!${"x".repeat(40_000)}`],
+    [paddedAlt, `${"a".repeat(36)}!${"x".repeat(20_000)}`],
+  ] as [z.ZodTemplateLiteral<string>, string][]) {
+    for (const target of [schema, z.compile(schema, { strict: true })]) {
+      expect(target.safeParse(payload).success).toBe(false);
+      const t0 = performance.now();
+      target.safeParse(payload);
+      expect(performance.now() - t0).toBeLessThan(50);
+    }
+  }
+  expect(deepSeq.safeParse(`${"a".repeat(4005)}b`).success).toBe(true);
+  expect(nestedNull.safeParse(`${"a".repeat(200)}b`).success).toBe(true);
+
+  // bitset group-repeat parity across 32-bit boundaries, gaps, nullable bodies, and lookarounds
+  const crossWord = z.templateLiteral([z.string().regex(/^(?:ab|abc){30,35}d$/)]);
+  expect(crossWord.safeParse(`${"ab".repeat(29)}d`).success).toBe(false);
+  expect(crossWord.safeParse(`${"ab".repeat(30)}d`).success).toBe(true);
+  expect(crossWord.safeParse(`${"ab".repeat(35)}d`).success).toBe(true);
+  expect(crossWord.safeParse(`${"ab".repeat(36)}d`).success).toBe(false);
+  const satLo = z.templateLiteral([z.string().regex(/^(?:ab|aba){40,}c$/)]);
+  expect(satLo.safeParse(`${"ab".repeat(39)}c`).success).toBe(false);
+  expect(satLo.safeParse(`${"ab".repeat(60)}c`).success).toBe(true);
+  const gapped = z.templateLiteral([z.string().regex(/^(?:(?:ab){2,5}){0,3}$/)]);
+  expect(gapped.safeParse("").success).toBe(true);
+  expect(gapped.safeParse("ab").success).toBe(false);
+  expect(gapped.safeParse("abab").success).toBe(true);
+  const grpInLa = z.templateLiteral([z.string().regex(/^(?:a|aa)+(?=(?:ab){20,25}c).*$/)]);
+  expect(grpInLa.safeParse(`${"a".repeat(120)}${"ab".repeat(22)}c`).success).toBe(true);
+  expect(grpInLa.safeParse(`${"a".repeat(120)}${"ab".repeat(19)}c`).success).toBe(false);
 }, 120_000);

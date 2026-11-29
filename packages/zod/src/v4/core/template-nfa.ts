@@ -16,9 +16,14 @@ const NFA_MEND = 14;
 const NFA_LOOKBEHIND = 15;
 const NFA_NEG_LOOKBEHIND = 16;
 const NFA_STR = 17;
+const NFA_REPEAT_GROUP = 18;
 const NFA_STR_MAX = 64;
 const NFA_MAX_STATES = 65536;
 const NFA_MAX_DEPTH = 128;
+const NFA_MAX_LA_DEPTH = 64;
+const NFA_GROUP_UNROLL_MAX = 16;
+const NFA_GROUP_SUB_MAX = 256;
+const NFA_GROUP_WORDS_CAP = 4_000_000;
 const NFA_D = [48, 57];
 const NFA_W = [48, 57, 65, 90, 95, 95, 97, 122];
 // exact ES2024 25-unit \s set in UTF-16 code units
@@ -34,11 +39,19 @@ interface NfaRepeat {
   hi: number;
 }
 
+interface NfaGroupRepeat {
+  sub: TemplateNFA;
+  lo: number;
+  hi: number;
+  minLen: number;
+}
+
 interface NfaLookahead {
   id: number;
   ast: NfaNode;
   behind: boolean;
   maxLen: number;
+  laDepth: number;
   laIds: Map<NfaNode, number>;
   fwd: TemplateNFA | undefined;
   rev: TemplateNFA | undefined;
@@ -52,6 +65,7 @@ interface TemplateNFA {
   classes: Uint16Array[];
   strings: string[];
   repeats: NfaRepeat[];
+  groupRepeats: NfaGroupRepeat[];
   lookaheads: NfaLookahead[];
   start: number;
   count: number;
@@ -83,6 +97,7 @@ interface NfaFrame {
   steps: number;
   curStep: number;
   pendingCount: number;
+  strDirty: boolean;
   strRing: number[][] | undefined;
   repBuf: Int32Array[] | undefined;
   repHead: Int32Array | undefined;
@@ -90,6 +105,32 @@ interface NfaFrame {
   currZeroGen: Int32Array | undefined;
   nextZeroGen: Int32Array | undefined;
   pushedGen: Int32Array | undefined;
+}
+
+interface GrpState {
+  sub: TemplateNFA;
+  effLo: number;
+  effHi: number;
+  unbounded: boolean;
+  dead: boolean;
+  words: number;
+  currBits: Uint32Array;
+  nextBits: Uint32Array;
+  currActive: Int32Array;
+  nextActive: Int32Array;
+  currMaxW: Int32Array;
+  nextMaxW: Int32Array;
+  currActiveLen: number;
+  nextActiveLen: number;
+  inNext: Int32Array;
+  inNextGen: number;
+  vis: Int32Array;
+  visGen: number;
+  stack: Int32Array;
+  epsList: Int32Array;
+  tmpBits: Uint32Array;
+  matchBits: Uint32Array;
+  pushedGen: number;
 }
 
 interface LaState {
@@ -496,33 +537,51 @@ function needsLinearMatcher(src: string): boolean {
   return topAlt && varQuants >= 1;
 }
 
-function isNfaAnchoredStart(node: NfaNode): boolean {
+function isNfaAnchoredStart(node: NfaNode, depth = 0): boolean {
+  if (depth > NFA_MAX_DEPTH) return false;
   if (node.k === 3) return node.o === NFA_START;
-  if (node.k === 4) return node.a.length > 0 && isNfaAnchoredStart(node.a[0]!);
-  if (node.k === 5) return node.b.length > 0 && node.b.every(isNfaAnchoredStart);
+  if (node.k === 4) return node.a.length > 0 && isNfaAnchoredStart(node.a[0]!, depth + 1);
+  if (node.k === 5) return node.b.length > 0 && node.b.every((b) => isNfaAnchoredStart(b, depth + 1));
   return false;
 }
 
 // inner lookaheads stay forward-facing because they are zero-width assertions at the same position
-function reverseNfaNode(node: NfaNode): NfaNode {
+function reverseNfaNode(node: NfaNode, depth = 0): NfaNode | null {
+  if (depth > NFA_MAX_DEPTH) return null;
   if (node.k === 4) {
     const out: NfaNode[] = new Array(node.a.length);
-    for (let i = 0; i < node.a.length; i++) out[i] = reverseNfaNode(node.a[node.a.length - 1 - i]!);
+    for (let i = 0; i < node.a.length; i++) {
+      const r = reverseNfaNode(node.a[node.a.length - 1 - i]!, depth + 1);
+      if (!r) return null;
+      out[i] = r;
+    }
     return { k: 4, a: out };
   }
-  if (node.k === 5) return { k: 5, b: node.b.map(reverseNfaNode) };
-  if (node.k === 6) return { k: 6, x: reverseNfaNode(node.x), lo: node.lo, hi: node.hi };
+  if (node.k === 5) {
+    const out: NfaNode[] = new Array(node.b.length);
+    for (let i = 0; i < node.b.length; i++) {
+      const r = reverseNfaNode(node.b[i]!, depth + 1);
+      if (!r) return null;
+      out[i] = r;
+    }
+    return { k: 5, b: out };
+  }
+  if (node.k === 6) {
+    const r = reverseNfaNode(node.x, depth + 1);
+    return r ? { k: 6, x: r, lo: node.lo, hi: node.hi } : null;
+  }
   return node;
 }
 
-function minNodeLen(node: NfaNode): number {
+function minNodeLen(node: NfaNode, depth = 0): number {
+  if (depth > NFA_MAX_DEPTH) return 0;
   if (node.k === 0 || node.k === 1) return 1;
   if (node.k === 2) return node.r.length === 0 ? Number.POSITIVE_INFINITY : 1;
   if (node.k === 3 || node.k === 7) return 0;
   if (node.k === 4) {
     let sum = 0;
     for (let k = 0; k < node.a.length; k++) {
-      sum += minNodeLen(node.a[k]!);
+      sum += minNodeLen(node.a[k]!, depth + 1);
       if (sum === Number.POSITIVE_INFINITY) return Number.POSITIVE_INFINITY;
     }
     return sum;
@@ -530,13 +589,13 @@ function minNodeLen(node: NfaNode): number {
   if (node.k === 5) {
     let best = Number.POSITIVE_INFINITY;
     for (let k = 0; k < node.b.length; k++) {
-      const m = minNodeLen(node.b[k]!);
+      const m = minNodeLen(node.b[k]!, depth + 1);
       if (m < best) best = m;
       if (best === 0) return 0;
     }
     return best;
   }
-  return node.lo === 0 ? 0 : node.lo * minNodeLen(node.x);
+  return node.lo === 0 ? 0 : node.lo * minNodeLen(node.x, depth + 1);
 }
 
 function compileNfaNode(
@@ -546,7 +605,9 @@ function compileNfaNode(
   checkAnchor: boolean,
   forward: boolean,
   maxLen: number,
-  laIds: Map<NfaNode, number>
+  laIds: Map<NfaNode, number>,
+  laDepth = 0,
+  inGroup = false
 ): TemplateNFA | null {
   const op: number[] = [];
   const arg: number[] = [];
@@ -555,9 +616,10 @@ function compileNfaNode(
   const classes: Uint16Array[] = [];
   const strings: string[] = [];
   const repeats: NfaRepeat[] = [];
+  const groupRepeats: NfaGroupRepeat[] = [];
 
   function add(o: number, a = 0, o1 = -1, o2 = -1): number {
-    if (budget.used >= NFA_MAX_STATES) return -1;
+    if (budget.used >= NFA_MAX_STATES || (inGroup && op.length >= NFA_GROUP_SUB_MAX)) return -1;
     budget.used++;
     const id = op.length;
     op.push(o);
@@ -599,7 +661,8 @@ function compileNfaNode(
     return s < 0 ? null : { s, o: [s << 1] };
   }
 
-  function emit(node: NfaNode): NfaFrag | null {
+  function emit(node: NfaNode, depth = 0): NfaFrag | null {
+    if (depth > NFA_MAX_DEPTH) return null;
     if (node.k === 0) {
       const s = add(NFA_CHAR, node.c);
       return s < 0 ? null : { s, o: [s << 1] };
@@ -623,18 +686,39 @@ function compileNfaNode(
     if (node.k === 7) {
       let id = laIds.get(node);
       if (id === undefined) {
+        if (laDepth >= NFA_MAX_LA_DEPTH) return null;
         if (node.behind) {
-          const rev = compileNfaNode(reverseNfaNode(node.sub), lookaheads, budget, false, false, maxLen, laIds);
+          const revAst = reverseNfaNode(node.sub);
+          if (!revAst) return null;
+          const rev = compileNfaNode(revAst, lookaheads, budget, false, false, maxLen, laIds, laDepth + 1, false);
           if (!rev) return null;
           id = lookaheads.length;
           laIds.set(node, id);
-          lookaheads.push({ id, ast: node.sub, behind: true, maxLen, laIds, fwd: undefined, rev });
+          lookaheads.push({
+            id,
+            ast: node.sub,
+            behind: true,
+            maxLen,
+            laDepth: laDepth + 1,
+            laIds,
+            fwd: undefined,
+            rev,
+          });
         } else {
-          const fwd = compileNfaNode(node.sub, lookaheads, budget, false, true, maxLen, laIds);
+          const fwd = compileNfaNode(node.sub, lookaheads, budget, false, true, maxLen, laIds, laDepth + 1, false);
           if (!fwd) return null;
           id = lookaheads.length;
           laIds.set(node, id);
-          lookaheads.push({ id, ast: node.sub, behind: false, maxLen, laIds, fwd, rev: undefined });
+          lookaheads.push({
+            id,
+            ast: node.sub,
+            behind: false,
+            maxLen,
+            laDepth: laDepth + 1,
+            laIds,
+            fwd,
+            rev: undefined,
+          });
         }
       }
       const o = node.behind
@@ -658,14 +742,14 @@ function compileNfaNode(
       let k = 0;
       while (k < alen) {
         let f: NfaFrag | null;
-        if (arr[k]!.k === 0 && k + 1 < alen && arr[k + 1]!.k === 0) {
+        if (!inGroup && arr[k]!.k === 0 && k + 1 < alen && arr[k + 1]!.k === 0) {
           let end = k + 2;
           const limit = Math.min(alen, k + NFA_STR_MAX);
           while (end < limit && arr[end]!.k === 0) end++;
           f = emitStrChunk(arr, k, end);
           k = end;
         } else {
-          f = emit(arr[k]!);
+          f = emit(arr[k]!, depth + 1);
           k++;
         }
         if (!f) return null;
@@ -679,10 +763,10 @@ function compileNfaNode(
       return acc;
     }
     if (node.k === 5) {
-      let acc = emit(node.b[0]!);
+      let acc = emit(node.b[0]!, depth + 1);
       if (!acc) return null;
       for (let k = 1; k < node.b.length; k++) {
-        const f = emit(node.b[k]!);
+        const f = emit(node.b[k]!, depth + 1);
         if (!f) return null;
         const sp = add(NFA_SPLIT, 0, acc.s, f.s);
         if (sp < 0) return null;
@@ -698,9 +782,9 @@ function compileNfaNode(
       const s = add(NFA_SPLIT);
       return s < 0 ? null : { s, o: [s << 1] };
     }
-    if (lo === 1 && hi === 1) return emit(x);
+    if (lo === 1 && hi === 1) return emit(x, depth + 1);
     if (lo === 0 && hi === 1) {
-      const f = emit(x);
+      const f = emit(x, depth + 1);
       if (!f) return null;
       const sp = add(NFA_SPLIT, 0, f.s, -1);
       if (sp < 0) return null;
@@ -708,7 +792,7 @@ function compileNfaNode(
       return { s: sp, o: f.o };
     }
     if (lo === 0 && hi === -1) {
-      const f = emit(x);
+      const f = emit(x, depth + 1);
       if (!f) return null;
       const sp = add(NFA_SPLIT, 0, f.s, -1);
       if (sp < 0) return null;
@@ -716,7 +800,7 @@ function compileNfaNode(
       return { s: sp, o: [(sp << 1) | 1] };
     }
     if (lo === 1 && hi === -1) {
-      const f = emit(x);
+      const f = emit(x, depth + 1);
       if (!f) return null;
       const sp = add(NFA_SPLIT, 0, f.s, -1);
       if (sp < 0) return null;
@@ -724,7 +808,7 @@ function compileNfaNode(
       return { s: f.s, o: [(sp << 1) | 1] };
     }
     // represent single-unit {lo,hi}/{lo,} in one state with interval tracking
-    if (x.k === 0 || x.k === 1 || x.k === 2) {
+    if (!inGroup && (x.k === 0 || x.k === 1 || x.k === 2)) {
       if (lo > Number.MAX_SAFE_INTEGER || hi > Number.MAX_SAFE_INTEGER) return null;
       let atomOp: number;
       let atomArg = 0;
@@ -749,7 +833,20 @@ function compileNfaNode(
       const s = add(NFA_REPEAT_ATOM, rIdx);
       return s < 0 ? null : { s, o: [s << 1] };
     }
-    // clamp non-empty group repeats to maxLen when compiling an input-bounded NFA
+    // represent large bounded group repeats in one bitset-counted state instead of unrolling
+    if (!inGroup && (lo > NFA_GROUP_UNROLL_MAX || (hi >= 0 && hi > NFA_GROUP_UNROLL_MAX))) {
+      if (lo > Number.MAX_SAFE_INTEGER || hi > Number.MAX_SAFE_INTEGER) return null;
+      const subBudget = { used: 0 };
+      const sub = compileNfaNode(x, lookaheads, subBudget, false, forward, maxLen, laIds, laDepth, true);
+      if (sub && budget.used + subBudget.used <= NFA_MAX_STATES) {
+        budget.used += subBudget.used;
+        const gIdx = groupRepeats.length;
+        groupRepeats.push({ sub, lo, hi, minLen: minNodeLen(x) });
+        const s = add(NFA_REPEAT_GROUP, gIdx);
+        return s < 0 ? null : { s, o: [s << 1] };
+      }
+    }
+    // clamp group repeats to maxLen when compiling an input-bounded NFA
     if (maxLen >= 0) {
       const ml = minNodeLen(x);
       if (ml === Number.POSITIVE_INFINITY) {
@@ -778,20 +875,20 @@ function compileNfaNode(
       const s = add(NFA_SPLIT);
       return s < 0 ? null : { s, o: [s << 1] };
     }
-    if (lo === 1 && hi === 1) return emit(x);
+    if (lo === 1 && hi === 1) return emit(x, depth + 1);
     if (lo > NFA_MAX_STATES || (hi >= 0 && hi > NFA_MAX_STATES)) return null;
     let start = -1;
     let prev: number[] | null = null;
     const req = hi === -1 ? lo - 1 : lo;
     for (let k = 0; k < req; k++) {
-      const f = emit(x);
+      const f = emit(x, depth + 1);
       if (!f) return null;
       if (prev) patch(prev, f.s);
       else start = f.s;
       prev = f.o;
     }
     if (hi === -1) {
-      const f = emit(x);
+      const f = emit(x, depth + 1);
       if (!f) return null;
       const sp = add(NFA_SPLIT, 0, f.s, -1);
       if (sp < 0) return null;
@@ -803,7 +900,7 @@ function compileNfaNode(
     const exits: number[] = [];
     // shared-exit chain keeps active states O(1) for bounded {m,n} repeats
     for (let k = lo; k < hi; k++) {
-      const f = emit(x);
+      const f = emit(x, depth + 1);
       if (!f) return null;
       const sp = add(NFA_SPLIT, 0, f.s, -1);
       if (sp < 0) return null;
@@ -816,7 +913,7 @@ function compileNfaNode(
     return { s: start, o: exits };
   }
 
-  const body = emit(root);
+  const body = emit(root, 0);
   if (!body) return null;
   const m = add(NFA_MATCH);
   if (m < 0) return null;
@@ -829,6 +926,7 @@ function compileNfaNode(
     classes,
     strings,
     repeats,
+    groupRepeats,
     lookaheads,
     start: body.s,
     count: op.length,
@@ -1000,20 +1098,49 @@ function parseTemplateNFA(src: string): NfaNode | null {
       // side-effect-free lookahead: 0 min always matches empty; >= 1 is idempotent
       return lo === 0 ? { k: 4, a: [] } : atom;
     }
+    if (atom.k === 6) {
+      const a = atom.lo;
+      const b = atom.hi;
+      if ((a === 0 && b === 0) || (lo === 0 && hi === 0)) return { k: 4, a: [] };
+      // collapse nested repeats whenever the sumset of iteration counts forms one gap-free interval
+      if (a === 0 || a === 1 || (a === b && lo === hi) || (lo >= 1 && (b === -1 || lo * (b - a) + 1 >= a))) {
+        const newLo = a * lo;
+        const newHi = b === -1 || hi === -1 ? -1 : b * hi;
+        if (newLo <= Number.MAX_SAFE_INTEGER && newHi <= Number.MAX_SAFE_INTEGER) {
+          return { k: 6, x: atom.x, lo: newLo, hi: newHi };
+        }
+      }
+    }
     return { k: 6, x: atom, lo, hi };
   }
 
-  // iterative group stack handles arbitrarily deep nested parens without falling back
-  const stack: { branches: NfaNode[]; items: NfaNode[]; savedFlags: number; laMode: number }[] = [
-    { branches: [], items: [], savedFlags: 0, laMode: 0 },
+  function hasQuantAt(pos: number): boolean {
+    if (pos >= len) return false;
+    const q = src.charCodeAt(pos);
+    return q === 42 || q === 43 || q === 63 || (q === 123 && tryParseBraceQuant(src, pos) !== null);
+  }
+
+  function popSeq(items: NfaNode[], start: number): NfaNode {
+    const count = items.length - start;
+    if (count === 0) return { k: 4, a: [] };
+    if (count === 1) return items.pop()!;
+    const out = items.slice(start);
+    items.length = start;
+    return { k: 4, a: out };
+  }
+
+  // single flat items array + itemStart avoids O(D^2) copying on deeply nested unquantified groups
+  const items: NfaNode[] = [];
+  const stack: { branches: NfaNode[] | null; itemStart: number; savedFlags: number; laMode: number }[] = [
+    { branches: null, itemStart: 0, savedFlags: 0, laMode: 0 },
   ];
 
   while (i < len) {
     const cur = stack[stack.length - 1]!;
     const c = src.charCodeAt(i);
     if (c === 124) {
-      cur.branches.push(cur.items.length === 1 ? cur.items[0]! : { k: 4, a: cur.items });
-      cur.items = [];
+      if (!cur.branches) cur.branches = [];
+      cur.branches.push(popSeq(items, cur.itemStart));
       i++;
       continue;
     }
@@ -1022,9 +1149,10 @@ function parseTemplateNFA(src: string): NfaNode | null {
       i++;
       stack.pop();
       flags = cur.savedFlags;
-      const lastSeq: NfaNode = cur.items.length === 1 ? cur.items[0]! : { k: 4, a: cur.items };
+      if (cur.laMode === 0 && !cur.branches && !hasQuantAt(i)) continue;
+      const lastSeq = popSeq(items, cur.itemStart);
       let inner: NfaNode;
-      if (cur.branches.length === 0) {
+      if (!cur.branches) {
         inner = lastSeq;
       } else {
         cur.branches.push(lastSeq);
@@ -1034,9 +1162,14 @@ function parseTemplateNFA(src: string): NfaNode | null {
         cur.laMode === 0
           ? inner
           : { k: 7, sub: inner, neg: cur.laMode < 0, behind: cur.laMode === 2 || cur.laMode === -2 };
-      const node = applyQuantifier(grouped);
-      if (!node) return null;
-      stack[stack.length - 1]!.items.push(node);
+      const quant = applyQuantifier(grouped);
+      if (!quant) return null;
+      // collapse direct lookaround-of-lookaround at the same zero-width position
+      const node: NfaNode =
+        quant.k === 7 && quant.sub.k === 7
+          ? { k: 7, sub: quant.sub.sub, neg: quant.neg !== quant.sub.neg, behind: quant.sub.behind }
+          : quant;
+      if (node.k !== 4 || node.a.length > 0) items.push(node);
       continue;
     }
     if (c === 40) {
@@ -1074,7 +1207,7 @@ function parseTemplateNFA(src: string): NfaNode | null {
           i = mod.next;
         }
       }
-      stack.push({ branches: [], items: [], savedFlags, laMode });
+      stack.push({ branches: null, itemStart: items.length, savedFlags, laMode });
       continue;
     }
 
@@ -1109,13 +1242,13 @@ function parseTemplateNFA(src: string): NfaNode | null {
     if (!atom) return null;
     const node = applyQuantifier(atom);
     if (!node) return null;
-    cur.items.push(node);
+    if (node.k !== 4 || node.a.length > 0) items.push(node);
   }
 
   if (stack.length !== 1) return null;
   const top = stack[0]!;
-  const lastSeq: NfaNode = top.items.length === 1 ? top.items[0]! : { k: 4, a: top.items };
-  if (top.branches.length === 0) return lastSeq;
+  const lastSeq = popSeq(items, 0);
+  if (!top.branches) return lastSeq;
   top.branches.push(lastSeq);
   return factorAlt(top.branches);
 }
@@ -1168,6 +1301,7 @@ function getNfaFrame(depth: number, stateCount: number, repCount: number, hasStr
       steps: 0,
       curStep: 0,
       pendingCount: 0,
+      strDirty: false,
       strRing: undefined,
       repBuf: undefined,
       repHead: undefined,
@@ -1184,17 +1318,17 @@ function getNfaFrame(depth: number, stateCount: number, repCount: number, hasStr
     frame.vis = new Int32Array(cap);
     frame.stack = new Int32Array(cap);
   }
+  frame.pendingCount = 0;
   if (hasStrings) {
     if (!frame.strRing) {
       const ring: number[][] = new Array(128);
       for (let k = 0; k < 128; k++) ring[k] = [];
       frame.strRing = ring;
-    } else if (frame.pendingCount > 0) {
+      frame.strDirty = false;
+    } else if (frame.strDirty) {
       for (let k = 0; k < 128; k++) frame.strRing[k]!.length = 0;
-      frame.pendingCount = 0;
+      frame.strDirty = false;
     }
-  } else {
-    frame.pendingCount = 0;
   }
   if (repCount > 0) {
     if (!frame.repHead || frame.repHead.length < repCount) {
@@ -1225,6 +1359,323 @@ function getNfaFrame(depth: number, stateCount: number, repCount: number, hasStr
     frame.gen = 0;
   }
   return frame;
+}
+
+function evalAssert(
+  o: number,
+  a: number,
+  pos: number,
+  len: number,
+  input: string,
+  lookaheads: NfaLookahead[],
+  laCtx: (LaState | undefined)[] | null,
+  depth: number
+): boolean {
+  if (o === NFA_START) return pos === 0;
+  if (o === NFA_END) return pos === len;
+  if (o === NFA_MSTART) return pos === 0 || isLineTerm(input.charCodeAt(pos - 1));
+  if (o === NFA_MEND) return pos === len || isLineTerm(input.charCodeAt(pos));
+  if (o === NFA_WORD || o === NFA_NOT_WORD) return isWordBoundary(input, pos, len) === (o === NFA_WORD);
+  return evalLookahead(a, pos, len, input, lookaheads, laCtx!, depth) === (o === NFA_LOOKAHEAD || o === NFA_LOOKBEHIND);
+}
+
+function checkGrpBudget(nfa: TemplateNFA, len: number): boolean {
+  for (let i = 0; i < nfa.groupRepeats.length; i++) {
+    const spec = nfa.groupRepeats[i]!;
+    if (spec.minLen === Number.POSITIVE_INFINITY) continue;
+    let effHi: number;
+    if (spec.minLen >= 1) {
+      const maxK = Math.floor(len / spec.minLen);
+      if (spec.lo > maxK) continue;
+      effHi = spec.hi === -1 ? spec.lo : Math.min(spec.hi, maxK);
+    } else {
+      const cap = len + 1;
+      const effLo = Math.min(spec.lo, cap);
+      effHi = spec.hi === -1 ? effLo : Math.min(spec.hi, cap);
+    }
+    if (spec.sub.count * ((effHi >>> 5) + 1) > NFA_GROUP_WORDS_CAP) return false;
+  }
+  return true;
+}
+
+function initGrpStates(specs: NfaGroupRepeat[], len: number): GrpState[] {
+  const out: GrpState[] = new Array(specs.length);
+  for (let i = 0; i < specs.length; i++) {
+    const spec = specs[i]!;
+    const unbounded = spec.hi === -1;
+    let dead = false;
+    let effLo = 0;
+    let effHi = 0;
+    if (spec.minLen === Number.POSITIVE_INFINITY) {
+      if (spec.lo > 0) dead = true;
+    } else if (spec.minLen >= 1) {
+      const maxK = Math.floor(len / spec.minLen);
+      if (spec.lo > maxK) dead = true;
+      else {
+        effLo = spec.lo;
+        effHi = unbounded ? spec.lo : Math.min(spec.hi, maxK);
+      }
+    } else {
+      const cap = len + 1;
+      effLo = Math.min(spec.lo, cap);
+      effHi = unbounded ? effLo : Math.min(spec.hi, cap);
+    }
+    const cnt = spec.sub.count;
+    const words = dead ? 0 : (effHi >>> 5) + 1;
+    out[i] = {
+      sub: spec.sub,
+      effLo,
+      effHi,
+      unbounded,
+      dead,
+      words,
+      currBits: new Uint32Array(cnt * words),
+      nextBits: new Uint32Array(cnt * words),
+      currActive: new Int32Array(dead ? 0 : cnt),
+      nextActive: new Int32Array(dead ? 0 : cnt),
+      currMaxW: new Int32Array(dead ? 0 : cnt),
+      nextMaxW: new Int32Array(dead ? 0 : cnt),
+      currActiveLen: 0,
+      nextActiveLen: 0,
+      inNext: new Int32Array(dead ? 0 : cnt),
+      inNextGen: 1,
+      vis: new Int32Array(dead ? 0 : cnt),
+      visGen: 0,
+      stack: new Int32Array(dead ? 0 : cnt),
+      epsList: new Int32Array(dead ? 0 : cnt),
+      tmpBits: new Uint32Array(words),
+      matchBits: new Uint32Array(words),
+      pushedGen: 0,
+    };
+  }
+  return out;
+}
+
+function hasBitInRange(bits: Uint32Array, maxW: number, lo: number, hi: number): boolean {
+  const loW = lo >>> 5;
+  if (maxW < loW) return false;
+  const hiW = hi >>> 5;
+  const loB = lo & 31;
+  const hiB = hi & 31;
+  if (loW === hiW) return (bits[loW]! & (~0 << loB) & (~0 >>> (31 - hiB))) !== 0;
+  if ((bits[loW]! & (~0 << loB)) !== 0) return true;
+  const midEnd = maxW < hiW ? maxW : hiW - 1;
+  for (let w = loW + 1; w <= midEnd; w++) {
+    if (bits[w] !== 0) return true;
+  }
+  return maxW >= hiW && (bits[hiW]! & (~0 >>> (31 - hiB))) !== 0;
+}
+
+function epsSub(
+  gs: GrpState,
+  initial: number,
+  pos: number,
+  len: number,
+  input: string,
+  lookaheads: NfaLookahead[],
+  laCtx: (LaState | undefined)[] | null,
+  depth: number
+): number {
+  if (initial < 0) return 0;
+  const sub = gs.sub;
+  const { op, arg, out1, out2 } = sub;
+  const vis = gs.vis;
+  const stack = gs.stack;
+  const epsList = gs.epsList;
+  if (gs.visGen >= 0x7ffffff0) {
+    vis.fill(0);
+    gs.visGen = 0;
+  }
+  const gen = ++gs.visGen;
+  vis[initial] = gen;
+  let sp = 0;
+  stack[sp++] = initial;
+  let epsLen = 0;
+  let matched = 0;
+  while (sp > 0) {
+    const s = stack[--sp]!;
+    const o = op[s]!;
+    if (o === NFA_MATCH) {
+      matched = 1;
+    } else if (o === NFA_SPLIT) {
+      const a = out1[s]!;
+      if (a >= 0 && vis[a] !== gen) {
+        vis[a] = gen;
+        stack[sp++] = a;
+      }
+      const b = out2[s]!;
+      if (b >= 0 && vis[b] !== gen) {
+        vis[b] = gen;
+        stack[sp++] = b;
+      }
+    } else if (o >= NFA_START) {
+      if (evalAssert(o, arg[s]!, pos, len, input, lookaheads, laCtx, depth)) {
+        const a = out1[s]!;
+        if (a >= 0 && vis[a] !== gen) {
+          vis[a] = gen;
+          stack[sp++] = a;
+        }
+      }
+    } else {
+      epsList[epsLen++] = s;
+    }
+  }
+  return (epsLen << 1) | matched;
+}
+
+function orSubBits(gs: GrpState, q: number, src: Uint32Array, srcOff: number, srcMaxW: number): void {
+  const base = q * gs.words;
+  const nextBits = gs.nextBits;
+  if (gs.inNext[q] !== gs.inNextGen) {
+    gs.inNext[q] = gs.inNextGen;
+    gs.nextActive[gs.nextActiveLen++] = q;
+    gs.nextMaxW[q] = srcMaxW;
+    for (let w = 0; w <= srcMaxW; w++) nextBits[base + w] = src[srcOff + w]!;
+  } else {
+    if (srcMaxW > gs.nextMaxW[q]!) gs.nextMaxW[q] = srcMaxW;
+    for (let w = 0; w <= srcMaxW; w++) nextBits[base + w]! |= src[srcOff + w];
+  }
+}
+
+function injectGroupBits(
+  gs: GrpState,
+  srcBits: Uint32Array,
+  srcMaxW: number,
+  pos: number,
+  len: number,
+  input: string,
+  lookaheads: NfaLookahead[],
+  laCtx: (LaState | undefined)[] | null,
+  depth: number
+): boolean {
+  const packed = epsSub(gs, gs.sub.start, pos, len, input, lookaheads, laCtx, depth);
+  const epsMatched = (packed & 1) !== 0;
+  const epsLen = packed >>> 1;
+  let maxW = srcMaxW;
+  if (epsMatched) {
+    let minK = -1;
+    for (let w = 0; w <= maxW; w++) {
+      const v = srcBits[w]!;
+      if (v !== 0) {
+        minK = (w << 5) + (31 - Math.clz32(v & -v));
+        break;
+      }
+    }
+    if (minK >= 0) {
+      // zero-width sub-match can repeat arbitrarily at pos, saturating all counts >= minK up to effHi
+      const hiW = gs.effHi >>> 5;
+      const hiB = gs.effHi & 31;
+      for (let w = maxW + 1; w <= hiW; w++) srcBits[w] = 0;
+      const w0 = minK >>> 5;
+      const b0 = minK & 31;
+      if (w0 === hiW) {
+        srcBits[w0]! |= (~0 << b0) & (~0 >>> (31 - hiB));
+      } else {
+        srcBits[w0]! |= ~0 << b0;
+        for (let w = w0 + 1; w < hiW; w++) srcBits[w] = 0xffffffff;
+        srcBits[hiW]! |= ~0 >>> (31 - hiB);
+      }
+      maxW = hiW;
+    }
+  }
+  const canExit = hasBitInRange(srcBits, maxW, gs.effLo, gs.effHi);
+  if (!gs.unbounded) {
+    const hiW = gs.effHi >>> 5;
+    if (maxW >= hiW) srcBits[hiW]! &= ~(1 << (gs.effHi & 31));
+    while (maxW >= 0 && srcBits[maxW] === 0) maxW--;
+  }
+  if (maxW >= 0 && epsLen > 0) {
+    for (let k = 0; k < epsLen; k++) orSubBits(gs, gs.epsList[k]!, srcBits, 0, maxW);
+  }
+  return canExit;
+}
+
+function stepGroupRepeat(
+  gs: GrpState,
+  c: number,
+  nextPos: number,
+  len: number,
+  input: string,
+  lookaheads: NfaLookahead[],
+  laCtx: (LaState | undefined)[] | null,
+  depth: number
+): boolean {
+  const sub = gs.sub;
+  const { op, arg, out1, classes } = sub;
+  const currBits = gs.currBits;
+  const matchBits = gs.matchBits;
+  const words = gs.words;
+  let matchMaxW = -1;
+  const currLen = gs.currActiveLen;
+  for (let idx = 0; idx < currLen; idx++) {
+    const q = gs.currActive[idx]!;
+    const qMaxW = gs.currMaxW[q]!;
+    const base = q * words;
+    if (matchNfaAtom(op[q]!, arg[q]!, classes, c)) {
+      const packed = epsSub(gs, out1[q]!, nextPos, len, input, lookaheads, laCtx, depth);
+      const matched = (packed & 1) !== 0;
+      const epsLen = packed >>> 1;
+      for (let k = 0; k < epsLen; k++) orSubBits(gs, gs.epsList[k]!, currBits, base, qMaxW);
+      if (matched) {
+        if (qMaxW > matchMaxW) {
+          for (let w = matchMaxW + 1; w <= qMaxW; w++) matchBits[w] = 0;
+          matchMaxW = qMaxW;
+        }
+        for (let w = 0; w <= qMaxW; w++) matchBits[w]! |= currBits[base + w];
+      }
+    }
+    for (let w = 0; w <= qMaxW; w++) currBits[base + w] = 0;
+  }
+  gs.currActiveLen = 0;
+  if (matchMaxW < 0) return false;
+  const hiW = gs.effHi >>> 5;
+  const hiB = gs.effHi & 31;
+  const wasSat = gs.unbounded && matchMaxW >= hiW && (matchBits[hiW]! & (1 << hiB)) !== 0;
+  let carry = 0;
+  for (let w = 0; w <= matchMaxW; w++) {
+    const v = matchBits[w]!;
+    matchBits[w] = (v << 1) | carry;
+    carry = v >>> 31;
+  }
+  if (carry !== 0 && matchMaxW + 1 < words) {
+    matchMaxW++;
+    matchBits[matchMaxW] = carry;
+  }
+  if (matchMaxW > hiW) matchMaxW = hiW;
+  if (matchMaxW === hiW) matchBits[hiW]! &= ~0 >>> (31 - hiB);
+  if (wasSat) {
+    if (matchMaxW < hiW) {
+      for (let w = matchMaxW + 1; w <= hiW; w++) matchBits[w] = 0;
+      matchMaxW = hiW;
+    }
+    matchBits[hiW]! |= 1 << hiB;
+  }
+  while (matchMaxW >= 0 && matchBits[matchMaxW] === 0) matchMaxW--;
+  if (matchMaxW < 0) return false;
+  return injectGroupBits(gs, matchBits, matchMaxW, nextPos, len, input, lookaheads, laCtx, depth);
+}
+
+function swapGrpStates(grpStates: GrpState[]): void {
+  for (let i = 0; i < grpStates.length; i++) {
+    const gs = grpStates[i]!;
+    const tmpBits = gs.currBits;
+    gs.currBits = gs.nextBits;
+    gs.nextBits = tmpBits;
+    const tmpAct = gs.currActive;
+    gs.currActive = gs.nextActive;
+    gs.nextActive = tmpAct;
+    const tmpMax = gs.currMaxW;
+    gs.currMaxW = gs.nextMaxW;
+    gs.nextMaxW = tmpMax;
+    gs.currActiveLen = gs.nextActiveLen;
+    gs.nextActiveLen = 0;
+    if (gs.inNextGen >= 0x7ffffff0) {
+      gs.inNext.fill(0);
+      gs.inNextGen = 1;
+    } else {
+      gs.inNextGen++;
+    }
+  }
 }
 
 function evalLookahead(
@@ -1261,12 +1712,13 @@ function evalLookahead(
   if (st.steps >= len && st.steps >= 64) {
     if (la.behind) {
       if (la.fwd === undefined) {
-        la.fwd = compileNfaNode(la.ast, lookaheads, { used: 0 }, false, true, la.maxLen, la.laIds)!;
+        la.fwd = compileNfaNode(la.ast, lookaheads, { used: 0 }, false, true, la.maxLen, la.laIds, la.laDepth, false)!;
       }
       st.table = runNfaTable(la.fwd, input, len, true, depth + 1, laCtx);
     } else {
       if (la.rev === undefined) {
-        la.rev = compileNfaNode(reverseNfaNode(la.ast), lookaheads, { used: 0 }, false, false, la.maxLen, la.laIds)!;
+        const revAst = reverseNfaNode(la.ast)!;
+        la.rev = compileNfaNode(revAst, lookaheads, { used: 0 }, false, false, la.maxLen, la.laIds, la.laDepth, false)!;
       }
       st.table = runNfaTable(la.rev, input, len, false, depth + 1, laCtx);
     }
@@ -1298,7 +1750,8 @@ function addNfaState(
   stopOnMatch: boolean,
   forward: boolean,
   depth: number,
-  laCtx: (LaState | undefined)[] | null
+  laCtx: (LaState | undefined)[] | null,
+  grpStates: GrpState[] | null
 ): number {
   const vis = frame.vis;
   if (initial < 0 || vis[initial] === gen) return dstLen;
@@ -1339,6 +1792,23 @@ function addNfaState(
           stack[sp++] = a;
         }
       }
+    } else if (o === NFA_REPEAT_GROUP) {
+      const gs = grpStates![arg[s]!]!;
+      if (!gs.dead) {
+        gs.tmpBits[0] = 1;
+        const canExit = injectGroupBits(gs, gs.tmpBits, 0, pos, len, input, nfa.lookaheads, laCtx, depth);
+        if (gs.nextActiveLen > 0 && gs.pushedGen !== gen) {
+          gs.pushedGen = gen;
+          dst[n++] = s;
+        }
+        if (canExit) {
+          const a = out1[s]!;
+          if (a >= 0 && vis[a] !== gen) {
+            vis[a] = gen;
+            stack[sp++] = a;
+          }
+        }
+      }
     } else if (o === NFA_STR) {
       const str = nfa.strings[arg[s]!]!;
       const slen = str.length;
@@ -1346,22 +1816,10 @@ function addNfaState(
       if (matchPos >= 0 && matchPos + slen <= len && input.startsWith(str, matchPos)) {
         frame.strRing![(frame.curStep + slen) & 127]!.push(out1[s]!);
         frame.pendingCount++;
+        frame.strDirty = true;
       }
     } else if (o >= NFA_START) {
-      const ok =
-        o === NFA_START
-          ? pos === 0
-          : o === NFA_END
-            ? pos === len
-            : o === NFA_MSTART
-              ? pos === 0 || isLineTerm(input.charCodeAt(pos - 1))
-              : o === NFA_MEND
-                ? pos === len || isLineTerm(input.charCodeAt(pos))
-                : o === NFA_WORD || o === NFA_NOT_WORD
-                  ? isWordBoundary(input, pos, len) === (o === NFA_WORD)
-                  : evalLookahead(arg[s]!, pos, len, input, nfa.lookaheads, laCtx!, depth) ===
-                    (o === NFA_LOOKAHEAD || o === NFA_LOOKBEHIND);
-      if (ok) {
+      if (evalAssert(o, arg[s]!, pos, len, input, nfa.lookaheads, laCtx, depth)) {
         const a = out1[s]!;
         if (a >= 0 && vis[a] !== gen) {
           vis[a] = gen;
@@ -1388,7 +1846,8 @@ function drainStrRing(
   stopOnMatch: boolean,
   forward: boolean,
   depth: number,
-  laCtx: (LaState | undefined)[] | null
+  laCtx: (LaState | undefined)[] | null,
+  grpStates: GrpState[] | null
 ): number {
   const bucket = frame.strRing![nextStep & 127]!;
   const bLen = bucket.length;
@@ -1396,7 +1855,22 @@ function drainStrRing(
   frame.pendingCount -= bLen;
   let n = dstLen;
   for (let k = 0; k < bLen; k++) {
-    n = addNfaState(dst, n, bucket[k]!, nextPos, len, input, nfa, frame, gen, stopOnMatch, forward, depth, laCtx);
+    n = addNfaState(
+      dst,
+      n,
+      bucket[k]!,
+      nextPos,
+      len,
+      input,
+      nfa,
+      frame,
+      gen,
+      stopOnMatch,
+      forward,
+      depth,
+      laCtx,
+      grpStates
+    );
     if (n < 0) {
       bucket.length = 0;
       return -1;
@@ -1420,7 +1894,8 @@ function stepNfa(
   stopOnMatch: boolean,
   forward: boolean,
   depth: number,
-  laCtx: (LaState | undefined)[] | null
+  laCtx: (LaState | undefined)[] | null,
+  grpStates: GrpState[] | null
 ): number {
   const { op, arg, out1, classes, repeats } = nfa;
   const curr = frame.curr;
@@ -1489,7 +1964,36 @@ function stepNfa(
           stopOnMatch,
           forward,
           depth,
-          laCtx
+          laCtx,
+          grpStates
+        );
+        if (nextLen < 0) return -1;
+      }
+      continue;
+    }
+    if (o === NFA_REPEAT_GROUP) {
+      const gs = grpStates![arg[s]!]!;
+      const canExit = stepGroupRepeat(gs, c, nextPos, len, input, nfa.lookaheads, laCtx, depth);
+      if (gs.nextActiveLen > 0 && gs.pushedGen !== nextGen) {
+        gs.pushedGen = nextGen;
+        next[nextLen++] = s;
+      }
+      if (canExit) {
+        nextLen = addNfaState(
+          next,
+          nextLen,
+          out1[s]!,
+          nextPos,
+          len,
+          input,
+          nfa,
+          frame,
+          nextGen,
+          stopOnMatch,
+          forward,
+          depth,
+          laCtx,
+          grpStates
         );
         if (nextLen < 0) return -1;
       }
@@ -1509,7 +2013,8 @@ function stepNfa(
         stopOnMatch,
         forward,
         depth,
-        laCtx
+        laCtx,
+        grpStates
       );
       if (nextLen < 0) return -1;
     }
@@ -1517,7 +2022,7 @@ function stepNfa(
   return nextLen;
 }
 
-function swapNfaFrame(frame: NfaFrame, hasRepeats: boolean): void {
+function swapNfaFrame(frame: NfaFrame, hasRepeats: boolean, grpStates: GrpState[] | null): void {
   const tmp = frame.curr;
   frame.curr = frame.next;
   frame.next = tmp;
@@ -1526,6 +2031,7 @@ function swapNfaFrame(frame: NfaFrame, hasRepeats: boolean): void {
     frame.currZeroGen = frame.nextZeroGen;
     frame.nextZeroGen = tmpZero;
   }
+  if (grpStates) swapGrpStates(grpStates);
 }
 
 function runNfaProbe(
@@ -1541,6 +2047,7 @@ function runNfaProbe(
   const repCount = nfa.repeats.length;
   const hasRepeats = repCount > 0;
   const hasStrings = nfa.strings.length > 0;
+  const grpStates = nfa.groupRepeats.length > 0 ? initGrpStates(nfa.groupRepeats, len) : null;
   const limit = forward ? len - startPos : startPos;
   const dir = forward ? 1 : -1;
   const frame = getNfaFrame(depth, nfa.count, repCount, hasStrings, limit);
@@ -1561,13 +2068,14 @@ function runNfaProbe(
     true,
     forward,
     depth,
-    laCtx
+    laCtx,
+    grpStates
   );
   if (currLen < 0) {
     frame.steps = 0;
     return true;
   }
-  swapNfaFrame(frame, hasRepeats);
+  swapNfaFrame(frame, hasRepeats, grpStates);
 
   for (let step = 0; step < limit; step++) {
     if (currLen === 0 && anchored && frame.pendingCount === 0) {
@@ -1594,7 +2102,8 @@ function runNfaProbe(
       true,
       forward,
       depth,
-      laCtx
+      laCtx,
+      grpStates
     );
     if (nextLen < 0) {
       frame.steps = nextStep;
@@ -1614,7 +2123,8 @@ function runNfaProbe(
         true,
         forward,
         depth,
-        laCtx
+        laCtx,
+        grpStates
       );
       if (nextLen < 0) {
         frame.steps = nextStep;
@@ -1635,14 +2145,15 @@ function runNfaProbe(
         true,
         forward,
         depth,
-        laCtx
+        laCtx,
+        grpStates
       );
       if (nextLen < 0) {
         frame.steps = nextStep;
         return true;
       }
     }
-    swapNfaFrame(frame, hasRepeats);
+    swapNfaFrame(frame, hasRepeats, grpStates);
     currLen = nextLen;
     currGen = nextGen;
   }
@@ -1661,6 +2172,7 @@ function runNfaTable(
   const repCount = nfa.repeats.length;
   const hasRepeats = repCount > 0;
   const hasStrings = nfa.strings.length > 0;
+  const grpStates = nfa.groupRepeats.length > 0 ? initGrpStates(nfa.groupRepeats, len) : null;
   const frame = getNfaFrame(depth, nfa.count, repCount, hasStrings, len);
   const start = nfa.start;
   const table = new Uint8Array(len + 1);
@@ -1683,10 +2195,11 @@ function runNfaTable(
     false,
     forward,
     depth,
-    laCtx
+    laCtx,
+    grpStates
   );
   if (frame.matched) table[initPos] = 1;
-  swapNfaFrame(frame, hasRepeats);
+  swapNfaFrame(frame, hasRepeats, grpStates);
 
   for (let step = 0; step < len; step++) {
     const pos = forward ? step : len - step;
@@ -1710,7 +2223,8 @@ function runNfaTable(
       false,
       forward,
       depth,
-      laCtx
+      laCtx,
+      grpStates
     );
     if (frame.pendingCount > 0) {
       nextLen = drainStrRing(
@@ -1726,7 +2240,8 @@ function runNfaTable(
         false,
         forward,
         depth,
-        laCtx
+        laCtx,
+        grpStates
       );
     }
     nextLen = addNfaState(
@@ -1742,19 +2257,27 @@ function runNfaTable(
       false,
       forward,
       depth,
-      laCtx
+      laCtx,
+      grpStates
     );
     if (frame.matched) table[nextPos] = 1;
-    swapNfaFrame(frame, hasRepeats);
+    swapNfaFrame(frame, hasRepeats, grpStates);
     currLen = nextLen;
     currGen = nextGen;
   }
   return table;
 }
 
-function runTemplateNFA(nfa: TemplateNFA, input: string): boolean {
+function runTemplateNFA(nfa: TemplateNFA, input: string): boolean | null {
+  const len = input.length;
+  if (!checkGrpBudget(nfa, len)) return null;
+  for (let i = 0; i < nfa.lookaheads.length; i++) {
+    const la = nfa.lookaheads[i]!;
+    const sub = la.behind ? la.rev : la.fwd;
+    if (sub && !checkGrpBudget(sub, len)) return null;
+  }
   const laCtx = nfa.lookaheads.length > 0 ? new Array<LaState | undefined>(nfa.lookaheads.length) : null;
-  return runNfaProbe(nfa, input, 0, input.length, nfa.anchoredStart, true, 0, laCtx);
+  return runNfaProbe(nfa, input, 0, len, nfa.anchoredStart, true, 0, laCtx);
 }
 
 export function makeTemplateMatcher(pattern: RegExp, source: string, fast: string): { test(input: string): boolean } {
@@ -1770,10 +2293,14 @@ export function makeTemplateMatcher(pattern: RegExp, source: string, fast: strin
     if (!fallback) fallback = fast === source ? pattern : new RegExp(`^${fast}$`);
     return fallback;
   };
+  const runOrFallback = (nfa: TemplateNFA, input: string): boolean => {
+    const res = runTemplateNFA(nfa, input);
+    return res !== null ? res : getFallback().test(input);
+  };
   return {
     test(input: string): boolean {
       if (compiled !== undefined) {
-        return compiled instanceof RegExp ? compiled.test(input) : runTemplateNFA(compiled, input);
+        return compiled instanceof RegExp ? compiled.test(input) : runOrFallback(compiled, input);
       }
       if (ast === undefined) {
         ast = parseTemplateNFA(src);
@@ -1785,19 +2312,19 @@ export function makeTemplateMatcher(pattern: RegExp, source: string, fast: strin
         if (nfa) {
           compiled = nfa;
           ast = undefined;
-          return runTemplateNFA(nfa, input);
+          return runOrFallback(nfa, input);
         }
       }
       // unbounded unroll hit state cap; clamp group repeats to a power-of-2 input bound
       const len = input.length;
-      if (boundedNfa && len <= boundedBound) return runTemplateNFA(boundedNfa, input);
+      if (boundedNfa && len <= boundedBound) return runOrFallback(boundedNfa, input);
       let bound = 64;
       while (bound < len) bound *= 2;
       const nfa = compileNfaNode(ast!, [], { used: 0 }, true, true, bound, new Map());
       if (nfa) {
         boundedBound = bound;
         boundedNfa = nfa;
-        return runTemplateNFA(nfa, input);
+        return runOrFallback(nfa, input);
       }
       return getFallback().test(input);
     },
