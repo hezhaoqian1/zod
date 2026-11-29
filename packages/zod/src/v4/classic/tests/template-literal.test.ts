@@ -1221,4 +1221,40 @@ test("linear NFA handles Annex B escapes, lookbehind, deep parens, large enums, 
     z.string().regex(new RegExp(`a*(?=${"(?:a*(?:".repeat(64)}cd${")+)".repeat(64)})a+b`)),
   ]);
   expect(depthEdgeLa.safeParse(`${"a".repeat(120)}b`).success).toBe(false);
+
+  // large nested group repeats stay linear via sparse bitset rows, hi>=maxK simplification, and relaxed prefilter
+  const nested150 = z.templateLiteral([z.string().regex(/(a+)+b/), z.string().regex(/(?:(?:cd){0,150}e){0,40000}/)]);
+  const nested50k = z.templateLiteral([z.string().regex(/(a+)+b/), z.string().regex(/(?:(?:cd){0,50000}e){0,40000}/)]);
+  const nested25k = z.templateLiteral([z.string().regex(/(a+)+b/), z.string().regex(/(?:(?:cd){0,25000}e){0,40000}/)]);
+  const nested3Lvl = z.templateLiteral([
+    z.string().regex(/(a+)+b/),
+    z.string().regex(/(?:(?:(?:cd){0,25000}e){0,25000}f){0,40000}/),
+  ]);
+  for (const [schema, payload] of [
+    [nested150, `${"a".repeat(28)}!${"e".repeat(40_000)}`],
+    [nested50k, `${"a".repeat(28)}!${"e".repeat(40_000)}`],
+    [nested25k, `${"a".repeat(28)}!${"e".repeat(40_000)}`],
+    [nested3Lvl, `${"a".repeat(28)}!${"f".repeat(100_000)}`],
+  ] as [z.ZodTemplateLiteral<string>, string][]) {
+    for (const target of [schema, z.compile(schema, { strict: true })]) {
+      expect(target.safeParse(payload).success).toBe(false);
+      const t0 = performance.now();
+      target.safeParse(payload);
+      expect(performance.now() - t0).toBeLessThan(50);
+    }
+  }
+  expect(nested150.safeParse(`${"a".repeat(28)}b${"e".repeat(40_000)}`).success).toBe(true);
+  expect(nested150.safeParse(`${"a".repeat(28)}b${"e".repeat(40_001)}`).success).toBe(false);
+  expect(nested150.safeParse(`ab${"cd".repeat(150)}e`).success).toBe(true);
+  expect(nested150.safeParse(`ab${"cd".repeat(151)}e`).success).toBe(false);
+  expect(nested50k.safeParse(`ab${"e".repeat(40_000)}`).success).toBe(true);
+  expect(nested50k.safeParse(`ab${"e".repeat(40_001)}`).success).toBe(false);
+  expect(nested3Lvl.safeParse(`ab${"f".repeat(40_000)}`).success).toBe(true);
+  expect(nested3Lvl.safeParse(`ab${"f".repeat(40_001)}`).success).toBe(false);
+  const negLa3Lvl = z.templateLiteral([
+    z.string().regex(/(?!ab{2,5})a[ab]+/),
+    z.string().regex(/(?:(?:(?:cd){0,25000}e){0,25000}f){0,40000}/),
+  ]);
+  expect(negLa3Lvl.safeParse("abf").success).toBe(true);
+  expect(negLa3Lvl.safeParse("abbbf").success).toBe(false);
 }, 120_000);
