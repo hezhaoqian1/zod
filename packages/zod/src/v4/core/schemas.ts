@@ -226,44 +226,39 @@ export const $ZodType: core.$constructor<$ZodType> = /*@__PURE__*/ core.$constru
 
       const runChecks = (
         payload: ParsePayload,
-        ctx?: ParseContextInternal | undefined
+        ctx?: ParseContextInternal | undefined,
+        start = 0,
+        isAborted = util.aborted(payload)
       ): util.MaybeAsync<ParsePayload> => {
         if (payload.memo) return payload;
 
-        let isAborted = util.aborted(payload);
-
-        let asyncResult!: Promise<unknown> | undefined;
-        for (const ch of checks) {
+        for (let i = start; i < checks.length; i++) {
+          const ch = checks[i]!;
           if (ch._zod.def.when) {
             if (util.explicitlyAborted(payload) || !ch._zod.def.when(payload)) continue;
           } else if (isAborted) {
             continue;
           }
           const currLen = payload.issues.length;
-          const _ = ch._zod.check(payload as any) as any as ParsePayload;
+          const _ = ch._zod.check(payload as any);
 
-          if (asyncResult || _ instanceof Promise) {
-            if (ctx?.async === false) util.throwAsync(_ as unknown as Promise<unknown>);
-            asyncResult = (asyncResult ?? Promise.resolve()).then(async () => {
-              await _;
-              const nextLen = payload.issues.length;
-              if (nextLen === currLen) return;
-              util.attachSchema(payload.issues, currLen, inst);
-              if (!isAborted) isAborted = util.aborted(payload, currLen);
+          if (_ instanceof Promise) {
+            if (ctx?.async === false) util.throwAsync(_);
+            // continue remaining checks after this promise settles so abort, when(), mutations, and issue order stay sequential
+            return _.then(() => {
+              if (payload.issues.length !== currLen) {
+                util.attachSchema(payload.issues, currLen, inst);
+                if (!isAborted) isAborted = util.aborted(payload, currLen);
+              }
+              return runChecks(payload, ctx, i + 1, isAborted);
             });
-          } else {
-            const nextLen = payload.issues.length;
-            if (nextLen === currLen) continue;
+          }
+          if (payload.issues.length !== currLen) {
             util.attachSchema(payload.issues, currLen, inst);
             if (!isAborted) isAborted = util.aborted(payload, currLen);
           }
         }
 
-        if (asyncResult) {
-          return asyncResult.then(() => {
-            return payload;
-          });
-        }
         return payload;
       };
 

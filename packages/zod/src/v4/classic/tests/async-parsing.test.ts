@@ -379,3 +379,94 @@ test("ensure early async failure prevents follow-up refinement checks", async ()
   //   expect(count).toBe(2);
   // });
 });
+
+test("async checks run sequentially, honor abort/when/mutations, keep issue order, and skip checks after rejection", async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    // async abort:true stops subsequent sync, async, and when-guarded checks
+    const ran: string[] = [];
+    const gated = z.refine(() => {
+      ran.push("gated");
+      return false;
+    }, "gated");
+    gated._zod.def.when = () => {
+      ran.push("when");
+      return true;
+    };
+    const abortSchema = z
+      .string()
+      .refine(
+        async () => {
+          await new Promise((r) => setTimeout(r, 10));
+          ran.push("first");
+          return false;
+        },
+        { message: "first", abort: true }
+      )
+      .refine(() => {
+        ran.push("sync");
+        return false;
+      }, "sync")
+      .refine(async () => {
+        ran.push("async");
+        return false;
+      }, "async")
+      .check(gated);
+    const abortRes = await abortSchema.safeParseAsync("x");
+    expect(abortRes.success).toBe(false);
+    if (!abortRes.success) expect(abortRes.error.issues.map((i) => i.message)).toEqual(["first"]);
+    expect(ran).toEqual(["first"]);
+
+    // custom when() sees earlier async value mutations and non-aborting issues
+    let seenInWhen: { value: unknown; issues: number } | undefined;
+    const mutateCheck = z.refine(async () => false, "c0");
+    const origCheck = mutateCheck._zod.check;
+    mutateCheck._zod.check = async (payload) => {
+      await new Promise((r) => setTimeout(r, 10));
+      payload.value = `${String(payload.value)}!`;
+      return origCheck(payload);
+    };
+    const observeCheck = z.refine(() => false, "c1");
+    observeCheck._zod.def.when = (payload) => {
+      seenInWhen = { value: payload.value, issues: payload.issues.length };
+      return payload.value === "hi!" && payload.issues.length === 1;
+    };
+    const whenRes = await z.string().check(mutateCheck, observeCheck).safeParseAsync("hi");
+    expect(seenInWhen).toEqual({ value: "hi!", issues: 1 });
+    expect(whenRes.success).toBe(false);
+    if (!whenRes.success) expect(whenRes.error.issues.map((i) => i.message)).toEqual(["c0", "c1"]);
+
+    // slower earlier check still emits issues in declaration order
+    const ordered = z
+      .string()
+      .refine(async () => {
+        await new Promise((r) => setTimeout(r, 15));
+        return false;
+      }, "slow-first")
+      .refine(async () => false, "fast-second");
+    const orderRes = await ordered.safeParseAsync("x");
+    expect(orderRes.success).toBe(false);
+    if (!orderRes.success) expect(orderRes.error.issues.map((i) => i.message)).toEqual(["slow-first", "fast-second"]);
+
+    // rejecting earlier check skips later checks without leaking unhandledRejection
+    let afterReject = false;
+    const rejecting = z
+      .string()
+      .refine(async () => {
+        throw new Error("check0 boom");
+      })
+      .refine(async () => {
+        afterReject = true;
+        throw new Error("check1 boom");
+      });
+    await expect(rejecting.parseAsync("x")).rejects.toThrow("check0 boom");
+    expect(afterReject).toBe(false);
+
+    await new Promise((r) => setTimeout(r, 0));
+    expect(unhandled).toEqual([]);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+});
