@@ -93,13 +93,11 @@ type DeepPartialTagged<T extends core.SomeType, Tag> =
   : T;
 
 /** Distributes `.partial()` through every object in a schema type, preserving the wrappers around them. */
-export type DeepPartial<T extends core.SomeType> = 0 extends 1 & T
-  ? T
-  : T extends any
-    ? [T["_zod"]["def"]["type"]] extends [DeepPartialTag]
-      ? DeepPartialTagged<T, T["_zod"]["def"]["type"]>
-      : T
-    : never;
+export type DeepPartial<T extends core.SomeType> = T extends any
+  ? T["_zod"]["def"]["type"] extends DeepPartialTag
+    ? DeepPartialTagged<T, T["_zod"]["def"]["type"]>
+    : T
+  : never;
 
 /** Returns a copy of the schema with every nested object's properties made optional. */
 export function deepPartial<T extends core.SomeType>(schema: T): DeepPartial<T> {

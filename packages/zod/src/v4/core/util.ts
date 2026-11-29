@@ -177,14 +177,20 @@ export type BuiltIn =
   | Generator
   | Promise<unknown>
   | RegExp;
-// check BuiltIn first (Map and Set carry Symbol.toStringTag) so objects, tuples, arrays, and primitives take one branch to Readonly<T>
-export type MakeReadonly<T> = T extends BuiltIn
-  ? T extends Map<infer K, infer V>
-    ? ReadonlyMap<K, V>
-    : T extends Set<infer V>
-      ? ReadonlySet<V>
+// check arrays/tuples before BuiltIn so Array subclasses with Symbol.toStringTag stay readonly, while plain objects take two checks directly to Readonly<T>
+export type MakeReadonly<T> = T extends readonly unknown[]
+  ? T extends [infer Head, ...infer Tail]
+    ? readonly [Head, ...Tail]
+    : T extends Array<infer V>
+      ? ReadonlyArray<V>
       : T
-  : Readonly<T>;
+  : T extends BuiltIn
+    ? T extends Map<infer K, infer V>
+      ? ReadonlyMap<K, V>
+      : T extends Set<infer V>
+        ? ReadonlySet<V>
+        : T
+    : Readonly<T>;
 export type SomeObject = Record<PropertyKey, any>;
 export type Identity<T> = T;
 export type Flatten<T> = Identity<{ [k in keyof T]: T[k] }>;

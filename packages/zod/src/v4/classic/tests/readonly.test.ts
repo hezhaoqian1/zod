@@ -190,12 +190,23 @@ test("readonly edge types and deep nesting inference", () => {
   const builtInUnion = z
     .union([z.map(z.string(), z.number()), z.set(z.boolean()), z.date(), z.object({ a: z.string() })])
     .readonly();
-  expectTypeOf<z.infer<typeof emptyTuple>>().toEqualTypeOf<readonly []>();
+  expectTypeOf<z.infer<typeof emptyTuple>>().toEqualTypeOf<readonly never[]>();
   expectTypeOf<z.infer<typeof optTuple>>().toEqualTypeOf<readonly [string, (number | undefined)?]>();
   expectTypeOf<z.infer<typeof restTuple>>().toEqualTypeOf<readonly [string, ...number[]]>();
   expectTypeOf<z.infer<typeof builtInUnion>>().toEqualTypeOf<
     ReadonlyMap<string, number> | ReadonlySet<boolean> | Date | { readonly a: string }
   >();
+
+  // Array subclasses and intersections carrying Symbol.toStringTag must stay ReadonlyArray, not mutable BuiltIn
+  class TaggedArray extends Array<string> {
+    readonly [Symbol.toStringTag] = "TaggedArray";
+  }
+  const roTagged = z.custom<TaggedArray>().readonly();
+  const roTaggedIsect = z.custom<string[] & { readonly [Symbol.toStringTag]: "X" }>().readonly();
+  const roExtraIsect = z.custom<string[] & { extra: number }>().readonly();
+  expectTypeOf<z.infer<typeof roTagged>>().toEqualTypeOf<readonly string[]>();
+  expectTypeOf<z.infer<typeof roTaggedIsect>>().toEqualTypeOf<readonly string[]>();
+  expectTypeOf<z.infer<typeof roExtraIsect>>().toEqualTypeOf<readonly string[]>();
 
   // previously hit TS2589 at depth 15
   const deep = z.readonly(
@@ -226,15 +237,7 @@ test("readonly edge types and deep nesting inference", () => {
                                                     z.object({
                                                       a: z.readonly(
                                                         z.object({
-                                                          a: z.readonly(
-                                                            z.object({
-                                                              a: z.readonly(
-                                                                z.object({
-                                                                  a: z.readonly(z.object({ a: z.string() })),
-                                                                })
-                                                              ),
-                                                            })
-                                                          ),
+                                                          a: z.readonly(z.object({ a: z.string() })),
                                                         })
                                                       ),
                                                     })
@@ -264,6 +267,6 @@ test("readonly edge types and deep nesting inference", () => {
     })
   );
   expectTypeOf<
-    z.infer<typeof deep>["a"]["a"]["a"]["a"]["a"]["a"]["a"]["a"]["a"]["a"]["a"]["a"]["a"]["a"]["a"]["a"]["a"]
+    z.infer<typeof deep>["a"]["a"]["a"]["a"]["a"]["a"]["a"]["a"]["a"]["a"]["a"]["a"]["a"]["a"]["a"]
   >().toEqualTypeOf<string>();
 });

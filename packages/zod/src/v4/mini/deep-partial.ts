@@ -90,13 +90,11 @@ type DeepPartialTagged<T extends core.SomeType, Tag> =
   : T;
 
 /** Mini counterpart of `classic/deep-partial.ts`'s `DeepPartial`. */
-export type DeepPartial<T extends core.SomeType> = 0 extends 1 & T
-  ? T
-  : T extends any
-    ? [T["_zod"]["def"]["type"]] extends [DeepPartialTag]
-      ? DeepPartialTagged<T, T["_zod"]["def"]["type"]>
-      : T
-    : never;
+export type DeepPartial<T extends core.SomeType> = T extends any
+  ? T["_zod"]["def"]["type"] extends DeepPartialTag
+    ? DeepPartialTagged<T, T["_zod"]["def"]["type"]>
+    : T
+  : never;
 
 /** See `classic/deep-partial.ts`. Mini variant uses `mini.partial(...)`. */
 export function deepPartial<T extends core.SomeType>(schema: T): DeepPartial<T> {

@@ -3452,7 +3452,7 @@ export type $InferZodRecordInput<
     : Record<core.input<Key> & PropertyKey, core.input<Value>>;
 
 export interface $ZodRecordInternals<Key extends $ZodRecordKey = $ZodRecordKey, Value extends SomeType = $ZodType>
-  extends _$ZodTypeInternals {
+  extends $ZodTypeInternals {
   def: $ZodRecordDef<Key, Value>;
   // members rather than base type arguments, which TypeScript 7.1 reports as circular for `z.json()`
   output: $InferZodRecordOutput<Key, Value>;
@@ -3674,10 +3674,8 @@ export interface $ZodMapDef<out Key extends SomeType = $ZodType, out Value exten
 }
 
 export interface $ZodMapInternals<out Key extends SomeType = $ZodType, out Value extends SomeType = $ZodType>
-  extends _$ZodTypeInternals {
+  extends $ZodTypeInternals<Map<core.output<Key>, core.output<Value>>, Map<core.input<Key>, core.input<Value>>> {
   def: $ZodMapDef<Key, Value>;
-  output: Map<core.output<Key>, core.output<Value>>;
-  input: Map<core.input<Key>, core.input<Value>>;
   isst: errors.$ZodIssueInvalidType | errors.$ZodIssueInvalidKey | errors.$ZodIssueInvalidElement<unknown>;
   optin?: "optional" | undefined;
   optout?: "optional" | undefined;
@@ -3801,10 +3799,9 @@ export interface $ZodSetDef<out T extends SomeType = $ZodType> extends $ZodTypeD
   valueType: T;
 }
 
-export interface $ZodSetInternals<out T extends SomeType = $ZodType> extends _$ZodTypeInternals {
+export interface $ZodSetInternals<out T extends SomeType = $ZodType>
+  extends $ZodTypeInternals<Set<core.output<T>>, Set<core.input<T>>> {
   def: $ZodSetDef<T>;
-  output: Set<core.output<T>>;
-  input: Set<core.input<T>>;
   isst: errors.$ZodIssueInvalidType;
   optin?: "optional" | undefined;
   optout?: "optional" | undefined;
@@ -3883,12 +3880,10 @@ export interface $ZodEnumDef<T extends util.EnumLike = util.EnumLike> extends $Z
 export interface $ZodEnumInternals<
   /** @ts-ignore Cast variance */
   out T extends util.EnumLike = util.EnumLike,
-> extends _$ZodTypeInternals {
+> extends $ZodTypeInternals<$InferEnumOutput<T>, $InferEnumInput<T>> {
   // enum: T;
 
   def: $ZodEnumDef<T>;
-  output: $InferEnumOutput<T>;
-  input: $InferEnumInput<T>;
   /** @deprecated Internal API, use with caution (not deprecated) */
   values: util.PrimitiveSet;
   /** @deprecated Internal API, use with caution (not deprecated) */
@@ -4306,10 +4301,9 @@ export interface $ZodDefaultDef<out T extends SomeType = $ZodType> extends $ZodT
   defaultValue: util.NoUndefined<core.output<T>>;
 }
 
-export interface $ZodDefaultInternals<out T extends SomeType = $ZodType> extends _$ZodTypeInternals {
+export interface $ZodDefaultInternals<out T extends SomeType = $ZodType>
+  extends $ZodTypeInternals<util.NoUndefined<core.output<T>>, core.input<T> | undefined> {
   def: $ZodDefaultDef<T>;
-  output: util.NoUndefined<core.output<T>>;
-  input: core.input<T> | undefined;
   optin: "defaulted";
   optout?: "optional" | undefined; // required
   isst: never;
@@ -4374,10 +4368,9 @@ export interface $ZodPrefaultDef<out T extends SomeType = $ZodType> extends $Zod
   defaultValue: core.input<T>;
 }
 
-export interface $ZodPrefaultInternals<out T extends SomeType = $ZodType> extends _$ZodTypeInternals {
+export interface $ZodPrefaultInternals<out T extends SomeType = $ZodType>
+  extends $ZodTypeInternals<core.output<T>, core.input<T> | undefined> {
   def: $ZodPrefaultDef<T>;
-  output: core.output<T>;
-  input: core.input<T> | undefined;
   optin: "defaulted";
   optout?: "optional" | undefined;
   isst: never;
@@ -4422,10 +4415,9 @@ export interface $ZodNonOptionalDef<out T extends SomeType = $ZodType> extends $
   innerType: T;
 }
 
-export interface $ZodNonOptionalInternals<out T extends SomeType = $ZodType> extends _$ZodTypeInternals {
+export interface $ZodNonOptionalInternals<out T extends SomeType = $ZodType>
+  extends $ZodTypeInternals<util.NoUndefined<core.output<T>>, util.NoUndefined<core.input<T>>> {
   def: $ZodNonOptionalDef<T>;
-  output: util.NoUndefined<core.output<T>>;
-  input: util.NoUndefined<core.input<T>>;
   isst: errors.$ZodIssueInvalidType;
   values: T["_zod"]["values"];
   optin: "optional" | undefined;
@@ -4520,10 +4512,9 @@ export interface $ZodSuccessDef<out T extends SomeType = $ZodType> extends $ZodT
   innerType: T;
 }
 
-export interface $ZodSuccessInternals<out T extends SomeType = $ZodType> extends _$ZodTypeInternals {
+export interface $ZodSuccessInternals<out T extends SomeType = $ZodType>
+  extends $ZodTypeInternals<boolean, core.input<T>> {
   def: $ZodSuccessDef<T>;
-  output: boolean;
-  input: core.input<T>;
   isst: never;
   optin: T["_zod"]["optin"];
   optout: "optional" | undefined;
@@ -4575,10 +4566,9 @@ export interface $ZodCatchDef<out T extends SomeType = $ZodType> extends $ZodTyp
   catchValue: (ctx: $ZodCatchCtx) => unknown;
 }
 
-export interface $ZodCatchInternals<out T extends SomeType = $ZodType> extends _$ZodTypeInternals {
+export interface $ZodCatchInternals<out T extends SomeType = $ZodType>
+  extends $ZodTypeInternals<core.output<T>, core.input<T>> {
   def: $ZodCatchDef<T>;
-  output: core.output<T>;
-  input: core.input<T>;
   optin: T["_zod"]["optin"];
   optout: T["_zod"]["optout"];
   isst: never;
@@ -4687,10 +4677,8 @@ export interface $ZodPipeDef<A extends SomeType = $ZodType, B extends SomeType =
 }
 
 export interface $ZodPipeInternals<out A extends SomeType = $ZodType, out B extends SomeType = $ZodType>
-  extends _$ZodTypeInternals {
+  extends $ZodTypeInternals<core.output<B>, core.input<A>> {
   def: $ZodPipeDef<A, B>;
-  output: core.output<B>;
-  input: core.input<A>;
   isst: never;
   values: A["_zod"]["values"];
   optin: A["_zod"]["optin"];
@@ -4749,10 +4737,8 @@ export interface $ZodCodecDef<A extends SomeType = $ZodType, B extends SomeType 
 }
 
 export interface $ZodCodecInternals<A extends SomeType = $ZodType, B extends SomeType = $ZodType>
-  extends _$ZodTypeInternals {
+  extends $ZodTypeInternals<core.output<B>, core.input<A>> {
   def: $ZodCodecDef<A, B>;
-  output: core.output<B>;
-  input: core.input<A>;
   isst: never;
   values: A["_zod"]["values"];
   optin: A["_zod"]["optin"];
@@ -4862,10 +4848,9 @@ export interface $ZodReadonlyDef<out T extends SomeType = $ZodType> extends $Zod
   innerType: T;
 }
 
-export interface $ZodReadonlyInternals<out T extends SomeType = $ZodType> extends _$ZodTypeInternals {
+export interface $ZodReadonlyInternals<out T extends SomeType = $ZodType>
+  extends $ZodTypeInternals<util.MakeReadonly<core.output<T>>, util.MakeReadonly<core.input<T>>> {
   def: $ZodReadonlyDef<T>;
-  output: util.MakeReadonly<core.output<T>>;
-  input: util.MakeReadonly<core.input<T>>;
   optin: T["_zod"]["optin"];
   optout: T["_zod"]["optout"];
   isst: never;
@@ -5148,10 +5133,8 @@ export interface $ZodFunctionDef<
 }
 
 export interface $ZodFunctionInternals<Args extends $ZodFunctionIn, Returns extends $ZodFunctionOut>
-  extends _$ZodTypeInternals {
+  extends $ZodTypeInternals<$InferOuterFunctionType<Args, Returns>, $InferInnerFunctionType<Args, Returns>> {
   def: $ZodFunctionDef<Args, Returns>;
-  output: $InferOuterFunctionType<Args, Returns>;
-  input: $InferInnerFunctionType<Args, Returns>;
   isst: errors.$ZodIssueInvalidType;
 }
 
@@ -5303,10 +5286,9 @@ export interface $ZodPromiseDef<out T extends SomeType = $ZodType> extends $ZodT
   innerType: T;
 }
 
-export interface $ZodPromiseInternals<out T extends SomeType = $ZodType> extends _$ZodTypeInternals {
+export interface $ZodPromiseInternals<out T extends SomeType = $ZodType>
+  extends $ZodTypeInternals<Promise<core.output<T>>, util.MaybeAsync<core.input<T>>> {
   def: $ZodPromiseDef<T>;
-  output: Promise<core.output<T>>;
-  input: util.MaybeAsync<core.input<T>>;
   isst: never;
 }
 
@@ -5342,10 +5324,9 @@ export interface $ZodLazyDef<out T extends SomeType = $ZodType> extends $ZodType
   getter: () => T;
 }
 
-export interface $ZodLazyInternals<out T extends SomeType = $ZodType> extends _$ZodTypeInternals {
+export interface $ZodLazyInternals<out T extends SomeType = $ZodType>
+  extends $ZodTypeInternals<core.output<T>, core.input<T>> {
   def: $ZodLazyDef<T>;
-  output: core.output<T>;
-  input: core.input<T>;
   isst: never;
   /** Auto-cached way to retrieve the inner schema */
   innerType: T;

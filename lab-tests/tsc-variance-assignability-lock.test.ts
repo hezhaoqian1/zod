@@ -854,10 +854,115 @@ function _checkCoreAugmentationInheritance(vals: {
   void [_a, _b, _c, _d, _e, _f, _g, _h];
 }
 
+// $ZodTypeInternals augmentation inheritance and recursive getter wrapper locks
+declare module "zod/v4/core" {
+  // biome-ignore lint/correctness/noUnusedVariables: declaration merging requires matching type parameter names
+  interface $ZodTypeInternals<O, I> {
+    _lockCoreInternalsTag?: string;
+  }
+}
+function _checkInternalsAugmentationAndRecursiveGetters(): void {
+  const _i1: string | undefined = _flatRec._zod._lockCoreInternalsTag;
+  const _i2: string | undefined = _flatMap._zod._lockCoreInternalsTag;
+  const _i3: string | undefined = _flatSet._zod._lockCoreInternalsTag;
+  const _i4: string | undefined = _flatEnm._zod._lockCoreInternalsTag;
+  const _i5: string | undefined = _flatDef._zod._lockCoreInternalsTag;
+  const _i6: string | undefined = _flatPre._zod._lockCoreInternalsTag;
+  const _i7: string | undefined = _flatNonopt._zod._lockCoreInternalsTag;
+  const _i8: string | undefined = _flatCat._zod._lockCoreInternalsTag;
+  const _i9: string | undefined = _flatPipe._zod._lockCoreInternalsTag;
+  const _i10: string | undefined = _flatCod._zod._lockCoreInternalsTag;
+  const _i11: string | undefined = _flatRo._zod._lockCoreInternalsTag;
+  const _i12: string | undefined = _flatLzy._zod._lockCoreInternalsTag;
+  const _i13: string | undefined = _flatPrm._zod._lockCoreInternalsTag;
+  const _i14: string | undefined = zm.success(zm.string())._zod._lockCoreInternalsTag;
+
+  const _r1 = z.object({
+    id: z.string(),
+    get x() {
+      return _r1.readonly().refine(() => true);
+    },
+  });
+  const _r2 = z.object({
+    id: z.string(),
+    get x() {
+      return _r2.readonly().pipe(z.any());
+    },
+  });
+  const _r3 = z.object({
+    id: z.string(),
+    get x() {
+      return _r3.readonly().transform((v) => v);
+    },
+  });
+  const _r4 = z.object({
+    id: z.string(),
+    get x() {
+      return _r4.nonoptional().refine(() => true);
+    },
+  });
+  const _r5 = z.object({
+    id: z.string(),
+    get x() {
+      return z.map(z.string(), _r5).refine(() => true);
+    },
+  });
+  const _r6 = z.object({
+    id: z.string(),
+    get x() {
+      return z.set(_r6).refine(() => true);
+    },
+  });
+  const _r7 = z.object({
+    id: z.string(),
+    get x() {
+      return z.lazy(() => _r7).refine(() => true);
+    },
+  });
+  const _r8 = z.object({
+    id: z.string(),
+    get x() {
+      return z.promise(_r8).refine(() => true);
+    },
+  });
+  const _r9 = zm.object({
+    id: zm.string(),
+    get x() {
+      return zm.readonly(_r9).check(zm.refine(() => true));
+    },
+  });
+  void [
+    _i1,
+    _i2,
+    _i3,
+    _i4,
+    _i5,
+    _i6,
+    _i7,
+    _i8,
+    _i9,
+    _i10,
+    _i11,
+    _i12,
+    _i13,
+    _i14,
+    _r1,
+    _r2,
+    _r3,
+    _r4,
+    _r5,
+    _r6,
+    _r7,
+    _r8,
+    _r9,
+  ];
+}
+
 function retainLocks(_locks?: [_EcosystemLocks, _PR5dLocks, _CoreInferAndFlatLocks]): boolean {
   void _checkFlatBaseBackcompat;
   void _checkMiniAndCoreVariance;
   void _checkCoreAugmentationInheritance;
+  void _checkInternalsAugmentationAndRecursiveGetters;
   return _locks === undefined;
 }
 

@@ -96,5 +96,17 @@ describe("mini deepPartial", () => {
     expectTypeOf<DeepPartial<z.ZodMiniReadonly<z.ZodMiniLazy<Obj>>>>().toEqualTypeOf<
       z.ZodMiniReadonly<z.ZodMiniLazy<z.ZodMiniObject<{ a: z.ZodMiniOptional<z.ZodMiniString> }, z.core.$strip>>>
     >();
+
+    // generic T preserves narrowed base constraint without leaking un-partialed T
+    const dpObj = <T extends z.ZodMiniObject<{ a: z.ZodMiniString }>>(s: T) => {
+      const r: z.ZodMiniObject<{ a: z.ZodMiniOptional<z.ZodMiniString> }, z.core.$strip> = z.deepPartial(s);
+      return r;
+    };
+    const dpUnion = <T extends z.ZodMiniObject<{ a: z.ZodMiniString }> | z.ZodMiniNumber>(s: T) => {
+      const r: z.ZodMiniObject<{ a: z.ZodMiniOptional<z.ZodMiniString> }, z.core.$strip> | z.ZodMiniNumber =
+        z.deepPartial(s);
+      return r;
+    };
+    void [dpObj, dpUnion];
   });
 });

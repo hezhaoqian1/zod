@@ -461,5 +461,24 @@ describe("visit (internal)", () => {
     expectTypeOf<DeepPartial<z.ZodXor<[Obj, z.ZodNumber]>>>().toEqualTypeOf<
       z.ZodUnion<[z.ZodObject<{ a: z.ZodOptional<z.ZodString> }, z.core.$strip>, z.ZodNumber]>
     >();
+
+    // generic T preserves narrowed base constraint without leaking un-partialed T
+    const dpObj = <T extends z.ZodObject<{ a: z.ZodString }>>(s: T) => {
+      const r: z.ZodObject<{ a: z.ZodOptional<z.ZodString> }, z.core.$strip> = deepPartial(s);
+      return r;
+    };
+    const dpArr = <T extends z.ZodArray<z.ZodObject<{ a: z.ZodString }>>>(s: T) => {
+      const r: z.ZodArray<z.ZodObject<{ a: z.ZodOptional<z.ZodString> }, z.core.$strip>> = deepPartial(s);
+      return r;
+    };
+    const dpOpt = <T extends z.ZodOptional<z.ZodObject<{ a: z.ZodString }>>>(s: T) => {
+      const r: z.ZodOptional<z.ZodObject<{ a: z.ZodOptional<z.ZodString> }, z.core.$strip>> = deepPartial(s);
+      return r;
+    };
+    const dpUnion = <T extends z.ZodObject<{ a: z.ZodString }> | z.ZodNumber>(s: T) => {
+      const r: z.ZodObject<{ a: z.ZodOptional<z.ZodString> }, z.core.$strip> | z.ZodNumber = deepPartial(s);
+      return r;
+    };
+    void [dpObj, dpArr, dpOpt, dpUnion];
   });
 });
