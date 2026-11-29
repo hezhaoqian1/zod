@@ -53,7 +53,7 @@ export interface ZodType<
   // base methods
   check(...checks: (core.CheckFn<core.output<this>> | core.$ZodCheck<core.output<this>>)[]): this;
   with(...checks: (core.CheckFn<core.output<this>> | core.$ZodCheck<core.output<this>>)[]): this;
-  clone(def?: Internals["def"], params?: { parent: boolean }): this;
+  clone(def?: Internals["def"], params?: core.util.CloneParams): this;
   register<R extends core.$ZodRegistry>(
     registry: R,
     ...meta: this extends R["_schema"]
@@ -75,10 +75,7 @@ export interface ZodType<
     data: unknown,
     params?: core.ParseContext<core.$ZodIssue>
   ): Promise<parse.ZodSafeParseResult<core.output<this>>>;
-  spa: (
-    data: unknown,
-    params?: core.ParseContext<core.$ZodIssue>
-  ) => Promise<parse.ZodSafeParseResult<core.output<this>>>;
+  spa(data: unknown, params?: core.ParseContext<core.$ZodIssue>): Promise<parse.ZodSafeParseResult<core.output<this>>>;
   validate(data: unknown, params?: core.ParseContext<core.$ZodIssue>): data is core.input<this>;
   validateAsync(data: unknown, params?: core.ParseContext<core.$ZodIssue>): Promise<boolean>;
 
@@ -1529,7 +1526,6 @@ export interface ZodArray<out T extends core.SomeType = core.$ZodType>
   length(len: number, params?: string | core.$ZodCheckLengthEqualsParams): this;
 
   unwrap(): T;
-  "~standard": ZodStandardSchemaWithJSON<this>;
 }
 export const ZodArray: core.$constructor<ZodArray> = /*@__PURE__*/ core.$constructor<ZodArray>(
   "ZodArray",

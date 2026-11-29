@@ -248,9 +248,12 @@ export type PrimitiveArray = Array<Primitive>;
 export type HasSize = { size: number };
 export type HasLength = { length: number }; // string | Array<unknown> | Set<unknown> | File;
 export type Numeric = number | bigint | Date;
+export interface CloneParams {
+  parent: boolean;
+}
 export type SafeParseResult<T> = SafeParseSuccess<T> | SafeParseError<T>;
-export type SafeParseSuccess<T> = { success: true; data: T; error?: never };
-export type SafeParseError<T> = {
+export type SafeParseSuccess<out T> = { success: true; data: T; error?: never };
+export type SafeParseError<out T> = {
   success: false;
   data?: never;
   error: errors.$ZodError<T>;
@@ -752,7 +755,7 @@ export function escapeRegex(str: string): string {
 }
 
 // zod-specific utils
-export function clone<T extends schemas.$ZodType>(inst: T, def?: T["_zod"]["def"], params?: { parent: boolean }): T {
+export function clone<T extends schemas.$ZodType>(inst: T, def?: T["_zod"]["def"], params?: CloneParams): T {
   const cl = new inst._zod.constr(def ?? inst._zod.def);
   if (!def || params?.parent) cl._zod.parent = inst;
   return cl as any;
