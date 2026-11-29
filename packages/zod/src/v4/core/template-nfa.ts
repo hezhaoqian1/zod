@@ -53,8 +53,8 @@ interface NfaLookahead {
   maxLen: number;
   laDepth: number;
   laIds: Map<NfaNode, number>;
-  fwd: TemplateNFA | undefined;
-  rev: TemplateNFA | undefined;
+  fwd: TemplateNFA | null | undefined;
+  rev: TemplateNFA | null | undefined;
 }
 
 interface TemplateNFA {
@@ -547,6 +547,7 @@ function isNfaAnchoredStart(node: NfaNode, depth = 0): boolean {
 
 // inner lookaheads stay forward-facing because they are zero-width assertions at the same position
 function reverseNfaNode(node: NfaNode, depth = 0): NfaNode | null {
+  if (node.k <= 3 || node.k === 7) return node;
   if (depth > NFA_MAX_DEPTH) return null;
   if (node.k === 4) {
     const out: NfaNode[] = new Array(node.a.length);
@@ -1712,18 +1713,26 @@ function evalLookahead(
   if (st.steps >= len && st.steps >= 64) {
     if (la.behind) {
       if (la.fwd === undefined) {
-        la.fwd = compileNfaNode(la.ast, lookaheads, { used: 0 }, false, true, la.maxLen, la.laIds, la.laDepth, false)!;
+        la.fwd = compileNfaNode(la.ast, lookaheads, { used: 0 }, false, true, la.maxLen, la.laIds, la.laDepth, false);
       }
-      st.table = runNfaTable(la.fwd, input, len, true, depth + 1, laCtx);
+      if (la.fwd) {
+        st.table = runNfaTable(la.fwd, input, len, true, depth + 1, laCtx);
+        st.map = undefined;
+        return st.table[pos] === 1;
+      }
     } else {
       if (la.rev === undefined) {
-        const revAst = reverseNfaNode(la.ast)!;
-        la.rev = compileNfaNode(revAst, lookaheads, { used: 0 }, false, false, la.maxLen, la.laIds, la.laDepth, false)!;
+        const revAst = reverseNfaNode(la.ast);
+        la.rev = revAst
+          ? compileNfaNode(revAst, lookaheads, { used: 0 }, false, false, la.maxLen, la.laIds, la.laDepth, false)
+          : null;
       }
-      st.table = runNfaTable(la.rev, input, len, false, depth + 1, laCtx);
+      if (la.rev) {
+        st.table = runNfaTable(la.rev, input, len, false, depth + 1, laCtx);
+        st.map = undefined;
+        return st.table[pos] === 1;
+      }
     }
-    st.map = undefined;
-    return st.table[pos] === 1;
   }
   if (st.map === undefined) {
     st.map = new Map();

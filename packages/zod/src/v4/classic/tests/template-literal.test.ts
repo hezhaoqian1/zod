@@ -1216,4 +1216,9 @@ test("linear NFA handles Annex B escapes, lookbehind, deep parens, large enums, 
   const grpInLa = z.templateLiteral([z.string().regex(/^(?:a|aa)+(?=(?:ab){20,25}c).*$/)]);
   expect(grpInLa.safeParse(`${"a".repeat(120)}${"ab".repeat(22)}c`).success).toBe(true);
   expect(grpInLa.safeParse(`${"a".repeat(120)}${"ab".repeat(19)}c`).success).toBe(false);
+  // depth-boundary lookahead table switch with multi-char leaf does not throw in reverseNfaNode
+  const depthEdgeLa = z.templateLiteral([
+    z.string().regex(new RegExp(`a*(?=${"(?:a*(?:".repeat(64)}cd${")+)".repeat(64)})a+b`)),
+  ]);
+  expect(depthEdgeLa.safeParse(`${"a".repeat(120)}b`).success).toBe(false);
 }, 120_000);
