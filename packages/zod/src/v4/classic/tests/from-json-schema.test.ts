@@ -1510,3 +1510,122 @@ test("a carried subschema that references $defs is dropped rather than emitted d
   });
   expect(z.toJSONSchema(nested)).not.toHaveProperty("contains");
 });
+
+test("composition keywords preserve $ref, not, and earlier sibling compositions", () => {
+  const refAllOf = fromJSONSchema({
+    $defs: {
+      Base: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+    },
+    $ref: "#/$defs/Base",
+    allOf: [{ type: "object", properties: { name: { type: "string" } }, required: ["name"] }],
+  });
+  expect(refAllOf.parse({ id: "1", name: "a" })).toEqual({ id: "1", name: "a" });
+  expect(refAllOf.safeParse({ name: "a" }).success).toBe(false);
+  expect(refAllOf.safeParse({ id: "1" }).success).toBe(false);
+
+  const anyAndAll = fromJSONSchema({
+    anyOf: [
+      { type: "object", properties: { a: { type: "string" } }, required: ["a"] },
+      { type: "object", properties: { b: { type: "number" } }, required: ["b"] },
+    ],
+    allOf: [{ type: "object", properties: { c: { type: "boolean" } }, required: ["c"] }],
+  });
+  expect(anyAndAll.parse({ a: "x", c: true })).toEqual({ a: "x", c: true });
+  expect(anyAndAll.safeParse({ c: true }).success).toBe(false);
+
+  const anyAndEmptyAll = fromJSONSchema({
+    anyOf: [{ type: "string" }, { type: "number" }],
+    allOf: [],
+  });
+  expect(anyAndEmptyAll.safeParse("ok").success).toBe(true);
+  expect(anyAndEmptyAll.safeParse(true).success).toBe(false);
+
+  const anyAndOne = fromJSONSchema({
+    anyOf: [{ type: "string" }, { type: "number" }],
+    oneOf: [{ type: "string" }, { type: "boolean" }],
+  });
+  expect(anyAndOne.parse("ok")).toBe("ok");
+  expect(anyAndOne.safeParse(true).success).toBe(false);
+  expect(anyAndOne.safeParse(1).success).toBe(false);
+
+  const notAndAll = fromJSONSchema({
+    not: {},
+    allOf: [{ type: "string" }],
+  });
+  expect(notAndAll.safeParse("ok").success).toBe(false);
+});
+
+test("array without items still enforces minItems and maxItems", () => {
+  const schema = fromJSONSchema({ type: "array", minItems: 1, maxItems: 3 });
+  expect(schema.parse([1])).toEqual([1]);
+  expect(schema.parse(["a", 2, true])).toEqual(["a", 2, true]);
+  expect(schema.safeParse([]).success).toBe(false);
+  expect(schema.safeParse([1, 2, 3, 4]).success).toBe(false);
+});
+
+test("patternProperties enforces schema-valued additionalProperties on unmatched keys", () => {
+  const schema = fromJSONSchema({
+    type: "object",
+    properties: { name: { type: "string" } },
+    patternProperties: { "^S_": { type: "string" } },
+    additionalProperties: { type: "number" },
+  });
+  expect(schema.parse({ name: "ok", S_a: "hi", n: 42 })).toEqual({ name: "ok", S_a: "hi", n: 42 });
+  expect(schema.safeParse({ name: "ok", S_a: "hi", n: "bad" }).success).toBe(false);
+  expect(schema.safeParse({ name: "ok", S_a: 123, n: 42 }).success).toBe(false);
+  expect(schema.safeParse({ name: "ok", toString: "bad" }).success).toBe(false);
+  // toJSONSchema round-trip must not emit a contradicting additionalProperties branch
+  expect(fromJSONSchema(z.toJSONSchema(schema)).safeParse({ name: "ok", S_a: "hi", n: 42 }).success).toBe(true);
+
+  const withDefault = fromJSONSchema({
+    type: "object",
+    patternProperties: { "^S_": { type: "string" } },
+    additionalProperties: { type: "number", default: 42 },
+  });
+  expect(withDefault.parse({ S_a: "hi", o: undefined })).toEqual({ S_a: "hi", o: 42 });
+
+  const emptyPatterns = fromJSONSchema({
+    type: "object",
+    patternProperties: {},
+    additionalProperties: { type: "number" },
+  });
+  expect(emptyPatterns.parse({ n: 1 })).toEqual({ n: 1 });
+  expect(emptyPatterns.safeParse({ n: "bad" }).success).toBe(false);
+});
+
+test("required enforces keys absent from properties without bypassing additionalProperties", () => {
+  const bare = fromJSONSchema({ type: "object", required: ["id", "toString"] });
+  expect(bare.parse({ id: 1, toString: "own" })).toEqual({ id: 1, toString: "own" });
+  expect(bare.safeParse({}).success).toBe(false);
+  expect(bare.safeParse({ id: 1 }).success).toBe(false);
+  expect(z.toJSONSchema(bare)).toMatchObject({ required: ["id", "toString"] });
+
+  const withDefault = fromJSONSchema({
+    type: "object",
+    required: ["id"],
+    default: { id: 1 },
+    examples: [{ id: 2 }],
+  });
+  expect(z.toJSONSchema(withDefault, { io: "input" })).toMatchObject({
+    required: ["id"],
+    default: { id: 1 },
+    examples: [{ id: 2 }],
+  });
+
+  const withCatchall = fromJSONSchema({
+    type: "object",
+    properties: { name: { type: "string" } },
+    required: ["name", "id"],
+    additionalProperties: { type: "number" },
+  });
+  expect(withCatchall.parse({ name: "a", id: 7 })).toEqual({ name: "a", id: 7 });
+  expect(withCatchall.safeParse({ name: "a" }).success).toBe(false);
+  expect(withCatchall.safeParse({ name: "a", id: "bad" }).success).toBe(false);
+  expect(z.toJSONSchema(withCatchall)).toMatchObject({ required: ["name", "id"] });
+
+  const strict = fromJSONSchema({ type: "object", required: ["id"], additionalProperties: false });
+  expect(strict.safeParse({}).success).toBe(false);
+  const strictWithKey = strict.safeParse({ id: 1 });
+  expect(strictWithKey.success).toBe(false);
+  expect(strictWithKey.error!.issues.map((i) => i.code)).toEqual(["unrecognized_keys"]);
+});

@@ -155,16 +155,35 @@ function resolveRef(ref: string, ctx: ConversionContext): JSONSchema.JSONSchema 
   throw new Error(`Reference not found: ${ref}`);
 }
 
+function checkExtraRequired(value: unknown, issues: any[], keys: string[]): void {
+  for (const key of keys) {
+    if (!Object.prototype.hasOwnProperty.call(value, key)) {
+      issues.push({
+        code: "custom",
+        message: `Required property "${key}" is missing`,
+        input: value,
+        path: [key],
+        continue: true,
+      });
+    }
+  }
+}
+
 /**
  * Enforces the keywords that constrain an object's own keys — `propertyNames`,
- * `minProperties`, `maxProperties` — before `objectSchema` runs. The guard has
- * to see the raw input: an object parse drops `__proto__` and can add keys from
- * a property `default`, so its output is not the set of names the instance
+ * `minProperties`, `maxProperties`, and raw-input `required` keys — before `objectSchema` runs.
+ * The guard has to see the raw input: an object parse drops `__proto__`, strips unrecognized keys,
+ * and can add keys from a property `default`, so its output is not the set of names the instance
  * actually carried.
  */
 function checkObjectGuards(
   objectSchema: ZodType,
-  guards: { keySchema?: ZodType | undefined; minProperties?: number | undefined; maxProperties?: number | undefined }
+  guards: {
+    keySchema?: ZodType | undefined;
+    minProperties?: number | undefined;
+    maxProperties?: number | undefined;
+    extraRequired?: string[] | undefined;
+  }
 ): ZodType {
   // An identity transform, not z.any(), so `toJSONSchema` reports the object on both the input and the output side of the pipe.
   const guard = z
@@ -173,6 +192,9 @@ function checkObjectGuards(
       const value = payload.value;
       if (typeof value !== "object" || value === null || Array.isArray(value)) return;
       const keys = Object.getOwnPropertyNames(value);
+      if (guards.extraRequired) {
+        checkExtraRequired(value, payload.issues, guards.extraRequired);
+      }
       if (guards.minProperties !== undefined && keys.length < guards.minProperties) {
         payload.issues.push({
           origin: "object",
@@ -641,10 +663,10 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
       }
 
       // Handle patternProperties
-      if (schema.patternProperties) {
+      const patternKeys = schema.patternProperties ? Object.keys(schema.patternProperties) : [];
+      if (patternKeys.length > 0) {
         // patternProperties: keys matching pattern must satisfy corresponding schema. Use loose records so non-matching keys pass through
-        const patternProps = schema.patternProperties;
-        const patternKeys = Object.keys(patternProps);
+        const patternProps = schema.patternProperties!;
         const looseRecords: ZodType[] = [];
 
         for (const pattern of patternKeys) {
@@ -661,9 +683,7 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
         }
         schemasToIntersect.push(...looseRecords);
 
-        if (schemasToIntersect.length === 0) {
-          zodSchema = z.object({}).passthrough();
-        } else if (schemasToIntersect.length === 1) {
+        if (schemasToIntersect.length === 1) {
           zodSchema = schemasToIntersect[0]!;
         } else {
           // Chain intersections: (A & B) & C & D ...
@@ -674,18 +694,30 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
           zodSchema = result;
         }
 
-        // When additionalProperties is false, reject keys that are neither defined in properties nor matched by any patternProperty.
-        if (schema.additionalProperties === false) {
-          const propertyKeys = Object.keys(shape);
+        // reject or validate keys neither declared in properties nor matched by patternProperties
+        if (schema.additionalProperties === false || additionalSchema) {
+          const propertyKeys = new Set(Object.keys(shape));
           const patterns = patternKeys.map((p) => new RegExp(p));
           const basePatternSchema = zodSchema;
           zodSchema = zodSchema.check((payload) => {
             if (!isPlainObject(payload.value)) return;
+            const obj = payload.value as Record<string, unknown>;
             const unrecognized: string[] = [];
-            for (const key of Object.keys(payload.value)) {
-              if (propertyKeys.includes(key)) continue;
+            for (const key of Object.keys(obj)) {
+              if (propertyKeys.has(key)) continue;
               if (patterns.some((regex) => regex.test(key))) continue;
-              unrecognized.push(key);
+              if (additionalSchema) {
+                const res = additionalSchema.safeParse(obj[key]);
+                if (res.success) {
+                  assignProp(obj, key, res.data);
+                } else {
+                  for (const iss of res.error.issues) {
+                    payload.issues.push({ ...iss, path: [key, ...iss.path], continue: true } as any);
+                  }
+                }
+              } else {
+                unrecognized.push(key);
+              }
             }
             if (unrecognized.length) {
               payload.issues.push({
@@ -716,7 +748,14 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
       const hasKeyGuard = schema.propertyNames !== undefined && schema.propertyNames !== true;
       const minProperties = typeof schema.minProperties === "number" ? schema.minProperties : undefined;
       const maxProperties = typeof schema.maxProperties === "number" ? schema.maxProperties : undefined;
-      if (hasKeyGuard || minProperties !== undefined || maxProperties !== undefined) {
+      const extraRequired = [...requiredSet].filter((k) => !Object.prototype.hasOwnProperty.call(properties, k));
+      // strict mode strips extra keys and object parse strips `__proto__`, so only those cases need the pre-pipe raw-input guard
+      const needsPrePipeGuard =
+        hasKeyGuard ||
+        minProperties !== undefined ||
+        maxProperties !== undefined ||
+        (extraRequired.length > 0 && (schema.additionalProperties === false || extraRequired.includes("__proto__")));
+      if (needsPrePipeGuard) {
         let keySchema: ZodType | undefined;
         if (hasKeyGuard) {
           // Keys are always strings, so a propertyNames subschema that omits `type` still constrains them — without this it would convert to z.any().
@@ -726,7 +765,17 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
               : schema.propertyNames;
           keySchema = convertSchema(keyJSONSchema as JSONSchema.JSONSchema, ctx);
         }
-        zodSchema = checkObjectGuards(zodSchema, { keySchema, minProperties, maxProperties });
+        zodSchema = checkObjectGuards(zodSchema, {
+          keySchema,
+          minProperties,
+          maxProperties,
+          extraRequired: extraRequired.length > 0 ? extraRequired : undefined,
+        });
+      } else if (extraRequired.length > 0) {
+        zodSchema = zodSchema.check((payload) => {
+          if (typeof payload.value !== "object" || payload.value === null || Array.isArray(payload.value)) return;
+          checkExtraRequired(payload.value, payload.issues, extraRequired);
+        });
       }
       break;
     }
@@ -766,12 +815,10 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
         if (typeof schema.maxItems === "number") {
           zodSchema = zodSchema.check(z.maxLength(schema.maxItems));
         }
-      } else if (items !== undefined) {
-        // Regular array
-        const element = convertSchema(items as JSONSchema.JSONSchema, ctx);
+      } else {
+        const element = items !== undefined ? convertSchema(items as JSONSchema.JSONSchema, ctx) : z.any();
         let arraySchema = z.array(element);
 
-        // Apply constraints
         if (typeof schema.minItems === "number") {
           arraySchema = arraySchema.min(schema.minItems);
         }
@@ -780,9 +827,6 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
         }
 
         zodSchema = arraySchema;
-      } else {
-        // No items specified - array of any
-        zodSchema = z.array(z.any());
       }
 
       // minContains/maxContains only constrain anything when `contains` itself is present
@@ -813,35 +857,32 @@ function convertSchema(schema: JSONSchema.JSONSchema | boolean, ctx: ConversionC
 
   // Convert base schema first (ignoring composition keywords)
   let baseSchema = convertBaseSchema(schema, ctx);
-  const hasExplicitType = schema.type || schema.enum !== undefined || schema.const !== undefined;
+  let hasConstraint = Boolean(
+    schema.type || schema.enum !== undefined || schema.const !== undefined || schema.$ref || schema.not !== undefined
+  );
+  const combine = (next: ZodType) => {
+    baseSchema = hasConstraint ? z.intersection(baseSchema, next) : next;
+    hasConstraint = true;
+  };
 
   // Process composition keywords LAST (they can appear together)
 
   // Handle anyOf - wrap base schema with union
   if (schema.anyOf && Array.isArray(schema.anyOf)) {
     const options = schema.anyOf.map((s) => convertSchema(s, ctx));
-    const anyOfUnion = z.union(options as [ZodType, ZodType, ...ZodType[]]);
-    baseSchema = hasExplicitType ? z.intersection(baseSchema, anyOfUnion) : anyOfUnion;
+    combine(z.union(options as [ZodType, ZodType, ...ZodType[]]));
   }
 
   // Handle oneOf - exclusive union (exactly one must match)
   if (schema.oneOf && Array.isArray(schema.oneOf)) {
     const options = schema.oneOf.map((s) => convertSchema(s, ctx));
-    const oneOfUnion = z.xor(options as [ZodType, ZodType, ...ZodType[]]);
-    baseSchema = hasExplicitType ? z.intersection(baseSchema, oneOfUnion) : oneOfUnion;
+    combine(z.xor(options as [ZodType, ZodType, ...ZodType[]]));
   }
 
   // Handle allOf - wrap base schema with intersection
   if (schema.allOf && Array.isArray(schema.allOf)) {
-    if (schema.allOf.length === 0) {
-      baseSchema = hasExplicitType ? baseSchema : z.any();
-    } else {
-      let result = hasExplicitType ? baseSchema : convertSchema(schema.allOf[0]!, ctx);
-      const startIdx = hasExplicitType ? 0 : 1;
-      for (let i = startIdx; i < schema.allOf.length; i++) {
-        result = z.intersection(result, convertSchema(schema.allOf[i]!, ctx));
-      }
-      baseSchema = result;
+    for (const sub of schema.allOf) {
+      combine(convertSchema(sub, ctx));
     }
   }
 
@@ -884,6 +925,12 @@ function convertSchema(schema: JSONSchema.JSONSchema | boolean, ctx: ConversionC
     }
     for (const key of ["minProperties", "maxProperties"] as const) {
       if (schema[key] !== undefined) extraMeta[key] = schema[key];
+    }
+    if (
+      Array.isArray(schema.required) &&
+      schema.required.some((k) => !Object.prototype.hasOwnProperty.call(schema.properties ?? {}, k))
+    ) {
+      extraMeta.required = [...new Set(schema.required)];
     }
   }
   if (schema.type === "array" && schema.$ref === undefined) {
