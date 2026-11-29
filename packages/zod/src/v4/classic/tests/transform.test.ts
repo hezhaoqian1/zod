@@ -120,8 +120,7 @@ test("sync coercion async error", async () => {
         id: asyncNumberToString,
       })
       .parse({ id: 5 })
-  ).toThrow();
-  // expect(data).toEqual({ id: '5' });
+  ).toThrow(z.core.$ZodAsyncError);
 });
 
 test("default", () => {
@@ -410,5 +409,33 @@ test("a path reused across parses isn't prefixed in place", async () => {
   for (const run of cases) {
     for (let i = 0; i < 2; i++) expect((await run()).error!.issues[0].path).toEqual(["a", "k"]);
     expect(P).toEqual(["k"]);
+  }
+});
+
+test("sync parse throws $ZodAsyncError without unhandled rejection for async transforms and preprocess", async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    const rejectAsync = async () => {
+      throw new Error("boom");
+    };
+    const obj = z.object({ id: z.number().transform(async (n) => String(n)) });
+    const objReject = z.object({ id: z.number().transform(rejectAsync) });
+    const prepReject = z.object({ p: z.preprocess(rejectAsync, z.string()) });
+    const unionReject = z.union([z.string().transform(() => Promise.reject(new Error("u"))), z.any()]);
+
+    for (const opts of [undefined, { jitless: true }]) {
+      expect(() => obj.parse({ id: 1 }, opts)).toThrow(z.core.$ZodAsyncError);
+      expect(() => objReject.parse({ id: 1 }, opts)).toThrow(z.core.$ZodAsyncError);
+      expect(() => prepReject.parse({ p: "x" }, opts)).toThrow(z.core.$ZodAsyncError);
+    }
+    expect(() => unionReject.parse("x")).toThrow(z.core.$ZodAsyncError);
+    expect(() => z.compile(unionReject).parse("x")).toThrow(z.core.$ZodAsyncError);
+
+    await new Promise((r) => setTimeout(r, 0));
+    expect(unhandled).toEqual([]);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
   }
 });

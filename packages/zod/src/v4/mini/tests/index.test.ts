@@ -1235,3 +1235,51 @@ test("parse and parseAsync capture the caller stack frame instead of core/parse"
   expect(z.safeDecode(codec, 123 as any).success).toBe(false);
   expect(z.safeEncode(codec, "bad" as any).success).toBe(false);
 });
+
+test("sync parse throws $ZodAsyncError for async transform, codec, and promise; async property transform succeeds", async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    const asyncTx = z.object({
+      a: z.pipe(
+        z.string(),
+        z.transform(async () => {
+          throw new Error("tx boom");
+        })
+      ),
+    });
+    const asyncCodec = z.object({
+      a: z.codec(z.string(), z.string(), {
+        decode: async () => {
+          throw new Error("cd boom");
+        },
+        encode: async () => {
+          throw new Error("enc boom");
+        },
+      }),
+    });
+    const promObj = z.object({ p: z.promise(z.string()) });
+
+    expect(() => z.parse(asyncTx, { a: "x" })).toThrow(z.core.$ZodAsyncError);
+    expect(() => z.parse(asyncCodec, { a: "x" })).toThrow(z.core.$ZodAsyncError);
+    expect(() => z.encode(asyncCodec, { a: "x" })).toThrow(z.core.$ZodAsyncError);
+    expect(() => z.parse(promObj, { p: Promise.reject(new Error("pr boom")) })).toThrow(z.core.$ZodAsyncError);
+
+    const propAsync = z.any().check(
+      z.property(
+        "a",
+        z.pipe(
+          z.string(),
+          z.transform(async (v) => v.toUpperCase())
+        )
+      )
+    );
+    expect(await z.parseAsync(propAsync, { a: "ok" })).toEqual({ a: "ok" });
+
+    await new Promise((r) => setTimeout(r, 0));
+    expect(unhandled).toEqual([]);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+});

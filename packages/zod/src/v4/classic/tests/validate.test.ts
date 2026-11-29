@@ -120,7 +120,7 @@ test("compiled validate keeps the fallback where INVALID is not a decidable reje
   expect(() => z.validate(compiled, { n: 3 })).toThrow(z.core.$ZodAsyncError);
   expect(() => z.validate(z.object({ n: gated }), { n: 3 })).toThrow(z.core.$ZodAsyncError);
 
-  // a plain function handing back a promise answers INVALID for union parity, so a transform is never a decidable rejection
+  // a plain function returning a promise throws $ZodAsyncError directly on sync validate
   const piped = z.string().transform(() => Promise.resolve(1));
   expect(() => z.validate(z.compile(piped, { strict: true }), "x")).toThrow(z.core.$ZodAsyncError);
   expect(() => z.validate(piped, "x")).toThrow(z.core.$ZodAsyncError);

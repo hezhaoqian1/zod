@@ -133,7 +133,7 @@ function assertUnionSound(schema: z.ZodType, inputs: unknown[]) {
     const viaUnion = attempt(() => compiledUnion.safeParse(input));
 
     if (direct.threw) {
-      // A bare throw does not decide what the union does, so the interpreted union is the only reference: `refine`, `superRefine` and `custom` propagate out of it, while `transform` and `pipe` let it answer with a later branch. Measure it rather than assume. Nothing else in this file can see this class — the bare differential compares a fast path that returned INVALID against a fallback that re-runs the interpreter, so both sides reproduce the throw whichever way the guard is written.
+      // a bare throw does not decide what the union does, so compare against the interpreted union
       const interpreted = attempt(() => union.safeParse(input));
       expect(
         viaUnion.threw ?? "did not throw",
@@ -829,7 +829,7 @@ test("a thenable predicate throws rather than rejecting", () => {
   differential(z.string().refine((() => Promise.resolve(true)) as never), ["x", 1]);
   differential(z.string().superRefine(((_v: any, _c: any) => Promise.resolve(true)) as never), ["x", 1]);
 
-  // A transform is the other way round: the interpreter's own union also falls through to the next branch, so INVALID there is parity rather than a bail-out.
+  // a plain transform returning a promise also throws $ZodAsyncError synchronously in both interpreter and compiled union
   differential(z.string().transform((() => Promise.resolve(1)) as never), ["x"], { fallbackOk: true });
 
   // A real async predicate is still refused at codegen, and an ordinary one still compiles.

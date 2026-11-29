@@ -320,13 +320,12 @@ function trackBails(ctx: CompileContext, gen: () => void): boolean {
   return bails;
 }
 
-// Runs a child schema as a black box: its value, or INVALID for a failure or an async run.
+// runs a child schema synchronously as a black box, throwing $ZodAsyncError on async results
 function runtimeRun(schema: SomeType, value: unknown): unknown {
-  const result = (schema._zod.run as (p: ParsePayload, c: ParseContextInternal) => any)(
-    { value, issues: [] },
-    {} as ParseContextInternal
-  );
-  if (result && typeof (result as Promise<unknown>).then === "function") return INVALID;
+  const result = (schema._zod.run as (p: ParsePayload, c: ParseContextInternal) => any)({ value, issues: [] }, {
+    async: false,
+  } as ParseContextInternal);
+  if (result instanceof Promise) util.throwAsync(result);
   const r = result as { value: unknown; issues: unknown[] };
   return r.issues.length === 0 ? r.value : INVALID;
 }
@@ -2433,26 +2432,15 @@ function generateTemplateLiteralCheck(doc: Doc, ctx: CompileContext, schema: Som
 }
 
 function generateLazyCheck(doc: Doc, ctx: CompileContext, schema: SomeType, accessor: string): string {
-  // For lazy schemas, we use a cached parser that falls back to runtime Zod parsing This handles recursive schemas correctly by avoiding infinite compilation loops
+  // cache resolved lazy target and delegate to runtimeRun so sync async-guards and recursive schemas stay exact
   const def = schema._zod.def as unknown as { getter: () => SomeType };
   const getterConst = addUserConstant(ctx, def.getter);
-  const cacheConst = addConstant(ctx, { parser: null as ((input: unknown) => unknown) | null });
+  const cacheConst = addConstant(ctx, { inner: null as SomeType | null });
+  const runConst = addConstant(ctx, runtimeRun);
 
-  doc.write(`if (!${cacheConst}.parser) {`);
-  doc.indented((d) => {
-    d.write(`const inner = ${getterConst}();`);
-    d.write(`${cacheConst}.parser = function(input) {`);
-    d.indented((d2) => {
-      // Use runtime Zod parsing - this correctly handles recursive schemas Pass an empty ctx like runtimeRun does — runtime parsers read ctx.skipChecks/ctx.direction unconditionally and crash on undefined.
-      d2.write(`const result = inner._zod.run({ value: input, issues: [] }, {});`);
-      d2.write(`return result.issues.length === 0 ? result.value : INVALID;`);
-    });
-    d.write(`};`);
-  });
-  doc.write(`}`);
-
+  doc.write(`if (!${cacheConst}.inner) ${cacheConst}.inner = ${getterConst}();`);
   const outputVar = newVar(ctx);
-  doc.write(`const ${outputVar} = ${cacheConst}.parser(${accessor});`);
+  doc.write(`const ${outputVar} = ${runConst}(${cacheConst}.inner, ${accessor});`);
   doc.write(`if (${outputVar} === INVALID) return INVALID;`);
   return outputVar;
 }
@@ -2468,7 +2456,7 @@ function generatePipeCheck(doc: Doc, ctx: CompileContext, schema: SomeType, acce
   const inputOutput = generateCheck(doc, ctx, def.in, accessor);
 
   if (def.transform) {
-    // Apply transform and validate output. The transform may read its second `payload` argument (codec transforms like z.stringbool() push issues there) so wrap the call in a helper that spoofs a payload. Pushed issues signal INVALID and the wrapper falls back to the runtime, and a plain function handing back a promise answers INVALID too — union parity, but not a decidable rejection at the top level.
+    // apply transform with spoofed payload and throw $ZodAsyncError if a plain function returns a promise
     if (isAsyncFunction(def.transform)) {
       throw new ZodCompileAsyncError("z.compile: async transforms in pipes are not supported");
     }
@@ -2478,7 +2466,7 @@ function generatePipeCheck(doc: Doc, ctx: CompileContext, schema: SomeType, acce
       const fakePayload = { value, issues: [] as unknown[], addIssue: pushIssue };
       // A throw is deliberately not caught. The interpreter lets one propagate out of the whole parse; swallowing it into INVALID turned a thrown error into a merely-rejected union branch, so a later branch answered instead.
       const result = transformFn(value, fakePayload as any);
-      if (result instanceof Promise) return INVALID;
+      if (result instanceof Promise) util.throwAsync(result);
       return fakePayload.issues.length === 0 ? result : INVALID;
     };
     const helperConst = addUserConstant(ctx, helperFn);
@@ -2521,13 +2509,12 @@ function generateCustomCheck(doc: Doc, ctx: CompileContext, schema: SomeType, ac
   return accessor;
 }
 
-// Runtime helper for a compiled `catch`: runs the inner schema once and returns its value when it succeeded. Anything else — a failure the catch would handle, or an async inner — returns INVALID so the interpreter takes over.
+// runtime helper for compiled catch, throwing $ZodAsyncError on sync async results
 function runtimeCatch(innerSchema: SomeType, catchValue: () => unknown, value: unknown): unknown {
-  const result = (innerSchema._zod.run as (p: ParsePayload, c: ParseContextInternal) => any)(
-    { value, issues: [] },
-    {} as ParseContextInternal
-  );
-  if (result && typeof (result as Promise<unknown>).then === "function") return INVALID;
+  const result = (innerSchema._zod.run as (p: ParsePayload, c: ParseContextInternal) => any)({ value, issues: [] }, {
+    async: false,
+  } as ParseContextInternal);
+  if (result instanceof Promise) util.throwAsync(result);
   const r = result as { value: unknown; issues: any[] };
   if (r.issues.length === 0) return r.value;
   // Only reached for a catch value that ignores the parse context — codegen refuses the rest — so there are no issues to finalize and nothing here needs the caller's error map.
@@ -2585,7 +2572,7 @@ function generateTransformCheck(doc: Doc, ctx: CompileContext, schema: SomeType,
       const fakePayload = { value, issues: [] as unknown[], addIssue: pushIssue };
       // As in the pipe helper: a throw propagates, because the interpreter lets it out of the whole parse rather than treating it as a failed branch.
       const result = transformFn(value, fakePayload);
-      if (result instanceof Promise) return INVALID;
+      if (result instanceof Promise) util.throwAsync(result);
       return fakePayload.issues.length === 0 ? result : INVALID;
     };
     const helperConst = addUserConstant(ctx, helperFn);

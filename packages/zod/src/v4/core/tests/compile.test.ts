@@ -2696,3 +2696,48 @@ test("greater_than and less_than checks reject NaN, Invalid Date, and undefined 
     ]
   );
 });
+
+test("compiled lazy, union, catch, and transform throw $ZodAsyncError without unhandled rejection", async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    const lazyResolve = z.compile(z.lazy(() => z.string().refine(async () => true)));
+    const lazyReject = z.compile(
+      z.lazy(() =>
+        z.string().refine(async () => {
+          throw new Error("lazy boom");
+        })
+      )
+    );
+    const catchReject = z.compile(
+      z
+        .lazy(() =>
+          z.string().refine(async () => {
+            throw new Error("catch boom");
+          })
+        )
+        .catch("fb")
+    );
+    const unionPromise = z.compile(z.union([z.object({ p: z.promise(z.string()) }), z.any()]));
+    const unionTransform = z.compile(z.union([z.string().transform(() => Promise.reject(new Error("tx"))), z.any()]));
+    const unionCodec = z.compile(
+      z.union([
+        z.codec(z.string(), z.string(), { decode: () => Promise.reject(new Error("cd")) as any, encode: (v) => v }),
+        z.any(),
+      ])
+    );
+
+    expect(() => lazyResolve.parse("x")).toThrow(z.core.$ZodAsyncError);
+    expect(() => lazyReject.parse("x")).toThrow(z.core.$ZodAsyncError);
+    expect(() => catchReject.parse("x")).toThrow(z.core.$ZodAsyncError);
+    expect(() => unionPromise.parse({ p: Promise.reject(new Error("pr")) })).toThrow(z.core.$ZodAsyncError);
+    expect(() => unionTransform.parse("x")).toThrow(z.core.$ZodAsyncError);
+    expect(() => unionCodec.parse("x")).toThrow(z.core.$ZodAsyncError);
+
+    await new Promise((r) => setTimeout(r, 0));
+    expect(unhandled).toEqual([]);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+});

@@ -288,6 +288,7 @@ export const $ZodType: core.$constructor<$ZodType> = /*@__PURE__*/ core.$constru
           const canary = inst._zod.parse({ value: payload.value, issues: [] }, { ...ctx, skipChecks: true });
 
           if (canary instanceof Promise) {
+            if (ctx.async === false) util.throwAsync(canary);
             return canary.then((canary) => {
               return handleCanaryResult(canary, payload, ctx);
             });
@@ -4041,17 +4042,13 @@ export const $ZodTransform: core.$constructor<$ZodTransform> = /*@__PURE__*/ cor
 
       const start = payload.issues.length;
       const _out = def.transform(payload.value, payload);
-      if (ctx.async) {
-        const output = _out instanceof Promise ? _out : Promise.resolve(_out);
-        return output.then((output) => {
+      if (_out instanceof Promise) {
+        if (ctx.async === false) util.throwAsync(_out);
+        return _out.then((output) => {
           payload.value = output;
           if (payload.issues.length !== start) util.ownPaths(payload.issues, start);
           return payload;
         });
-      }
-
-      if (_out instanceof Promise) {
-        util.throwAsync(_out);
       }
 
       payload.value = _out;
@@ -4711,21 +4708,14 @@ function handleCodecAResult(result: ParsePayload, def: $ZodCodecDef, ctx: ParseC
     return result;
   }
 
-  const direction = ctx.direction || "forward";
-
-  if (direction === "forward") {
-    const transformed = def.transform(result.value, result);
-    if (transformed instanceof Promise) {
-      return transformed.then((value) => handleCodecTxResult(result, value, def.out, ctx));
-    }
-    return handleCodecTxResult(result, transformed, def.out, ctx);
-  } else {
-    const transformed = def.reverseTransform(result.value, result);
-    if (transformed instanceof Promise) {
-      return transformed.then((value) => handleCodecTxResult(result, value, def.in, ctx));
-    }
-    return handleCodecTxResult(result, transformed, def.in, ctx);
+  const forward = (ctx.direction || "forward") === "forward";
+  const transformed = (forward ? def.transform : def.reverseTransform)(result.value, result);
+  const next = forward ? def.out : def.in;
+  if (transformed instanceof Promise) {
+    if (ctx.async === false) util.throwAsync(transformed);
+    return transformed.then((value) => handleCodecTxResult(result, value, next, ctx));
   }
+  return handleCodecTxResult(result, transformed, next, ctx);
 }
 
 function handleCodecTxResult(left: ParsePayload, value: any, nextSchema: SomeType, ctx: ParseContextInternal) {
@@ -5238,6 +5228,10 @@ export const $ZodPromise: core.$constructor<$ZodPromise> = /*@__PURE__*/ core.$c
     $ZodType.init(inst, def);
 
     inst._zod.parse = (payload, ctx) => {
+      if (ctx.async === false) {
+        if (payload.value instanceof Promise) util.throwAsync(payload.value);
+        throw new core.$ZodAsyncError();
+      }
       return Promise.resolve(payload.value).then((inner) => def.innerType._zod.run({ value: inner, issues: [] }, ctx));
     };
   }

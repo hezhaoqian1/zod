@@ -702,3 +702,39 @@ describe("context immutability", () => {
     expect("direction" in ctx).toBe(false);
   });
 });
+
+test("sync codec throws $ZodAsyncError without unhandled rejection on async decode or encode", async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    const asyncCodec = z.codec(z.string(), z.string(), {
+      decode: async (v) => v,
+      encode: async (v) => v,
+    });
+    const rejectCodec = z.codec(z.string(), z.string(), {
+      decode: async () => {
+        throw new Error("decode boom");
+      },
+      encode: async () => {
+        throw new Error("encode boom");
+      },
+    });
+    const checkedEncode = z.object({ a: rejectCodec.check(z.minLength(1)) });
+
+    for (const schema of [z.object({ a: asyncCodec }), z.object({ a: rejectCodec })]) {
+      for (const opts of [undefined, { jitless: true }]) {
+        expect(() => schema.parse({ a: "x" }, opts)).toThrow(z.core.$ZodAsyncError);
+        expect(() => schema.decode({ a: "x" }, opts)).toThrow(z.core.$ZodAsyncError);
+        expect(() => schema.encode({ a: "x" }, opts)).toThrow(z.core.$ZodAsyncError);
+      }
+    }
+    expect(() => checkedEncode.encode({ a: "x" })).toThrow(z.core.$ZodAsyncError);
+    expect(() => checkedEncode.encode({ a: "x" }, { jitless: true })).toThrow(z.core.$ZodAsyncError);
+
+    await new Promise((r) => setTimeout(r, 0));
+    expect(unhandled).toEqual([]);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+});

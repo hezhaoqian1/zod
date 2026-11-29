@@ -43,8 +43,23 @@ test("promise parsing fail", () => {
   expect(bad).toThrow();
 });
 
-test("sync promise parsing", () => {
-  expect(() => z.promise(z.string()).parse(Promise.resolve("asfd"))).toThrow();
+test("sync promise parsing", async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    const obj = z.object({ p: z.promise(z.string()) });
+    expect(() => z.promise(z.string()).parse(Promise.resolve("asfd"))).toThrow(z.core.$ZodAsyncError);
+    for (const opts of [undefined, { jitless: true }]) {
+      expect(() => obj.parse({ p: Promise.resolve("ok") }, opts)).toThrow(z.core.$ZodAsyncError);
+      expect(() => obj.parse({ p: Promise.reject(new Error("boom")) }, opts)).toThrow(z.core.$ZodAsyncError);
+      expect(() => obj.parse({ p: "not-a-promise" as any }, opts)).toThrow(z.core.$ZodAsyncError);
+    }
+    await new Promise((r) => setTimeout(r, 0));
+    expect(unhandled).toEqual([]);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
 });
 
 const asyncFunction = z.function({
