@@ -980,7 +980,7 @@ test("linear NFA defends multi-enum, named capture, large bounded quantifiers, a
     }
   }
 
-  // lookbehind falls back cleanly to RegExp without misparsing as a named capture
+  // lookbehind runs in linear NFA without misparsing as a named capture
   const lookbehind = z.templateLiteral([z.string().regex(/a(?<=a)b+/), z.string().regex(/b+/)]);
   expect(lookbehind.safeParse("abb").success).toBe(true);
   expect(lookbehind.safeParse("ab").success).toBe(false);
@@ -1070,4 +1070,87 @@ test("linear NFA stays O(N) on disjoint repeat intervals, large enums/literals, 
   expect(smallNonAtom.safeParse("a".repeat(10)).success).toBe(true);
   expect(smallNonAtom.safeParse("a".repeat(11)).success).toBe(false);
   expect(largePrefixNested.safeParse(`${"ab".repeat(2050)}aaa`).success).toBe(true);
+}, 120_000);
+
+test("linear NFA handles Annex B escapes, lookbehind, deep parens, large enums, and bounded repeats", () => {
+  const words2000 = Array.from({ length: 2000 }, (_, i) => `k${i}_${"x".repeat(35)}`) as [string, ...string[]];
+  const deepParens = z.templateLiteral([z.string().regex(new RegExp(`^${"(".repeat(130)}(a+)+b${")".repeat(130)}$`))]);
+  const pureLargeEnum = z.templateLiteral([z.enum(words2000), z.number(), z.number(), z.number(), z.number()]);
+  const largeRepeat = z.templateLiteral([z.string().regex(/^(a+)+b(?:ab){0,35000}$/)]);
+  const largeNullableRepeat = z.templateLiteral([z.string().regex(/^(a+)+b(?:a?){0,35000}$/)]);
+  const lookbehindBatch = z.templateLiteral([z.string().regex(/^(?:a|aa)+(?<=a{10})b$/)]);
+  const rx = (p: string) => new RegExp(p);
+  const redosCases: [z.ZodTemplateLiteral<string>, string][] = [
+    [z.templateLiteral([z.string().regex(rx("^(a+)+b\\xG$"))]), `${"a".repeat(26)}!`],
+    [z.templateLiteral([z.string().regex(rx("^(a+)+b\\uG$"))]), `${"a".repeat(26)}!`],
+    [z.templateLiteral([z.string().regex(rx("^(a+)+b\\k$"))]), `${"a".repeat(26)}!`],
+    [z.templateLiteral([z.string().regex(rx("^(a+)+b\\01$"))]), `${"a".repeat(26)}!`],
+    [z.templateLiteral([z.string().regex(rx("^(?:a+)+b\\1$"))]), `${"a".repeat(26)}!`],
+    [z.templateLiteral([z.string().regex(rx("^(a+)+b\\2$"))]), `${"a".repeat(26)}!`],
+    [z.templateLiteral([z.string().regex(rx("^(a+)+[\\x\\u\\1\\8\\9]$"))]), `${"a".repeat(26)}!`],
+    [z.templateLiteral([z.string().regex(/^(?<=^)(a+)+b$/)]), `${"a".repeat(26)}!`],
+    [z.templateLiteral([z.string().regex(/^(?<!foo)(a+)+b$/)]), `${"a".repeat(26)}!`],
+    [lookbehindBatch, `${"a".repeat(200)}!`],
+    [deepParens, `${"a".repeat(26)}!`],
+    [pureLargeEnum, `${words2000[0]}${"1".repeat(1000)}!`],
+    [largeRepeat, `${"a".repeat(26)}!`],
+    [largeNullableRepeat, `${"a".repeat(26)}!`],
+    [z.templateLiteral([z.string().regex(/^(?:a|aa){1,40000}b$/)]), `${"a".repeat(32)}!`],
+    [z.templateLiteral([z.string().regex(/^(a+)+b(?:a|\b){50000}$/)]), `${"a".repeat(26)}!`],
+  ];
+  for (const [schema, payload] of redosCases) {
+    for (const target of [schema, z.compile(schema, { strict: true })]) {
+      expect(target.safeParse(payload).success).toBe(false);
+      let best = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < 3; i++) {
+        const start = performance.now();
+        target.safeParse(payload);
+        best = Math.min(best, performance.now() - start);
+      }
+      expect(best).toBeLessThan(50);
+    }
+  }
+
+  // semantic parity across Annex B escapes, lookbehind, chained NFA_STR, bounded repeats, and real backreferences
+  const annexParity = z.templateLiteral([
+    z.string().regex(rx("^(?:\\xG|\\uG|\\k|\\01|\\077|\\8|\\9|[\\x\\u\\k\\1\\8\\9])(?:a+)+$")),
+  ]);
+  const nonBackref = z.templateLiteral([z.string().regex(rx("^(a+)(?:\\2|\\10)(?:b+)+$"))]);
+  const realBackref = z.templateLiteral([z.string().regex(/^(a+)\1$/)]);
+  const lbVariants = z.templateLiteral([
+    z.string().regex(/^(?:foo(?<=foo)bar|foo(?<!baz)bar|ababab(?<=ababab)x|a(?<=a(?<=a))a)(?:a+)+$/),
+  ]);
+  const longChain = z.templateLiteral(["a".repeat(150), z.string().regex(/^(?:b|bb)+c$/)]);
+  const nullableBoundary = z.templateLiteral([z.string().regex(/^(a+)+!(?:a|\b){50000}$/)]);
+  const parityCases: [z.ZodTemplateLiteral<string>, string[]][] = [
+    [annexParity, ["xGa", "uGa", "ka", "\x01a", "?a", "8a", "9a", "xa", "ua", "za"]],
+    [nonBackref, ["a\x02b", "a\x08b", "aab", "a\x010b"]],
+    [realBackref, ["aa", "aaaa", "a\x01", "aaa"]],
+    [lbVariants, ["foobara", "abababxa", "aaa", "bazbara", "aba"]],
+    [lookbehindBatch, ["a".repeat(9) + "b", "a".repeat(10) + "b", "a".repeat(12) + "b", "a".repeat(12)]],
+    [deepParens, ["ab", "aaab", "a", "b"]],
+    [largeRepeat, ["ab", `ab${"ab".repeat(50)}`, `ab${"ab".repeat(50)}a`]],
+    [largeNullableRepeat, ["ab", `ab${"a".repeat(90)}`, "ab!"]],
+    [longChain, [`${"a".repeat(150)}bbc`, `${"a".repeat(149)}bbc`, `${"a".repeat(150)}bb!`]],
+  ];
+  for (const [schema, inputs] of parityCases) {
+    const compiled = z.compile(schema, { strict: true });
+    for (const s of inputs) {
+      const expected = schema._zod.pattern.test(s);
+      expect(schema.safeParse(s).success, `${schema._zod.pattern.source} on ${JSON.stringify(s)}`).toBe(expected);
+      expect(compiled.safeParse(s).success, `compiled ${schema._zod.pattern.source} on ${JSON.stringify(s)}`).toBe(
+        expected
+      );
+    }
+  }
+  const compiledLbBatch = z.compile(lookbehindBatch, { strict: true });
+  expect(lookbehindBatch.safeParse(`${"a".repeat(200)}b`).success).toBe(true);
+  expect(compiledLbBatch.safeParse(`${"a".repeat(200)}b`).success).toBe(true);
+  const compiledNullB = z.compile(nullableBoundary, { strict: true });
+  expect(nullableBoundary.safeParse("a!").success).toBe(false);
+  expect(compiledNullB.safeParse("a!").success).toBe(false);
+  expect(nullableBoundary.safeParse("a!a").success).toBe(true);
+  expect(compiledNullB.safeParse("a!a").success).toBe(true);
+  expect(pureLargeEnum.safeParse(`${words2000[1999]}1234`).success).toBe(true);
+  expect(pureLargeEnum.safeParse(`missing1234`).success).toBe(false);
 }, 120_000);
