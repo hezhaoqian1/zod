@@ -5209,6 +5209,20 @@ describe("intersection folding declines", () => {
     }) as any;
     expect(rootWithOverride.$defs.__schema0.properties.child.allOf[0]).toEqual({ $ref: "#/$defs/__schema0" });
 
+    // JSONSchemaGenerator multi-emit with partially-closed $ref never pollutes ctx.seen
+    const gen = new z.core.JSONSchemaGenerator({ io: "input" });
+    const strictG = z.strictObject({ a: z.string() }).meta({ id: "StrictG" });
+    const mixedG = z.union([strictG, z.looseObject({ c: z.string() })]).meta({ id: "MixedG" });
+    const s1 = z.object({ x: mixedG.and(z.strictObject({ b: z.string() })), y: mixedG });
+    const s2 = z.object({ z: z.string() });
+    gen.process(s1);
+    const g1 = gen.emit(s1) as any;
+    const g1Ref = g1.properties.x.allOf[0].$ref as string;
+    expect(g1Ref).toMatch(/^#\/\$defs\/__schema\d+$/);
+    expect(g1.$defs[g1Ref.slice("#/$defs/".length)]).toBeDefined();
+    gen.process(s2);
+    expect(gen.emit(s2)).toMatchObject({ type: "object", properties: { z: { type: "string" } } });
+
     // $ref diamond DAG stays linear instead of exponential
     let diamond: z.ZodType = z.object({ leaf: z.string() }).meta({ id: "Diamond0" });
     for (let i = 1; i <= 20; i++) diamond = z.union([diamond, diamond]).meta({ id: `Diamond${i}` });

@@ -151,6 +151,7 @@ export interface ToJSONSchemaContext {
   intersections: JSONSchema.BaseSchema[][];
   /** Rewrites a processor deferred to `finalize`, where the flatten has resolved every ref and the union branches are in place. */
   deferred: (() => void)[];
+  extraDefs?: Map<string, JSONSchema.BaseSchema>;
   external?:
     | {
         registry: $ZodRegistry<{ id?: string | undefined }>;
@@ -635,6 +636,7 @@ function openDeclinedIntersections(ctx: ToJSONSchemaContext, root: Seen, decline
     if (!usedIds) {
       usedIds = new Set();
       for (const s of ctx.seen.values()) if (s.defId) usedIds.add(s.defId);
+      if (ctx.extraDefs) for (const id of ctx.extraDefs.keys()) usedIds.add(id);
     }
     let defId = `__schema${ctx.counter++}`;
     while (usedIds.has(defId)) defId = `__schema${ctx.counter++}`;
@@ -785,7 +787,8 @@ function openDeclinedIntersections(ctx: ToJSONSchemaContext, root: Seen, decline
               openRef = makeDefRef(defId);
               partialOpenDefs.set(target, openRef);
               const openDef: JSONSchema.BaseSchema = {};
-              ctx.seen.set(openDef as any, { schema: { $ref: openRef }, def: openDef, defId, count: 1, ref: null });
+              ctx.extraDefs ??= new Map();
+              ctx.extraDefs.set(defId, openDef);
               const opened = openMember(target.def) as JSONSchema.BaseSchema;
               assignProps(openDef, opened);
               if (target.defId && openDef.id === target.defId) delete openDef.id;
@@ -1020,6 +1023,11 @@ export function finalize<T extends schemas.$ZodType>(
       if (seen.def && seen.defId) {
         if (seen.def.id === seen.defId) delete seen.def.id;
         assignProp(defs, seen.defId, seen.def);
+      }
+    }
+    if (ctx.extraDefs) {
+      for (const [defId, def] of ctx.extraDefs) {
+        assignProp(defs, defId, def);
       }
     }
   }
