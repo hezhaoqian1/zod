@@ -1,6 +1,6 @@
 #!/usr/bin/env nub
 
-import { readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const STUB_PACKAGE_JSON_CONTENT = `{ 
@@ -83,5 +83,51 @@ function writeStubPackageJsons() {
   console.log("\n✨ Done! All stub package.json files have been created.");
 }
 
+// rewrite CJS locale barrel files to lazy require() getters so require("zod") skips unused locales (#6781)
+function writeLazyCjsLocales(zodPackageRoot: string) {
+  const srcIndex = join(zodPackageRoot, "src/v4/locales/index.ts");
+  const v4Cjs = join(zodPackageRoot, "v4/locales/index.cjs");
+  const rootCjs = join(zodPackageRoot, "locales/index.cjs");
+  if (!existsSync(v4Cjs)) return;
+
+  const entries: [string, string][] = [];
+  for (const raw of readFileSync(srcIndex, "utf8").split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith("//")) continue;
+    const m = /^export\s*\{\s*default\s+as\s+([A-Za-z_$][\w$]*)\s*\}\s*from\s*"(\.\/[^"]+)\.js";$/.exec(line);
+    if (!m) throw new Error(`Unsupported export in ${srcIndex}: ${line}`);
+    entries.push([m[1]!, m[2]!]);
+  }
+  if (!entries.length) throw new Error(`No locale exports found in ${srcIndex}`);
+
+  const lines = [
+    '"use strict";',
+    "var __importDefault = (this && this.__importDefault) || function (mod) {",
+    '  return (mod && mod.__esModule) ? mod : { "default": mod };',
+    "};",
+    'Object.defineProperty(exports, "__esModule", { value: true });',
+  ];
+  for (const [name, rel] of entries) {
+    lines.push(
+      `exports.${name} = void 0;`,
+      `var _${name};`,
+      `Object.defineProperty(exports, "${name}", {`,
+      "  enumerable: true,",
+      "  get: function () {",
+      `    if (_${name} === undefined) _${name} = __importDefault(require("${rel}.cjs")).default;`,
+      `    return _${name};`,
+      "  },",
+      "});"
+    );
+  }
+  lines.push("Object.freeze(exports);", "");
+  writeFileSync(v4Cjs, lines.join("\n"), "utf8");
+
+  if (existsSync(rootCjs)) {
+    writeFileSync(rootCjs, '"use strict";\nmodule.exports = require("../v4/locales/index.cjs");\n', "utf8");
+  }
+}
+
 // Run the script
 writeStubPackageJsons();
+writeLazyCjsLocales(join(import.meta.dirname, "../packages/zod"));

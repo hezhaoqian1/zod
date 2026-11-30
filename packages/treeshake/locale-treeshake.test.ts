@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -87,4 +88,76 @@ it("ships no comment that Rollup reads as a misplaced annotation", async () => {
     if (w.code === "INVALID_ANNOTATION") flagged.push(path.relative(__dirname, w.id ?? ""));
   });
   expect(flagged).toEqual([]);
+});
+
+describe("CJS lazy locale loading (#6781)", () => {
+  const ZOD_ROOT = path.resolve(__dirname, "../zod");
+  const runNode = (script: string, args: string[] = []) =>
+    JSON.parse(execFileSync(process.execPath, [...args, "-e", script], { cwd: ZOD_ROOT, encoding: "utf8" }).trim());
+
+  beforeAll(() => {
+    if (!existsSync(BUILT_ENTRY)) throw new Error(`zod is not built — run \`nub run build\` first (${BUILT_ENTRY})`);
+  });
+
+  it("defers loading unused CJS locale files across zod, zod/mini, zod/v4/core, and zod/locales", () => {
+    const res = runNode(`
+      "use strict";
+      const loadedLocales = () => Object.keys(require.cache).filter((f) => /[\\\\/]locales[\\\\/]/.test(f)).map((f) => f.replace(/^.*[\\\\/]locales[\\\\/]/, "")).sort();
+
+      const z = require("./index.cjs");
+      const afterZod = loadedLocales();
+      const keyCount = Object.keys(z.locales).length;
+      const afterKeys = loadedLocales();
+      const frozen = Object.isFrozen(z.locales);
+      let threwOnWrite = false;
+      try { z.locales.de = null; } catch { threwOnWrite = true; }
+
+      const de1 = z.locales.de;
+      const de2 = z.locales.de;
+      const afterDe = loadedLocales();
+      z.config(de1());
+      const deMsg = z.string().min(5).safeParse("hi").error.issues[0].message;
+
+      console.log(JSON.stringify({ afterZod, keyCount, afterKeys, frozen, threwOnWrite, sameRef: de1 === de2, afterDe, deMsg }));
+    `);
+    expect(res.afterZod).toEqual(["en.cjs", "index.cjs"]);
+    expect(res.keyCount).toBeGreaterThanOrEqual(63);
+    expect(res.afterKeys).toEqual(["en.cjs", "index.cjs"]);
+    expect(res.frozen).toBe(true);
+    expect(res.threwOnWrite).toBe(true);
+    expect(res.sameRef).toBe(true);
+    expect(res.afterDe).toEqual(["de.cjs", "en.cjs", "index.cjs"]);
+    expect(res.deMsg).toContain(GERMAN);
+
+    for (const entryFile of ["./mini/index.cjs", "./v4/core/index.cjs", "./locales/index.cjs"]) {
+      const sub = runNode(`
+        "use strict";
+        const loadedLocales = () => Object.keys(require.cache).filter((f) => /[\\\\/]locales[\\\\/]/.test(f)).map((f) => f.replace(/^.*[\\\\/]locales[\\\\/]/, "")).sort();
+        const mod = require(${JSON.stringify(entryFile)});
+        const before = loadedLocales();
+        const locales = mod.locales ?? mod;
+        const fr = locales.fr;
+        const after = loadedLocales();
+        console.log(JSON.stringify({ before, after, fn: typeof fr }));
+      `);
+      expect(sub.before.every((f: string) => f === "index.cjs")).toBe(true);
+      expect(sub.after).toContain("fr.cjs");
+      expect(sub.after).not.toContain("de.cjs");
+      expect(sub.fn).toBe("function");
+    }
+  });
+
+  it("preserves Node ESM static named-export detection when importing CJS locale indexes", () => {
+    const res = runNode(
+      `
+      import { pathToFileURL } from "node:url";
+      import { resolve } from "node:path";
+      const v4 = await import(pathToFileURL(resolve("./v4/locales/index.cjs")).href);
+      const root = await import(pathToFileURL(resolve("./locales/index.cjs")).href);
+      console.log(JSON.stringify({ v4HasDe: typeof v4.de === "function", rootHasDe: typeof root.de === "function", same: v4.de === root.de }));
+      `,
+      ["--input-type=module"]
+    );
+    expect(res).toEqual({ v4HasDe: true, rootHasDe: true, same: true });
+  });
 });
