@@ -1036,6 +1036,18 @@ function _checkRegisterAndIssueLocks(
   intIss: z.core.$ZodInternalIssue<_MutableIssue>,
   srIss: z.core.$ZodSuperRefineIssue<_MutableIssue>
 ): void {
+  const anyMetaReg = z.registry();
+  const objMetaReg = z.registry<object>();
+  anyMetaReg.add(z.string(), { ok: true });
+  // @ts-expect-error default z.registry() metadata is object | undefined, not primitive
+  anyMetaReg.add(z.string(), 123);
+  // @ts-expect-error default z.registry() rejects string metadata in register()
+  z.string().register(anyMetaReg, "not-an-object");
+  // @ts-expect-error mini register() rejects primitive metadata on default z.registry()
+  zm.string().register(anyMetaReg, 123);
+  // @ts-expect-error z.registry<object>() rejects boolean metadata
+  objMetaReg.add(z.string(), true);
+
   const defaultReg = z.registry<{ label: string }>();
   const strReg = z.registry<{ label: string }, z.ZodString>();
   z.string().register(defaultReg, { label: "ok" });
@@ -1071,7 +1083,7 @@ type _RefineAndParamsLocks = [
   Expect<Equal<z.core.$ZodAnyParams, never>>,
   Expect<Equal<z.core.$replace<string, typeof _flatCod>, string>>,
   Expect<Equal<z.core.$replace<unknown, typeof _flatCod>, unknown>>,
-  Expect<Equal<z.core.$replace<object, typeof _flatCod>, {}>>,
+  Expect<Equal<z.core.$replace<object, typeof _flatCod>, object>>,
   Expect<Equal<z.core.$replace<{}, typeof _flatCod>, {}>>,
   Expect<
     Equal<z.core.$replace<{ a?: z.core.$output; b?: z.core.$input }, typeof _flatCod>, { a?: number; b?: string }>

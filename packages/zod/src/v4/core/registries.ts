@@ -9,7 +9,7 @@ export type $input = typeof $input;
 export type $replace<Meta, S extends $ZodType> = Meta extends object | $output | $input
   ? object extends Meta
     ? keyof Meta extends never
-      ? {}
+      ? Meta
       : { [K in keyof Meta]: $replace<Meta[K], S> }
     : Meta extends $output
       ? core.output<S>
