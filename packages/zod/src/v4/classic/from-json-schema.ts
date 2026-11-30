@@ -486,9 +486,9 @@ function guardDomain(base: ZodType, matchesType: (value: unknown) => boolean, do
         }
       }
     });
-  const piped = guard.pipe(base);
   let resolvingOptin = false;
-  defineLazy(piped._zod, "optin", () => {
+  // override on guard._zod so clones of the outer pipe (.describe/.meta/.refine) keep delegating optin to base
+  defineLazy(guard._zod, "optin", () => {
     if (resolvingOptin) return undefined;
     resolvingOptin = true;
     try {
@@ -497,7 +497,7 @@ function guardDomain(base: ZodType, matchesType: (value: unknown) => boolean, do
       resolvingOptin = false;
     }
   });
-  return piped;
+  return guard.pipe(base);
 }
 
 function resolveRefSchema(refPath: string, ctx: ConversionContext): ZodType {

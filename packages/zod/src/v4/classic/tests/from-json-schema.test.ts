@@ -1770,19 +1770,25 @@ test("draft 2020-12 enforces assertion keywords alongside $ref (#6742)", () => {
   expect(targetDefault.safeParse({ x: "ab", y: "ok" }).success).toBe(false);
 
   const reqAny = fromJSONSchema({
-    $defs: { Any: {} },
+    $defs: { Any: {}, Described: { $ref: "#/$defs/Any", minLength: 5, description: "desc" } },
     type: "object",
-    properties: { x: { $ref: "#/$defs/Any", minLength: 5 } },
-    required: ["x"],
+    properties: {
+      x: { $ref: "#/$defs/Any", minLength: 5, description: "user x" },
+      d: { $ref: "#/$defs/Described" },
+    },
+    required: ["x", "d"],
   });
   expect(reqAny.safeParse({}).success).toBe(false);
   expect(z.compile(reqAny).validate({})).toBe(false);
-  expect(reqAny.parse({ x: 123 })).toEqual({ x: 123 });
-  expect(reqAny.safeParse({ x: "a" }).success).toBe(false);
+  expect(reqAny.safeParse({ x: 123 }).success).toBe(false);
+  expect(reqAny.parse({ x: 123, d: 456 })).toEqual({ x: 123, d: 456 });
+  expect(reqAny.safeParse({ x: "a", d: "abcde" }).success).toBe(false);
+  expect(inputRoundTrip.meta({ title: "T" })._zod.optin).toBeUndefined();
+  expect(inputRoundTrip.refine(() => true)._zod.optin).toBeUndefined();
 
-  // direct self-ref with sibling does not recurse infinitely when reading optin
+  // direct self-ref with sibling and description does not recurse infinitely when reading optin
   const directCycle = fromJSONSchema({
-    $defs: { Self: { $ref: "#/$defs/Self", minLength: 5 } },
+    $defs: { Self: { $ref: "#/$defs/Self", minLength: 5, description: "loop" } },
     $ref: "#/$defs/Self",
   });
   expect(directCycle._zod.optin).toBeUndefined();
