@@ -2931,6 +2931,40 @@ test("compiled url and multipleOf guard unknown value types without TypeError or
     expect(c.parse(4)).toBe(4);
   }
 
+  // bigint multipleOf edge cases: zero divisor, 0n, negative divisors/inputs, and huge (>64-bit) bigints
+  const huge = 10n ** 100n;
+  const hugeStep = 10n ** 50n;
+  const zeroDiv = compile(z.bigint().multipleOf(0n));
+  expect(zeroDiv.safeParse(0n).success).toBe(false);
+  expect(z.validate(zeroDiv, 0n)).toBe(false);
+  const anyZeroDiv = compile(z.any().check(z.multipleOf(0n)));
+  expect(anyZeroDiv.safeParse(0n).success).toBe(false);
+  expect(() => anyZeroDiv.safeParse(0)).toThrow(mixMsg);
+
+  for (const step of [3n, -3n]) {
+    const c = compile(z.bigint().multipleOf(step));
+    expect(c.parse(0n)).toBe(0n);
+    expect(c.parse(6n)).toBe(6n);
+    expect(c.parse(-6n)).toBe(-6n);
+    expect(c.safeParse(-7n).success).toBe(false);
+    expect(z.validate(c, -6n)).toBe(true);
+    expect(z.validate(c, -7n)).toBe(false);
+  }
+  for (const step of [hugeStep, -hugeStep]) {
+    const c = compile(z.bigint().multipleOf(step));
+    expect(c.parse(0n)).toBe(0n);
+    expect(c.parse(huge)).toBe(huge);
+    expect(c.parse(-huge)).toBe(-huge);
+    expect(c.safeParse(huge + 1n).success).toBe(false);
+    expect(c.safeParse(-huge - 1n).success).toBe(false);
+    expect(z.validate(c, -huge)).toBe(true);
+    expect(z.validate(c, huge + 1n)).toBe(false);
+  }
+  const anyHugeNeg = compile(z.any().check(z.multipleOf(-hugeStep)));
+  expect(anyHugeNeg.parse(-huge)).toBe(-huge);
+  expect(() => anyHugeNeg.safeParse(0)).toThrow(mixMsg);
+  expect(() => z.validate(anyHugeNeg, 1e50)).toThrow(mixMsg);
+
   // normal typed schemas emit zero redundant typeof guards and stay definite
   const urlCode = compileFn(z.string().check(z.url()), { debug: true });
   expect(urlCode.code!.match(/typeof /g)?.length).toBe(2); // outer string check + typeof urlVar === "number"
