@@ -2791,4 +2791,15 @@ test("compiled default preserves factory identity and throwing factories, lazy p
   const trimTup = z.tuple([z.string().min(5).prefault("x").optional(), z.string().min(5).prefault("y").optional()]);
   expect(compile(trimTup).parse([])).toEqual([]);
   expect(compile(trimTup).parse([undefined])).toEqual([undefined]);
+  const reqOutUndef = z.tuple([z.unknown().prefault(undefined), z.string().min(5).prefault("x").optional()]);
+  expect(reqOutUndef.parse([])).toEqual([undefined]);
+  expect(compile(reqOutUndef).parse([])).toEqual([undefined]);
+  const optTx = z.object({
+    a: z
+      .string()
+      .optional()
+      .transform((x) => x),
+  });
+  expect("a" in compile(optTx).parse({})).toBe(false);
+  expect("a" in optTx.parse({}, { jitless: true })).toBe(false);
 });

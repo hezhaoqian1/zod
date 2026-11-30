@@ -1971,9 +1971,9 @@ function generateTupleCheck(
     });
     doc.write(`}`);
     if (outputVar) {
-      // trim only trailing absent undefined slots so a later defaulted slot still populates
+      // trim only trailing absent optional-out undefined slots so required-out prefaults and later defaults survive
       doc.write(
-        `while (${outputVar}.length > ${accessor}.length && ${outputVar}[${outputVar}.length - 1] === undefined) ${outputVar}.pop();`
+        `while (${outputVar}.length > ${accessor}.length && ${outputVar}.length > ${optoutStart} && ${outputVar}[${outputVar}.length - 1] === undefined) ${outputVar}.pop();`
       );
     }
   }

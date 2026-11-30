@@ -2042,7 +2042,7 @@ function handlePropertyResult(
   }
 
   if (result.value === undefined) {
-    if (isPresent || !isOptionalOut) {
+    if (isPresent || (optin === "defaulted" && !isOptionalOut)) {
       (final.value as any)[key] = undefined;
     }
   } else {
@@ -2265,7 +2265,13 @@ export const $ZodObject: core.$constructor<$ZodObject> = /*@__PURE__*/ core.$con
         }
         if (key === "__proto__") continue;
         const el = (shape as any)[key]!;
-        const optin = backward ? el._zod.optout : el._zod.optin;
+        const optin = backward
+          ? el._zod.optout === "optional"
+            ? el._zod.optin === "optional"
+              ? "optional"
+              : "defaulted"
+            : undefined
+          : el._zod.optin;
         const optout = backward ? (el._zod.optin !== undefined ? "optional" : undefined) : el._zod.optout;
 
         const r = el._zod.run({ value: input[key], issues: [] }, ctx);
@@ -2877,19 +2883,15 @@ export const $ZodDiscriminatedUnion: core.$constructor<$ZodDiscriminatedUnion> =
         return payload;
       }
 
-      // touch lazy discriminator map first so duplicate-discriminator schema errors still surface on encode
       const map = disc.value;
-      if (ctx.direction === "backward") {
-        return _super(payload, ctx);
-      }
-
       const value = input?.[def.discriminator];
       const opt = map.get(value as util.Primitive);
-      if (opt) {
+      // forward metadata cannot choose an encoder for an absent tag
+      if (opt && (value !== undefined || ctx.direction !== "backward")) {
         return opt._zod.run(payload, ctx) as any;
       }
 
-      if (def.unionFallback) {
+      if (def.unionFallback || ctx.direction === "backward") {
         return _super(payload, ctx);
       }
 
@@ -3315,7 +3317,7 @@ export const $ZodTuple: core.$constructor<$ZodTuple> = /*@__PURE__*/ core.$const
       }
       // stop before absent middle-rung optional slots so neither parse nor side effects run for truncated tails
       for (let i = len > optout ? len : optout; i < items.length; i++) {
-        if ((backward ? items[i]._zod.optout : items[i]._zod.optin) === "optional") {
+        if (items[i]._zod.optin === "optional") {
           itemEnd = i;
           break;
         }
