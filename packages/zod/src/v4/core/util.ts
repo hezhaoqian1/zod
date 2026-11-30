@@ -676,6 +676,7 @@ export function shallowClone(o: any): any {
   if (Array.isArray(o)) return [...o];
   if (o instanceof Map) return new Map(o);
   if (o instanceof Set) return new Set(o);
+  if (o instanceof Date) return new Date(o.getTime());
   return o;
 }
 
@@ -1436,7 +1437,7 @@ export const CONSTANT_CATCH = "~constantCatch";
 
 /** Wraps a constant catch value in a thunk tagged with {@link CONSTANT_CATCH}. */
 export function constantCatch<T>(value: T): () => T {
-  const fn = () => value;
+  const fn = () => shallowClone(value);
   (fn as { [CONSTANT_CATCH]?: boolean })[CONSTANT_CATCH] = true;
   return fn;
 }

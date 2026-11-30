@@ -453,3 +453,30 @@ test("default factory does not run at compile time", () => {
   expect(compiled.parse({})).toEqual({ a: "d" });
   expect(calls).toBe(1);
 });
+
+test("mutations on defaulted or prefaulted Date do not affect subsequent parses (#6770)", () => {
+  for (const make of [() => z.date().default(new Date(0)), () => z.date().prefault(new Date(0))]) {
+    for (const schema of [make(), z.compile(make())]) {
+      const d1 = schema.parse(undefined);
+      d1.setTime(1);
+      const d2 = schema.parse(undefined);
+      expect(d2).not.toBe(d1);
+      expect(d2.getTime()).toBe(0);
+    }
+  }
+
+  // invalid Date stays invalid as a fresh instance, and factory keeps identity
+  const inv = z.any().default(new Date(Number.NaN));
+  const i1 = inv.parse(undefined) as Date;
+  const i2 = inv.parse(undefined) as Date;
+  expect(i1).not.toBe(i2);
+  expect(Number.isNaN(i2.getTime())).toBe(true);
+
+  const shared = new Date(0);
+  expect(
+    z
+      .date()
+      .default(() => shared)
+      .parse(undefined)
+  ).toBe(shared);
+});

@@ -602,3 +602,34 @@ test("catch resolves the issues array on the async branch too", () => {
 
   return expect(inner.catch("FB2").safeParseAsync("abc")).resolves.toMatchObject({ success: true, data: "FB" });
 });
+
+test("constant catch shallow-clones mutable values across parses (#6770)", () => {
+  for (const wrap of [(s: any) => s, (s: any) => z.compile(s)]) {
+    const arrSchema = wrap(z.array(z.string()).catch([]));
+    const a1 = arrSchema.parse(1);
+    a1.push("x");
+    expect(arrSchema.parse(1)).toEqual([]);
+
+    const objSchema = wrap(z.object({ n: z.number() }).catch({ n: 1 }));
+    const o1 = objSchema.parse(1);
+    o1.n = 99;
+    expect(objSchema.parse(1)).toEqual({ n: 1 });
+
+    const mapSchema = wrap(z.map(z.string(), z.number()).catch(new Map([["a", 1]])));
+    mapSchema.parse(1).set("b", 2);
+    expect([...mapSchema.parse(1)]).toEqual([["a", 1]]);
+
+    const setSchema = wrap(z.set(z.string()).catch(new Set(["a"])));
+    setSchema.parse(1).add("b");
+    expect([...setSchema.parse(1)]).toEqual(["a"]);
+
+    const dateSchema = wrap(z.date().catch(new Date(0)));
+    dateSchema.parse(1).setTime(999);
+    expect(dateSchema.parse(1).getTime()).toBe(0);
+  }
+
+  // callback catch keeps caller-returned identity
+  const shared: string[] = [];
+  const cbSchema = z.array(z.string()).catch(() => shared);
+  expect(cbSchema.parse(1)).toBe(shared);
+});
