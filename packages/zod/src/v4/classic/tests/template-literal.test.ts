@@ -1293,3 +1293,55 @@ test("linear NFA handles Annex B escapes, lookbehind, deep parens, large enums, 
   expect(nested33k40k.safeParse(`${"a".repeat(27)}b${"cd".repeat(33000)}e`).success).toBe(true);
   expect(negNested40k.safeParse(`${"a".repeat(27)}b${"cd".repeat(33001)}e`).success).toBe(true);
 }, 120_000);
+
+test("grouped zero-width assertions, huge single-atom bounds, exact single-atom relax, and deep nesting stay linear", () => {
+  const grpBoundary = z.templateLiteral([z.string().regex(/(?:a+)+(?:\b)?/), "!"]);
+  const grpLookbehind = z.templateLiteral([z.string().regex(/(?:a+)+(?:(?<=a))+/), "!"]);
+  const grpStart = z.templateLiteral([z.string().regex(/(?:^)?(?:a+)+/), "!"]);
+  const grpEnd = z.templateLiteral([z.string().regex(/(?:a+)+(?:$)?/), "!"]);
+  const grpLazy = z.templateLiteral([z.string().regex(/(?:^)??(?:a+)+(?:(?<=a)){2,3}/), "!"]);
+  const hugeAtomNegLa = z.templateLiteral([z.string().regex(/b{0,9007199254740992}(?:a+d?)+(?!x)x/)]);
+  const hugeAtomTail = z.templateLiteral(["p", z.string().regex(/b{0,9007199254740992}(?:a+d?)+c{2}/)]);
+  const stateCapTail = z.templateLiteral([
+    "p",
+    z.string().regex(/(?:k(?:(?:(?:(?:z?y?){16}w?){16}v?){16}u?){16})?(?:a+b?)+c{2}/),
+  ]);
+  let deepSrc = "(?:a+)+";
+  for (let i = 0; i < 130; i++) deepSrc = `(?:b?${deepSrc}|z)`;
+  const deepAlt = z.templateLiteral([z.string().regex(new RegExp(deepSrc)), "!"]);
+
+  const cases: [z.ZodTemplateLiteral<string>, string][] = [
+    [grpBoundary, "a".repeat(26)],
+    [grpLookbehind, "a".repeat(26)],
+    [grpStart, "a".repeat(26)],
+    [grpEnd, "a".repeat(26)],
+    [grpLazy, "a".repeat(26)],
+    [hugeAtomNegLa, `${"a".repeat(26)}x`],
+    [hugeAtomTail, `p${"a".repeat(26)}c`],
+    [stateCapTail, `p${"a".repeat(26)}c`],
+    [deepAlt, "a".repeat(22)],
+  ];
+  for (const [schema, payload] of cases) {
+    for (const target of [schema, z.compile(schema, { strict: true })]) {
+      expect(target.safeParse(payload).success).toBe(false);
+      const t0 = performance.now();
+      target.safeParse(payload);
+      expect(performance.now() - t0).toBeLessThan(50);
+    }
+  }
+
+  // semantic parity with native RegExp on grouped assertions and huge single-atom bounds
+  expect(grpBoundary.safeParse("aa!").success).toBe(true);
+  expect(grpLookbehind.safeParse("aa!").success).toBe(true);
+  expect(grpLazy.safeParse("aa!").success).toBe(true);
+  expect(z.templateLiteral(["x", z.string().regex(/(?:(?<=a))+b/), "y"]).safeParse("xby").success).toBe(false);
+  expect(z.templateLiteral(["a", z.string().regex(/(?:(?<=a))+b/), "y"]).safeParse("aby").success).toBe(true);
+  expect(z.templateLiteral(["a", z.string().regex(/(?:^)+b/), "y"]).safeParse("aby").success).toBe(false);
+  expect(z.templateLiteral([z.string().regex(/(?:^)+a/), "y"]).safeParse("ay").success).toBe(true);
+  expect(hugeAtomTail.safeParse("pbbaacc").success).toBe(true);
+  expect(hugeAtomTail.safeParse("paac").success).toBe(false);
+  expect(stateCapTail.safeParse("paacc").success).toBe(true);
+  expect(stateCapTail.safeParse("pkacc").success).toBe(true);
+  expect(deepAlt.safeParse("z!").success).toBe(true);
+  expect(deepAlt.safeParse("ba!").success).toBe(true);
+});

@@ -19,7 +19,7 @@ const NFA_STR = 17;
 const NFA_REPEAT_GROUP = 18;
 const NFA_STR_MAX = 64;
 const NFA_MAX_STATES = 65536;
-const NFA_MAX_DEPTH = 128;
+const NFA_MAX_DEPTH = 512;
 const NFA_MAX_LA_DEPTH = 64;
 const NFA_GROUP_UNROLL_MAX = 16;
 const NFA_GROUP_WORDS_CAP = 4_000_000;
@@ -787,6 +787,31 @@ function compileNfaNode(
       return s < 0 ? null : { s, o: [s << 1] };
     }
     if (lo === 1 && hi === 1) return emit(x, depth + 1);
+    // clamp repeats to maxLen before fast paths and single-atom bounds when compiling an input-bounded NFA
+    if (maxLen >= 0) {
+      const ml = minNodeLen(x);
+      if (ml === Number.POSITIVE_INFINITY) {
+        if (lo > 0) {
+          const s = add(NFA_CLASS, internClass(new Uint16Array(0)));
+          return s < 0 ? null : { s, o: [s << 1] };
+        }
+        const s = add(NFA_SPLIT);
+        return s < 0 ? null : { s, o: [s << 1] };
+      }
+      if (ml >= 1) {
+        const maxK = Math.floor(maxLen / ml);
+        if (lo > maxK) {
+          const s = add(NFA_CLASS, internClass(new Uint16Array(0)));
+          return s < 0 ? null : { s, o: [s << 1] };
+        }
+        if (hi >= maxK) hi = -1;
+      } else {
+        // any match with > maxLen iterations on a length-<=maxLen input includes a repeatable empty iteration
+        const cap = maxLen + 1;
+        if (lo > cap) lo = cap;
+        if (hi >= cap) hi = -1;
+      }
+    }
     if (lo === 0 && hi === 1) {
       const f = emit(x, depth + 1);
       if (!f) return null;
@@ -837,36 +862,6 @@ function compileNfaNode(
       const s = add(NFA_REPEAT_ATOM, rIdx);
       return s < 0 ? null : { s, o: [s << 1] };
     }
-    // clamp group repeats to maxLen when compiling an input-bounded NFA
-    if (maxLen >= 0) {
-      const ml = minNodeLen(x);
-      if (ml === Number.POSITIVE_INFINITY) {
-        if (lo > 0) {
-          const s = add(NFA_CLASS, internClass(new Uint16Array(0)));
-          return s < 0 ? null : { s, o: [s << 1] };
-        }
-        const s = add(NFA_SPLIT);
-        return s < 0 ? null : { s, o: [s << 1] };
-      }
-      if (ml >= 1) {
-        const maxK = Math.floor(maxLen / ml);
-        if (lo > maxK) {
-          const s = add(NFA_CLASS, internClass(new Uint16Array(0)));
-          return s < 0 ? null : { s, o: [s << 1] };
-        }
-        if (hi >= maxK) hi = -1;
-      } else {
-        // any match with > maxLen iterations on a length-<=maxLen input includes a repeatable empty iteration
-        const cap = maxLen + 1;
-        if (lo > cap) lo = cap;
-        if (hi >= cap) hi = -1;
-      }
-    }
-    if (lo === 0 && hi === 0) {
-      const s = add(NFA_SPLIT);
-      return s < 0 ? null : { s, o: [s << 1] };
-    }
-    if (lo === 1 && hi === 1) return emit(x, depth + 1);
     // represent large bounded group repeats in one bitset-counted state instead of unrolling
     if (!inGroup && (lo > NFA_GROUP_UNROLL_MAX || (hi >= 0 && hi > NFA_GROUP_UNROLL_MAX))) {
       if (lo > Number.MAX_SAFE_INTEGER || hi > Number.MAX_SAFE_INTEGER) return null;
@@ -1072,7 +1067,7 @@ function parseTemplateNFA(src: string): NfaNode | null {
     return { k: 2, r: normalizeRanges(flags & 1 ? foldRangesIgnoreCase(raw) : raw, neg) };
   }
 
-  function applyQuantifier(atom: NfaNode): NfaNode | null {
+  function applyQuantifier(atom: NfaNode, fromGroup = false): NfaNode | null {
     if (i >= len) return atom;
     const q = src.charCodeAt(i);
     let lo = -1;
@@ -1098,11 +1093,16 @@ function parseTemplateNFA(src: string): NfaNode | null {
       }
     }
     if (lo < 0) return atom;
-    if (atom.k === 3 || (hi >= 0 && lo > hi)) return null;
+    if (hi >= 0 && lo > hi) return null;
     if (i < len && src.charCodeAt(i) === 63) i++;
+    if (atom.k === 3) {
+      if (!fromGroup) return null;
+      // grouped zero-width assertion: 0 min always matches empty; >= 1 is idempotent
+      return lo === 0 ? { k: 4, a: [] } : atom;
+    }
     if (atom.k === 7) {
-      if (atom.behind) return null;
-      // side-effect-free lookahead: 0 min always matches empty; >= 1 is idempotent
+      if (atom.behind && !fromGroup) return null;
+      // side-effect-free lookaround: 0 min always matches empty; >= 1 is idempotent
       return lo === 0 ? { k: 4, a: [] } : atom;
     }
     if (atom.k === 6) {
@@ -1169,7 +1169,7 @@ function parseTemplateNFA(src: string): NfaNode | null {
         cur.laMode === 0
           ? inner
           : { k: 7, sub: inner, neg: cur.laMode < 0, behind: cur.laMode === 2 || cur.laMode === -2 };
-      const quant = applyQuantifier(grouped);
+      const quant = applyQuantifier(grouped, cur.laMode === 0);
       if (!quant) return null;
       // collapse direct lookaround-of-lookaround at the same zero-width position
       const node: NfaNode =
@@ -2328,37 +2328,48 @@ function runNfaTable(
   return table;
 }
 
-// over-approximate bounded repeats and drop negative lookarounds so L(node) <= L(relaxed)
+// over-approximate bounded group repeats and relaxed negative lookarounds so L(node) <= L(relaxed)
 function relaxNfaNode(node: NfaNode, depth = 0): NfaNode | null {
   if (node.k === 0 || node.k === 1 || node.k === 2 || node.k === 3) return node;
   if (depth > NFA_MAX_DEPTH) return null;
   if (node.k === 7) {
-    if (node.neg) return { k: 4, a: [] };
     const sub = relaxNfaNode(node.sub, depth + 1);
-    return sub ? { k: 7, sub, neg: false, behind: node.behind } : { k: 4, a: [] };
+    if (node.neg) return sub === node.sub ? node : { k: 4, a: [] };
+    if (!sub) return { k: 4, a: [] };
+    return sub === node.sub ? node : { k: 7, sub, neg: false, behind: node.behind };
   }
   if (node.k === 4) {
+    let changed = false;
     const a: NfaNode[] = new Array(node.a.length);
     for (let i = 0; i < node.a.length; i++) {
-      const c = relaxNfaNode(node.a[i]!, depth + 1);
+      const orig = node.a[i]!;
+      const c = relaxNfaNode(orig, depth + 1);
       if (!c) return null;
+      if (c !== orig) changed = true;
       a[i] = c;
     }
-    return { k: 4, a };
+    return changed ? { k: 4, a } : node;
   }
   if (node.k === 5) {
+    let changed = false;
     const b: NfaNode[] = new Array(node.b.length);
     for (let i = 0; i < node.b.length; i++) {
-      const c = relaxNfaNode(node.b[i]!, depth + 1);
+      const orig = node.b[i]!;
+      const c = relaxNfaNode(orig, depth + 1);
       if (!c) return null;
+      if (c !== orig) changed = true;
       b[i] = c;
     }
-    return { k: 5, b };
+    return changed ? { k: 5, b } : node;
   }
   const x = relaxNfaNode(node.x, depth + 1);
   if (!x) return null;
+  // single-unit bounded repeats compile to one NFA_REPEAT_ATOM state so keep safe bounds exact
+  if (x.k <= 2 && node.lo <= Number.MAX_SAFE_INTEGER && node.hi <= Number.MAX_SAFE_INTEGER) {
+    return x === node.x ? node : { k: 6, x, lo: node.lo, hi: node.hi };
+  }
   if (node.lo > 1 || node.hi > 1) return { k: 6, x, lo: node.lo > 0 ? 1 : 0, hi: -1 };
-  return { k: 6, x, lo: node.lo, hi: node.hi };
+  return x === node.x ? node : { k: 6, x, lo: node.lo, hi: node.hi };
 }
 
 function escCode(c: number): string {
