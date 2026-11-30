@@ -194,10 +194,11 @@ export type $ZodIssue =
 
 export type $ZodIssueCode = $ZodIssue["code"];
 
-export type $ZodInternalIssue<T extends $ZodIssueBase = $ZodIssue> = T extends any ? RawIssue<T> : never;
-type RawIssue<T extends $ZodIssueBase> = T extends any
+export type $ZodInternalIssue<T extends $ZodIssueBase = $ZodIssue> = T extends any
   ? util.Flatten<
-      util.MakePartial<T, "message" | "path"> & {
+      { [K in keyof T as K extends "message" | "path" ? never : K]: T[K] } & {
+        [K in keyof T as K extends "message" | "path" ? K : never]?: T[K] | undefined;
+      } & {
         /** The input data */
         readonly input: unknown;
         /** The schema or check that originated this issue. */

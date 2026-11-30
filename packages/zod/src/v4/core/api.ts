@@ -1685,11 +1685,10 @@ export function _refine<O = unknown, I = O>(
 }
 
 export type $ZodSuperRefineIssue<T extends errors.$ZodIssueBase = errors.$ZodIssue> = T extends any
-  ? RawIssue<T>
-  : never;
-type RawIssue<T extends errors.$ZodIssueBase> = T extends any
   ? util.Flatten<
-      util.MakePartial<T, "message" | "path"> & {
+      { [K in keyof T as K extends "message" | "path" ? never : K]: T[K] } & {
+        [K in keyof T as K extends "message" | "path" ? K : never]?: T[K] | undefined;
+      } & {
         /** The schema or check that originated this issue. */
         readonly inst?: schemas.$ZodType | checks.$ZodCheck;
         /** If `true`, Zod will execute subsequent checks/refinements instead of immediately aborting */

@@ -79,11 +79,15 @@ export interface ZodType<
   clone(def?: Internals["def"], params?: core.util.CloneParams): this;
   register<R extends core.$ZodRegistry>(
     registry: R,
-    ...meta: this extends R["_schema"]
+    ...meta: core.$ZodType extends R["_schema"]
       ? undefined extends R["_meta"]
         ? [core.$replace<R["_meta"], this>?]
         : [core.$replace<R["_meta"], this>]
-      : ["Incompatible schema"]
+      : this extends R["_schema"]
+        ? undefined extends R["_meta"]
+          ? [core.$replace<R["_meta"], this>?]
+          : [core.$replace<R["_meta"], this>]
+        : ["Incompatible schema"]
   ): this;
 
   brand<T extends PropertyKey = PropertyKey, Dir extends "in" | "out" | "inout" = "out">(

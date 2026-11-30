@@ -931,6 +931,18 @@ function _checkInternalsAugmentationAndRecursiveGetters(): void {
       return zm.readonly(_r9).check(zm.refine(() => true));
     },
   });
+  // recursive getter invoking .pipe() must never trigger eager T[keyof T] circularity in $InferObject*
+  const _r10 = z.object({
+    get array() {
+      return _r10.array();
+    },
+    get optional() {
+      return _r10.optional();
+    },
+    get pipe() {
+      return _r10.pipe(z.any());
+    },
+  });
   void [
     _i1,
     _i2,
@@ -955,6 +967,7 @@ function _checkInternalsAugmentationAndRecursiveGetters(): void {
     _r7,
     _r8,
     _r9,
+    _r10,
   ];
 }
 
@@ -1013,6 +1026,32 @@ function _checkRefineUnknownInputLocks(roP: _CustomReadonlyParams, roNoIssue: _C
   void [_a, _b, _c, _d, _bad1, _bad2, _enc, _dec, _genericRefineGuard, _genericRefineZodType, _genericRefineCoreType];
 }
 
+interface _MutableIssue extends z.core.$ZodIssueBase {
+  code: "custom";
+  message: string;
+  path: PropertyKey[];
+}
+
+function _checkRegisterAndIssueLocks(
+  intIss: z.core.$ZodInternalIssue<_MutableIssue>,
+  srIss: z.core.$ZodSuperRefineIssue<_MutableIssue>
+): void {
+  const defaultReg = z.registry<{ label: string }>();
+  const strReg = z.registry<{ label: string }, z.ZodString>();
+  z.string().register(defaultReg, { label: "ok" });
+  z.string().register(strReg, { label: "ok" });
+  // @ts-expect-error narrow registry must still reject incompatible schema
+  z.number().register(strReg, { label: "bad" });
+  zm.string().register(defaultReg, { label: "ok" });
+  // @ts-expect-error narrow mini registry must reject incompatible schema
+  zm.number().register(z.registry<{ label: string }, zm.ZodMiniString>(), { label: "bad" });
+  // mutable custom $ZodIssueBase retains non-readonly message/path in $ZodInternalIssue and $ZodSuperRefineIssue
+  intIss.message = "ok";
+  intIss.path = ["a"];
+  srIss.message = "ok";
+  srIss.path = ["a"];
+}
+
 type _RefineAndParamsLocks = [
   Expect<Equal<z.input<typeof _codecNarrowed>, string>>,
   Expect<Equal<z.output<typeof _codecNarrowed>, 1 | 2>>,
@@ -1032,6 +1071,11 @@ type _RefineAndParamsLocks = [
   Expect<Equal<z.core.$ZodAnyParams, never>>,
   Expect<Equal<z.core.$replace<string, typeof _flatCod>, string>>,
   Expect<Equal<z.core.$replace<unknown, typeof _flatCod>, unknown>>,
+  Expect<Equal<z.core.$replace<object, typeof _flatCod>, {}>>,
+  Expect<Equal<z.core.$replace<{}, typeof _flatCod>, {}>>,
+  Expect<
+    Equal<z.core.$replace<{ a?: z.core.$output; b?: z.core.$input }, typeof _flatCod>, { a?: number; b?: string }>
+  >,
   Expect<Equal<z.core.$replace<z.core.$output, typeof _flatCod>, number>>,
   Expect<Equal<z.core.$replace<z.core.$input, typeof _flatCod>, string>>,
 ];
@@ -1042,6 +1086,7 @@ function retainLocks(_locks?: [_EcosystemLocks, _PR5dLocks, _CoreInferAndFlatLoc
   void _checkCoreAugmentationInheritance;
   void _checkInternalsAugmentationAndRecursiveGetters;
   void _checkRefineUnknownInputLocks;
+  void _checkRegisterAndIssueLocks;
   return _locks === undefined;
 }
 
