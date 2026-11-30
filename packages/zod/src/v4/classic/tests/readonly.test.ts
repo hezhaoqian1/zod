@@ -332,4 +332,34 @@ test("readonly does not freeze rejected inputs or throw on rejected typed arrays
     z.object({ b: z.number() })
   );
   expect(inter.parse({ a: 1, b: 2 })).toEqual({ a: 1, b: 2 });
+
+  // caller input, typed array views, and nested unreconcilable unrecognized_keys stay unfrozen
+  const customInput = { a: 1 };
+  expect(
+    z
+      .any()
+      .superRefine((_, ctx) => ctx.addIssue({ code: "unrecognized_keys", keys: ["x"] }))
+      .readonly()
+      .safeParse(customInput).success
+  ).toBe(false);
+  expect(Object.isFrozen(customInput)).toBe(false);
+  expect(
+    z
+      .strictObject({ a: z.number() })
+      .transform(() => new Uint8Array([1, 2]))
+      .readonly()
+      .safeParse({ a: 1, extra: 2 }).success
+  ).toBe(false);
+  let nestedWasFrozen = false;
+  expect(
+    z
+      .object({ nested: z.strictObject({ a: z.number() }) })
+      .readonly()
+      .refine((v) => {
+        nestedWasFrozen = Object.isFrozen(v);
+        return true;
+      })
+      .safeParse({ nested: { a: 1, extra: 2 } }).success
+  ).toBe(false);
+  expect(nestedWasFrozen).toBe(false);
 });

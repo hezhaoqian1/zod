@@ -1730,18 +1730,45 @@ test("draft 2020-12 enforces assertion keywords alongside $ref (#6742)", () => {
   expect(chained.safeParse("ab").success).toBe(false);
   expect(chained.safeParse("abcdef").success).toBe(false);
 
-  // draft-07 ignores sibling assertions and composition next to $ref
+  // draft-07 ignores sibling assertions, composition, not, readOnly, and default next to $ref
   const draft7 = fromJSONSchema({
     $schema: "http://json-schema.org/draft-07/schema#",
     definitions: { Name: { type: "string" } },
     $ref: "#/definitions/Name",
     type: "number",
     minLength: 5,
+    not: { type: "number" },
+    default: "fallback",
+    readOnly: true,
     allOf: [{ type: "string", minLength: 2 }],
   });
   expect(draft7.parse("a")).toBe("a");
+  expect(draft7.safeParse(undefined).success).toBe(false);
 
-  // sibling guard keeps required $ref(Any) non-optional and preserves target strict/propertyNames guards
+  // sibling guard preserves io:input round-trip, target default optin, required $ref(Any), and strict/propertyNames guards
+  const inputRoundTrip = fromJSONSchema({
+    $defs: { Name: { type: "string" } },
+    $ref: "#/$defs/Name",
+    minLength: 5,
+  });
+  expect(z.toJSONSchema(inputRoundTrip, { io: "input" })).toMatchObject({ type: "string" });
+  expect(z.toJSONSchema(recursive, { io: "input" })).toMatchObject({
+    properties: { child: { $ref: "#" } },
+  });
+
+  const targetDefault = fromJSONSchema({
+    $defs: { S: { type: "string", default: "hello" } },
+    type: "object",
+    properties: {
+      x: { $ref: "#/$defs/S", minLength: 3 },
+      y: { $ref: "#/$defs/S" },
+    },
+    required: ["x", "y"],
+  });
+  expect(targetDefault.parse({})).toEqual({ x: "hello", y: "hello" });
+  expect(z.compile(targetDefault).parse({})).toEqual({ x: "hello", y: "hello" });
+  expect(targetDefault.safeParse({ x: "ab", y: "ok" }).success).toBe(false);
+
   const reqAny = fromJSONSchema({
     $defs: { Any: {} },
     type: "object",
@@ -1752,6 +1779,13 @@ test("draft 2020-12 enforces assertion keywords alongside $ref (#6742)", () => {
   expect(z.compile(reqAny).validate({})).toBe(false);
   expect(reqAny.parse({ x: 123 })).toEqual({ x: 123 });
   expect(reqAny.safeParse({ x: "a" }).success).toBe(false);
+
+  // direct self-ref with sibling does not recurse infinitely when reading optin
+  const directCycle = fromJSONSchema({
+    $defs: { Self: { $ref: "#/$defs/Self", minLength: 5 } },
+    $ref: "#/$defs/Self",
+  });
+  expect(directCycle._zod.optin).toBeUndefined();
 
   const strictTyped = fromJSONSchema({
     $defs: {

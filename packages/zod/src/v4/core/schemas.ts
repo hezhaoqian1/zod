@@ -5016,20 +5016,29 @@ export const $ZodReadonly: core.$constructor<$ZodReadonly> = /*@__PURE__*/ core.
       if (ctx.direction === "backward") {
         return def.innerType._zod.run(payload, ctx);
       }
+      const input = payload.value;
       const result = def.innerType._zod.run(payload, ctx);
       if (result instanceof Promise) {
-        return result.then(handleReadonlyResult);
+        return result.then((r) => handleReadonlyResult(r, input));
       }
-      return handleReadonlyResult(result);
+      return handleReadonlyResult(result, input);
     };
   }
 );
 
-function handleReadonlyResult(payload: ParsePayload): ParsePayload {
-  // skip rejected parses so caller inputs stay unfrozen and non-freezable views never throw, while still freezing reconcilable unrecognized_keys
-  if (!payload.memo && (!payload.issues.length || !payload.issues.some((iss) => iss.code !== "unrecognized_keys"))) {
-    payload.value = Object.freeze(payload.value);
+function handleReadonlyResult(payload: ParsePayload, input: unknown): ParsePayload {
+  if (payload.memo) return payload;
+  if (payload.issues.length) {
+    // skip freezing rejected parses unless only root reconcilable unrecognized_keys exist on a fresh freezable object
+    if (
+      payload.value === input ||
+      ArrayBuffer.isView(payload.value) ||
+      payload.issues.some((iss) => iss.code !== "unrecognized_keys" || iss.path?.length)
+    ) {
+      return payload;
+    }
   }
+  payload.value = Object.freeze(payload.value);
   return payload;
 }
 

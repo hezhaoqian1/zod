@@ -1,6 +1,6 @@
 import type * as JSONSchema from "../core/json-schema.js";
 import { type $ZodRegistry, globalRegistry } from "../core/registries.js";
-import { assignProp, isPlainObject } from "../core/util.js";
+import { assignProp, defineLazy, isPlainObject } from "../core/util.js";
 import * as _checks from "./checks.js";
 import * as _iso from "./iso.js";
 import * as _schemas from "./schemas.js";
@@ -474,17 +474,50 @@ function hasAnyKey(schema: JSONSchema.JSONSchema, keys: readonly string[]): bool
 }
 
 function guardDomain(base: ZodType, matchesType: (value: unknown) => boolean, domainSchema: ZodType): ZodType {
-  // z.any() keeps optin undefined so required $ref properties stay required, and piping avoids intersection key reconciliation
-  const guard = z.any().check((payload) => {
-    if (!matchesType(payload.value)) return;
-    const result = domainSchema.safeParse(payload.value);
-    if (!result.success) {
-      for (const iss of result.error.issues) {
-        payload.issues.push({ ...iss, continue: true } as any);
+  // identity transform pipe keeps io:input pointing to base while delegating optin preserves requiredness and target defaults
+  const guard = z
+    .transform((value: unknown) => value)
+    .check((payload) => {
+      if (!matchesType(payload.value)) return;
+      const result = domainSchema.safeParse(payload.value);
+      if (!result.success) {
+        for (const iss of result.error.issues) {
+          payload.issues.push({ ...iss, continue: true } as any);
+        }
       }
+    });
+  const piped = guard.pipe(base);
+  let resolvingOptin = false;
+  defineLazy(piped._zod, "optin", () => {
+    if (resolvingOptin) return undefined;
+    resolvingOptin = true;
+    try {
+      return base._zod.optin;
+    } finally {
+      resolvingOptin = false;
     }
   });
-  return guard.pipe(base);
+  return piped;
+}
+
+function resolveRefSchema(refPath: string, ctx: ConversionContext): ZodType {
+  if (ctx.refs.has(refPath)) {
+    return ctx.refs.get(refPath)!;
+  }
+  if (ctx.processing.has(refPath)) {
+    return z.lazy(() => {
+      if (!ctx.refs.has(refPath)) {
+        throw new Error(`Circular reference not resolved: ${refPath}`);
+      }
+      return ctx.refs.get(refPath)!;
+    });
+  }
+  ctx.processing.add(refPath);
+  const resolved = resolveRef(refPath, ctx);
+  const refSchema = convertSchema(resolved, ctx);
+  ctx.refs.set(refPath, refSchema);
+  ctx.processing.delete(refPath);
+  return refSchema;
 }
 
 function applyRefSiblings(refSchema: ZodType, schema: JSONSchema.JSONSchema, ctx: ConversionContext): ZodType {
@@ -549,6 +582,11 @@ function applyRefSiblings(refSchema: ZodType, schema: JSONSchema.JSONSchema, ctx
 }
 
 function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext): ZodType {
+  // pre-2019-09 drafts ignore every sibling keyword alongside $ref
+  if (schema.$ref && ctx.version !== "draft-2020-12") {
+    return resolveRefSchema(schema.$ref, ctx);
+  }
+
   // Handle unsupported features
   if (schema.not !== undefined) {
     // Special case: { not: {} } represents never
@@ -572,26 +610,7 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
 
   // Handle $ref
   if (schema.$ref) {
-    const refPath = schema.$ref;
-    let refSchema: ZodType;
-    if (ctx.refs.has(refPath)) {
-      refSchema = ctx.refs.get(refPath)!;
-    } else if (ctx.processing.has(refPath)) {
-      // Circular reference - use lazy
-      refSchema = z.lazy(() => {
-        if (!ctx.refs.has(refPath)) {
-          throw new Error(`Circular reference not resolved: ${refPath}`);
-        }
-        return ctx.refs.get(refPath)!;
-      });
-    } else {
-      ctx.processing.add(refPath);
-      const resolved = resolveRef(refPath, ctx);
-      refSchema = convertSchema(resolved, ctx);
-      ctx.refs.set(refPath, refSchema);
-      ctx.processing.delete(refPath);
-    }
-    return ctx.version === "draft-2020-12" ? applyRefSiblings(refSchema, schema, ctx) : refSchema;
+    return applyRefSiblings(resolveRefSchema(schema.$ref, ctx), schema, ctx);
   }
 
   // Handle enum
@@ -994,6 +1013,10 @@ function convertSchema(schema: JSONSchema.JSONSchema | boolean, ctx: ConversionC
 
   // Convert base schema first (ignoring composition keywords)
   let baseSchema = convertBaseSchema(schema, ctx);
+  // pre-2019-09 drafts ignore every sibling keyword alongside $ref
+  if (schema.$ref && ctx.version !== "draft-2020-12") {
+    return baseSchema;
+  }
   let hasConstraint = Boolean(
     schema.type || schema.enum !== undefined || schema.const !== undefined || schema.$ref || schema.not !== undefined
   );
@@ -1002,25 +1025,24 @@ function convertSchema(schema: JSONSchema.JSONSchema | boolean, ctx: ConversionC
     hasConstraint = true;
   };
 
-  // Process composition keywords LAST (they can appear together); pre-2019-09 drafts ignore siblings next to $ref
-  if (!schema.$ref || ctx.version === "draft-2020-12") {
-    // Handle anyOf - wrap base schema with union
-    if (schema.anyOf && Array.isArray(schema.anyOf)) {
-      const options = schema.anyOf.map((s) => convertSchema(s, ctx));
-      combine(z.union(options as [ZodType, ZodType, ...ZodType[]]));
-    }
+  // Process composition keywords LAST (they can appear together)
 
-    // Handle oneOf - exclusive union (exactly one must match)
-    if (schema.oneOf && Array.isArray(schema.oneOf)) {
-      const options = schema.oneOf.map((s) => convertSchema(s, ctx));
-      combine(z.xor(options as [ZodType, ZodType, ...ZodType[]]));
-    }
+  // Handle anyOf - wrap base schema with union
+  if (schema.anyOf && Array.isArray(schema.anyOf)) {
+    const options = schema.anyOf.map((s) => convertSchema(s, ctx));
+    combine(z.union(options as [ZodType, ZodType, ...ZodType[]]));
+  }
 
-    // Handle allOf - wrap base schema with intersection
-    if (schema.allOf && Array.isArray(schema.allOf)) {
-      for (const sub of schema.allOf) {
-        combine(convertSchema(sub, ctx));
-      }
+  // Handle oneOf - exclusive union (exactly one must match)
+  if (schema.oneOf && Array.isArray(schema.oneOf)) {
+    const options = schema.oneOf.map((s) => convertSchema(s, ctx));
+    combine(z.xor(options as [ZodType, ZodType, ...ZodType[]]));
+  }
+
+  // Handle allOf - wrap base schema with intersection
+  if (schema.allOf && Array.isArray(schema.allOf)) {
+    for (const sub of schema.allOf) {
+      combine(convertSchema(sub, ctx));
     }
   }
 
