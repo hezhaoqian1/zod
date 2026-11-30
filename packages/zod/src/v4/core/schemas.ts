@@ -2194,6 +2194,34 @@ function handleCatchall(
   });
 }
 
+function outValuesOf(schema: $ZodType): util.PrimitiveSet | undefined {
+  const v = (schema._zod as { outValues?: util.PrimitiveSet | null }).outValues;
+  return v === undefined ? schema._zod.values : v || undefined;
+}
+
+function outPropValuesOf(schema: $ZodType): util.PropValues | undefined {
+  const v = (schema._zod as { outPropValues?: util.PropValues | null }).outPropValues;
+  if (v !== undefined) return v || undefined;
+  // resolve object-shaped options structurally via def.shape without bloating $ZodObject
+  if (util.rawShape(schema._zod.def)) {
+    const shape = (schema._zod.def as $ZodObjectDef).shape;
+    const propValues: util.PropValues = {};
+    for (const key in shape) {
+      const field = shape[key]!;
+      const values = outValuesOf(field);
+      if (values) {
+        if (!Object.prototype.hasOwnProperty.call(propValues, key)) {
+          util.assignProp(propValues, key, new Set());
+        }
+        for (const val of values) propValues[key].add(val);
+        if (field._zod.optout === "optional") propValues[key].add(undefined);
+      }
+    }
+    return propValues;
+  }
+  return schema._zod.propValues;
+}
+
 export const $ZodObject: core.$constructor<$ZodObject> = /*@__PURE__*/ core.$constructor("$ZodObject", (inst, def) => {
   // requires cast because technically $ZodObject doesn't extend
   $ZodType.init(inst, def);
@@ -2603,6 +2631,11 @@ export const $ZodUnion: core.$constructor<$ZodUnion> = /*@__PURE__*/ core.$const
     return undefined;
   });
 
+  util.defineLazyInternal(inst, "outValues", (zod) => {
+    const sets = zod.def.options.map(outValuesOf);
+    return sets.every(Boolean) ? new Set<util.Primitive>(sets.flatMap((v) => Array.from(v!))) : null;
+  });
+
   util.defineLazyInternal(inst, "pattern", (zod) => {
     if (zod.def.options.every((o) => o._zod.pattern)) {
       const patterns = zod.def.options.map((o) => o._zod.pattern);
@@ -2824,6 +2857,21 @@ function discriminatorMap(def: $ZodDiscriminatedUnionDef<readonly SomeType[]>): 
   return map;
 }
 
+function backDiscriminatorMap(
+  def: $ZodDiscriminatedUnionDef<readonly SomeType[]>
+): Map<util.Primitive, $ZodType | null> | null {
+  const map = new Map<util.Primitive, $ZodType | null>();
+  for (const option of def.options as readonly $ZodType[]) {
+    const values = outPropValuesOf(option)?.[def.discriminator];
+    // an option with unbounded output discriminator values can match any tag on encode
+    if (!values || values.size === 0) return null;
+    for (const value of values) {
+      map.set(value, map.has(value) ? null : option);
+    }
+  }
+  return map;
+}
+
 export interface $ZodDiscriminatedUnion<
   Options extends readonly SomeType[] = readonly $ZodType[],
   Disc extends string = string,
@@ -2860,6 +2908,26 @@ export const $ZodDiscriminatedUnion: core.$constructor<$ZodDiscriminatedUnion> =
       return propValues;
     });
 
+    util.defineLazyInternal(inst, "outPropValues", (zod) => {
+      const opts = zod.def.options;
+      const first = opts.length ? outPropValuesOf(opts[0]!) : undefined;
+      if (!first) return null;
+      const propValues: util.PropValues = {};
+      for (const [k, v] of Object.entries(first)) {
+        if (v.size) util.assignProp(propValues, k, new Set(v));
+      }
+      for (let i = 1; i < opts.length; i++) {
+        const pv = outPropValuesOf(opts[i]!);
+        if (!pv) return null;
+        for (const k of Object.keys(propValues)) {
+          const vals = pv[k];
+          if (!vals || !vals.size) delete propValues[k];
+          else for (const val of vals) propValues[k].add(val);
+        }
+      }
+      return propValues;
+    });
+
     // Checked now rather than in the lookup map below, so an option that lacks the discriminator fails at the `discriminatedUnion` call instead of on the first object parsed. Options whose shape cannot be enumerated without resolving it — pipes and lazies — are left to the map.
     def.options.forEach((option, i) => {
       const propShape = util.rawShape(option._zod.def);
@@ -2869,6 +2937,7 @@ export const $ZodDiscriminatedUnion: core.$constructor<$ZodDiscriminatedUnion> =
     });
 
     const disc = util.cached(() => discriminatorMap(def));
+    const backDisc = util.cached(() => backDiscriminatorMap(def));
 
     inst._zod.parse = (payload, ctx) => {
       const input = payload.value;
@@ -2885,13 +2954,18 @@ export const $ZodDiscriminatedUnion: core.$constructor<$ZodDiscriminatedUnion> =
 
       const map = disc.value;
       const value = input?.[def.discriminator];
+      if (ctx.direction === "backward") {
+        const opt = backDisc.value?.get(value as util.Primitive);
+        if (opt) return opt._zod.run(payload, ctx) as any;
+        return _super(payload, ctx);
+      }
+
       const opt = map.get(value as util.Primitive);
-      // forward metadata cannot choose an encoder for an absent tag
-      if (opt && (value !== undefined || ctx.direction !== "backward")) {
+      if (opt) {
         return opt._zod.run(payload, ctx) as any;
       }
 
-      if (def.unionFallback || ctx.direction === "backward") {
+      if (def.unionFallback) {
         return _super(payload, ctx);
       }
 
@@ -4202,6 +4276,10 @@ export const $ZodOptional: core.$constructor<$ZodOptional> = /*@__PURE__*/ core.
       const values = (zod.def as $ZodOptionalDef).innerType._zod.values;
       return values ? new Set([...values, undefined]) : undefined;
     });
+    util.defineLazyInternal(inst, "outValues", (zod) => {
+      const values = outValuesOf((zod.def as $ZodOptionalDef).innerType);
+      return values ? new Set([...values, undefined]) : null;
+    });
     util.defineLazyInternal(inst, "pattern", (zod) => {
       const pattern = (zod.def as $ZodOptionalDef).innerType._zod.pattern;
       return pattern ? new RegExp(`^(${util.cleanRegex(pattern.source)})?$`) : undefined;
@@ -4251,6 +4329,7 @@ export const $ZodExactOptional: core.$constructor<$ZodExactOptional> = /*@__PURE
 
     // Override values/pattern to NOT add undefined
     util.defineLazyInternal(inst, "values", (zod) => zod.def.innerType._zod.values);
+    util.defineLazyInternal(inst, "outValues", (zod) => outValuesOf(zod.def.innerType) ?? null);
     util.defineLazyInternal(inst, "pattern", (zod) => zod.def.innerType._zod.pattern);
 
     // Override parse to just delegate (no undefined handling)
@@ -4301,6 +4380,10 @@ export const $ZodNullable: core.$constructor<$ZodNullable> = /*@__PURE__*/ core.
     util.defineLazyInternal(inst, "values", (zod) => {
       return zod.def.innerType._zod.values ? new Set([...zod.def.innerType._zod.values, null]) : undefined;
     });
+    util.defineLazyInternal(inst, "outValues", (zod) => {
+      const v = outValuesOf(zod.def.innerType);
+      return v ? new Set([...v, null]) : null;
+    });
 
     inst._zod.parse = (payload, ctx) => {
       // Forward direction (decode): allow null to pass through
@@ -4346,6 +4429,7 @@ export const $ZodDefault: core.$constructor<$ZodDefault> = /*@__PURE__*/ core.$c
     // inst._zod.qin = "true";
     inst._zod.optin = "defaulted";
     util.defineLazyInternal(inst, "values", (zod) => zod.def.innerType._zod.values);
+    util.defineLazyInternal(inst, "outValues", (zod) => outValuesOf(zod.def.innerType) ?? null);
 
     inst._zod.parse = (payload, ctx) => {
       if (ctx.direction === "backward") {
@@ -4412,6 +4496,7 @@ export const $ZodPrefault: core.$constructor<$ZodPrefault> = /*@__PURE__*/ core.
 
     inst._zod.optin = "defaulted";
     util.defineLazyInternal(inst, "values", (zod) => zod.def.innerType._zod.values);
+    util.defineLazyInternal(inst, "outValues", (zod) => outValuesOf(zod.def.innerType) ?? null);
 
     inst._zod.parse = (payload, ctx) => {
       if (ctx.direction === "backward") {
@@ -4460,6 +4545,10 @@ export const $ZodNonOptional: core.$constructor<$ZodNonOptional> = /*@__PURE__*/
     util.defineLazyInternal(inst, "values", (zod) => {
       const v = zod.def.innerType._zod.values;
       return v ? new Set([...v].filter((x) => x !== undefined)) : undefined;
+    });
+    util.defineLazyInternal(inst, "outValues", (zod) => {
+      const v = outValuesOf(zod.def.innerType);
+      return v ? new Set([...v].filter((x) => x !== undefined)) : null;
     });
 
     inst._zod.parse = (payload, ctx) => {
@@ -4630,6 +4719,7 @@ export const $ZodCatch: core.$constructor<$ZodCatch> = /*@__PURE__*/ core.$const
   );
   util.defineLazyInternal(inst, "optout", (zod) => zod.def.innerType._zod.optout);
   util.defineLazyInternal(inst, "values", (zod) => zod.def.innerType._zod.values);
+  util.defineLazyInternal(inst, "outValues", (zod) => outValuesOf(zod.def.innerType) ?? null);
 
   inst._zod.parse = (payload, ctx) => {
     if (ctx.direction === "backward") {
@@ -4720,6 +4810,8 @@ export const $ZodPipe: core.$constructor<$ZodPipe> = /*@__PURE__*/ core.$constru
   util.defineLazyInternal(inst, "optin", (zod) => zod.def.in._zod.optin);
   util.defineLazyInternal(inst, "optout", (zod) => zod.def.out._zod.optout);
   util.defineLazyInternal(inst, "propValues", (zod) => zod.def.in._zod.propValues);
+  util.defineLazyInternal(inst, "outValues", (zod) => outValuesOf(zod.def.out) ?? null);
+  util.defineLazyInternal(inst, "outPropValues", (zod) => outPropValuesOf(zod.def.out) ?? null);
 
   inst._zod.parse = (payload, ctx) => {
     if (ctx.direction === "backward") {
@@ -4782,6 +4874,8 @@ export const $ZodCodec: core.$constructor<$ZodCodec> = /*@__PURE__*/ core.$const
   util.defineLazyInternal(inst, "optin", (zod) => zod.def.in._zod.optin);
   util.defineLazyInternal(inst, "optout", (zod) => zod.def.out._zod.optout);
   util.defineLazyInternal(inst, "propValues", (zod) => zod.def.in._zod.propValues);
+  util.defineLazyInternal(inst, "outValues", (zod) => outValuesOf(zod.def.out) ?? null);
+  util.defineLazyInternal(inst, "outPropValues", (zod) => outPropValuesOf(zod.def.out) ?? null);
 
   inst._zod.parse = (payload, ctx) => {
     const direction = ctx.direction || "forward";
@@ -4896,6 +4990,8 @@ export const $ZodReadonly: core.$constructor<$ZodReadonly> = /*@__PURE__*/ core.
     $ZodType.init(inst, def);
     util.defineLazyInternal(inst, "propValues", (zod) => zod.def.innerType._zod.propValues);
     util.defineLazyInternal(inst, "values", (zod) => zod.def.innerType._zod.values);
+    util.defineLazyInternal(inst, "outPropValues", (zod) => outPropValuesOf(zod.def.innerType) ?? null);
+    util.defineLazyInternal(inst, "outValues", (zod) => outValuesOf(zod.def.innerType) ?? null);
     util.defineLazyInternal(inst, "optin", (zod) => zod.def.innerType?._zod?.optin);
     util.defineLazyInternal(inst, "optout", (zod) => zod.def.innerType?._zod?.optout);
 
@@ -5379,6 +5475,10 @@ export const $ZodLazy: core.$constructor<$ZodLazy> = /*@__PURE__*/ core.$constru
   });
   util.defineLazyInternal(inst, "pattern", (zod) => zod.innerType?._zod?.pattern);
   util.defineLazyInternal(inst, "propValues", (zod) => zod.innerType?._zod?.propValues);
+  util.defineLazyInternal(inst, "outPropValues", (zod) =>
+    zod.innerType ? (outPropValuesOf(zod.innerType) ?? null) : null
+  );
+  util.defineLazyInternal(inst, "outValues", (zod) => (zod.innerType ? (outValuesOf(zod.innerType) ?? null) : null));
   util.defineLazyInternal(inst, "optin", (zod) => zod.innerType?._zod?.optin ?? undefined);
   util.defineLazyInternal(inst, "optout", (zod) => zod.innerType?._zod?.optout ?? undefined);
   inst._zod.parse = (payload, ctx) => {

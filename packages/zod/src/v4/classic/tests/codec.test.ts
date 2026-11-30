@@ -895,4 +895,36 @@ test("object, tuple, and discriminatedUnion honor output optionality and fast di
     expect(duAsyncErr.error.issues[0]?.code).toBe("invalid_type");
     expect(duAsyncErr.error.issues[0]?.path).toEqual(["val"]);
   }
+
+  // discriminatedUnion: colliding, swapped, and wildcard codec output tags route via output propValues on encode
+  const str1ToNum1 = z.codec(z.literal("1"), z.literal(1), {
+    decode: () => 1 as const,
+    encode: () => "1" as const,
+  });
+  for (const opts of [undefined, { unionFallback: true }] as const) {
+    const u = z.discriminatedUnion(
+      "tag",
+      [z.object({ tag: str1ToNum1, x: z.string() }), z.object({ tag: z.literal(1), y: z.number() })],
+      opts
+    );
+    expect(u.encode(u.decode({ tag: "1", x: "hi" }))).toEqual({ tag: "1", x: "hi" });
+    expect(u.encode({ tag: 1, y: 7 })).toEqual({ tag: 1, y: 7 });
+  }
+
+  const aToB = z.codec(z.literal("a"), z.literal("b"), { decode: () => "b" as const, encode: () => "a" as const });
+  const bToA = z.codec(z.literal("b"), z.literal("a"), { decode: () => "a" as const, encode: () => "b" as const });
+  const swapped = z.discriminatedUnion("tag", [
+    z.object({ tag: aToB, val: asyncCodec }),
+    z.object({ tag: bToA, num: z.number() }),
+  ]);
+  expect(swapped.encode({ tag: "a", num: 5 })).toEqual({ tag: "b", num: 5 });
+  expect(await swapped.encodeAsync({ tag: "b", val: "ok" })).toEqual({ tag: "a", val: "ok" });
+
+  const wildTag = z.codec(z.literal("1"), z.string(), { decode: () => "2", encode: () => "1" as const });
+  const wildDu = z.discriminatedUnion("tag", [
+    z.object({ tag: wildTag, a: z.string() }),
+    z.object({ tag: z.literal("2"), b: z.number() }),
+  ]);
+  expect(wildDu.encode({ tag: "2", a: "hi" })).toEqual({ tag: "1", a: "hi" });
+  expect(wildDu.encode({ tag: "2", b: 9 })).toEqual({ tag: "2", b: 9 });
 });
