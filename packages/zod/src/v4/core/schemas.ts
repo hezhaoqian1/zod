@@ -3572,6 +3572,31 @@ function throwAsyncKey(p: Promise<unknown>): never {
   throw new Error("Async schemas not supported in object keys currently");
 }
 
+function handleRecordValueResult(
+  result: ParsePayload,
+  payload: ParsePayload,
+  key: PropertyKey,
+  outKey: PropertyKey,
+  isPresent: boolean,
+  optin: "optional" | "defaulted" | undefined
+) {
+  if (result.issues.length) {
+    util.pushPrefixed(payload.issues, key, result.issues);
+  }
+  if (!isPresent && optin === undefined) {
+    if (!result.issues.length) {
+      payload.issues.push({
+        code: "invalid_type",
+        expected: "nonoptional",
+        input: undefined,
+        path: [key],
+      });
+    }
+    return;
+  }
+  (payload.value as any)[outKey] = result.value;
+}
+
 export const $ZodRecord: core.$constructor<$ZodRecord> = /*@__PURE__*/ core.$constructor("$ZodRecord", (inst, def) => {
   $ZodType.init(inst, def);
   const memo = core.globalConfig.memoizer;
@@ -3599,6 +3624,7 @@ export const $ZodRecord: core.$constructor<$ZodRecord> = /*@__PURE__*/ core.$con
     try {
       if (values && !def.partial) {
         payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
+        const optin = ctx.direction === "backward" ? def.valueType._zod.optout : def.valueType._zod.optin;
         let hasNum = false;
         for (const key of values) {
           if (typeof key === "string" || typeof key === "number" || typeof key === "symbol") {
@@ -3621,23 +3647,14 @@ export const $ZodRecord: core.$constructor<$ZodRecord> = /*@__PURE__*/ core.$con
             }
             const outKey = util.toPropertyKey(keyResult.value);
             if (outKey === "__proto__") continue;
-            const result = def.valueType._zod.run({ value: input[key], issues: [] }, ctx);
+            const isPresent = Object.prototype.hasOwnProperty.call(input, key);
+            const result = def.valueType._zod.run({ value: isPresent ? input[key] : undefined, issues: [] }, ctx);
 
             if (result instanceof Promise) {
               proms ??= [];
-              proms.push(
-                result.then((result) => {
-                  if (result.issues.length) {
-                    util.pushPrefixed(payload.issues, key, result.issues);
-                  }
-                  payload.value[outKey] = result.value;
-                })
-              );
+              proms.push(result.then((r) => handleRecordValueResult(r, payload, key, outKey, isPresent, optin)));
             } else {
-              if (result.issues.length) {
-                util.pushPrefixed(payload.issues, key, result.issues);
-              }
-              payload.value[outKey] = result.value;
+              handleRecordValueResult(result, payload, key, outKey, isPresent, optin);
             }
           }
         }

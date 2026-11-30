@@ -2207,12 +2207,21 @@ function generateRecordCheck(
       if (typeof key === "number") keysMatch = false;
     }
 
+    const hasOwnConst = rawKeys.length > 0 ? addConstant(ctx, Object.prototype.hasOwnProperty) : "";
+    const needsPresence = requiresPresenceCheck(def.valueType);
     const emitEntry = (d: Doc, rawExpr: string, inKeyExpr: string) => {
       const outKey = generateCheck(d, ctx, def.keyType, rawExpr, true);
       const emitValue = (target: Doc, targetKey: string) => {
         // read property once so a getter cannot return a different unchecked value
         const valueVar = newVar(ctx);
-        target.write(`const ${valueVar} = ${accessor}[${inKeyExpr}];`);
+        if (needsPresence) {
+          target.write(`if (!${hasOwnConst}.call(${accessor}, ${inKeyExpr})) return INVALID;`);
+          target.write(`const ${valueVar} = ${accessor}[${inKeyExpr}];`);
+        } else {
+          target.write(
+            `const ${valueVar} = ${hasOwnConst}.call(${accessor}, ${inKeyExpr}) ? ${accessor}[${inKeyExpr}] : undefined;`
+          );
+        }
         const valOutput = compileChild(target, ctx, def.valueType, valueVar, buildsValue);
         if (outputVar && valOutput !== null) target.write(`${outputVar}[${targetKey}] = ${valOutput};`);
       };

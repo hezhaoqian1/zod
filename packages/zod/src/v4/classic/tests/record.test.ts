@@ -1129,3 +1129,86 @@ test("invalid_key and invalid_element sub-issues finalize lazily across safePars
     message: "Unrecognized key: Symbol(extra)",
   });
 });
+
+test("exhaustive record requires keys even when value schema accepts undefined (#6769)", async () => {
+  for (const val of [z.any(), z.unknown(), z.undefined(), z.union([z.string(), z.undefined()]), z.coerce.string()]) {
+    const schema = z.record(z.enum(["a", "b"]), val);
+    const missing = schema.safeParse({ a: undefined });
+    expect(missing.success).toBe(false);
+    expect(missing.error!.issues).toMatchObject([{ code: "invalid_type", expected: "nonoptional", path: ["b"] }]);
+    expect(schema.safeParse({ a: undefined, b: undefined }).success).toBe(true);
+    const compiled = z.compile(schema);
+    expect(compiled.validate({ a: undefined })).toBe(false);
+    expect(compiled.validate({ a: undefined, b: undefined })).toBe(true);
+    expect(compiled.safeParse({ a: undefined }).error!.issues).toMatchObject([
+      { code: "invalid_type", expected: "nonoptional", path: ["b"] },
+    ]);
+  }
+
+  // loose closed record, numeric/string keys, and null-prototype inputs all enforce own-key presence
+  expect(z.looseRecord(z.enum(["a", "b"]), z.any()).safeParse({ a: 1, extra: 2 }).error!.issues).toMatchObject([
+    { code: "invalid_type", expected: "nonoptional", path: ["b"] },
+  ]);
+  const mixedKey = z.record(z.literal([1, "a"]), z.any());
+  expect(mixedKey.safeParse({ 1: undefined }).error!.issues).toMatchObject([
+    { code: "invalid_type", expected: "nonoptional", path: ["a"] },
+  ]);
+  expect(mixedKey.parse(Object.assign(Object.create(null), { 1: undefined, a: undefined }))).toStrictEqual({
+    1: undefined,
+    a: undefined,
+  });
+
+  // inherited Object.prototype keys are absent rather than leaking prototype methods
+  const protoReq = z.record(z.literal("toString"), z.any());
+  expect(protoReq.safeParse({}).error!.issues).toMatchObject([
+    { code: "invalid_type", expected: "nonoptional", path: ["toString"] },
+  ]);
+  expect(z.compile(protoReq).validate({})).toBe(false);
+  expect(z.compile(z.record(z.literal("toString"), z.any().optional())).parse({})).toStrictEqual({
+    toString: undefined,
+  });
+  expect(z.record(z.literal("toString"), z.string().optional()).parse({})).toStrictEqual({ toString: undefined });
+
+  // async value schema and throwing refine keep runtime/compiled parity
+  const asyncRec = z.record(
+    z.literal("a"),
+    z.any().refine(async () => true)
+  );
+  expect((await asyncRec.safeParseAsync({})).error!.issues).toMatchObject([
+    { code: "invalid_type", expected: "nonoptional", path: ["a"] },
+  ]);
+  expect(await asyncRec.parseAsync({ a: undefined })).toStrictEqual({ a: undefined });
+
+  const throwingRec = z.compile(
+    z.record(
+      z.literal("a"),
+      z.any().refine(() => {
+        throw new Error("boom");
+      })
+    )
+  );
+  expect(() => throwingRec.parse({})).toThrow("boom");
+  expect(() => throwingRec.validate({})).toThrow("boom");
+
+  // catch, preprocess, and partialRecord still allow absence
+  expect(z.record(z.enum(["a", "b"]), z.string().catch("x")).parse({ a: "hi" })).toStrictEqual({ a: "hi", b: "x" });
+  expect(
+    z
+      .record(
+        z.enum(["a", "b"]),
+        z.preprocess((v) => v ?? "x", z.string())
+      )
+      .parse({ a: "hi" })
+  ).toStrictEqual({ a: "hi", b: "x" });
+  expect(z.partialRecord(z.enum(["a", "b"]), z.any()).parse({})).toStrictEqual({});
+
+  // backward encode checks optout rather than optin
+  expect(z.record(z.enum(["a", "b"]), z.any().default("x")).safeEncode({ a: "hi" } as any).error!.issues).toMatchObject(
+    [{ code: "invalid_type", expected: "nonoptional", path: ["b"] }]
+  );
+  const nullToOpt = z.codec(z.string().nullable(), z.string().optional(), {
+    decode: (v) => v ?? undefined,
+    encode: (v) => v ?? null,
+  });
+  expect(z.record(z.enum(["a", "b"]), nullToOpt).encode({ a: "hi" } as any)).toStrictEqual({ a: "hi", b: null });
+});
