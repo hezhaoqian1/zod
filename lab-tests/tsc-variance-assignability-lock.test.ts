@@ -958,11 +958,51 @@ function _checkInternalsAugmentationAndRecursiveGetters(): void {
   ];
 }
 
-function retainLocks(_locks?: [_EcosystemLocks, _PR5dLocks, _CoreInferAndFlatLocks]): boolean {
+function _genericRefineGuard<O, I, R extends O>(s: z.ZodType<O, I>, g: (x: O) => x is R): z.ZodType<R, I> {
+  return s.refine(g);
+}
+
+const _codecNarrowed = _flatCod.refine((n): n is 1 | 2 => n === 1 || n === 2);
+const _txNarrowed = z
+  .string()
+  .transform((s) => s.length)
+  .refine((n): n is 0 | 1 => n === 0 || n === 1);
+
+function _checkRefineUnknownInputLocks(): void {
+  const _a: z.ZodType<1 | 2, string> = _codecNarrowed;
+  const _b: z.ZodType<0 | 1, string> = _txNarrowed;
+  const _c: z.core.$ZodType<1 | 2, string> = _codecNarrowed;
+  // @ts-expect-error narrowed codec must preserve string input, not widen to number or unknown
+  const _bad1: z.ZodType<1 | 2, number> = _codecNarrowed;
+  // @ts-expect-error narrowed transform must preserve string input
+  const _bad2: z.ZodType<0 | 1, number> = _txNarrowed;
+  const _enc: string = _codecNarrowed.encode(1);
+  const _dec: 1 | 2 = _codecNarrowed.decode("1");
+  void [_a, _b, _c, _bad1, _bad2, _enc, _dec, _genericRefineGuard];
+}
+
+type _RefineAndParamsLocks = [
+  Expect<Equal<z.input<typeof _codecNarrowed>, string>>,
+  Expect<Equal<z.output<typeof _codecNarrowed>, 1 | 2>>,
+  Expect<Equal<(typeof _codecNarrowed)["_input"], string>>,
+  Expect<Equal<(typeof _codecNarrowed)["_output"], 1 | 2>>,
+  Expect<Equal<typeof _codecNarrowed extends z.ZodType<infer O, infer I> ? [O, I] : never, [1 | 2, string]>>,
+  Expect<Equal<typeof _codecNarrowed extends z.core.$ZodType<infer O, infer I> ? [O, I] : never, [1 | 2, string]>>,
+  Expect<Equal<z.input<typeof _txNarrowed>, string>>,
+  Expect<Equal<z.output<typeof _txNarrowed>, 0 | 1>>,
+  Expect<Equal<z.core.$ZodAnyParams, never>>,
+  Expect<Equal<z.core.$replace<string, typeof _flatCod>, string>>,
+  Expect<Equal<z.core.$replace<unknown, typeof _flatCod>, unknown>>,
+  Expect<Equal<z.core.$replace<z.core.$output, typeof _flatCod>, number>>,
+  Expect<Equal<z.core.$replace<z.core.$input, typeof _flatCod>, string>>,
+];
+
+function retainLocks(_locks?: [_EcosystemLocks, _PR5dLocks, _CoreInferAndFlatLocks, _RefineAndParamsLocks]): boolean {
   void _checkFlatBaseBackcompat;
   void _checkMiniAndCoreVariance;
   void _checkCoreAugmentationInheritance;
   void _checkInternalsAugmentationAndRecursiveGetters;
+  void _checkRefineUnknownInputLocks;
   return _locks === undefined;
 }
 

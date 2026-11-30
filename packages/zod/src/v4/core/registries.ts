@@ -6,21 +6,21 @@ export type $output = typeof $output;
 export const $input: unique symbol = /*@__PURE__*/ Symbol("ZodInput");
 export type $input = typeof $input;
 
-export type $replace<Meta, S extends $ZodType> = Meta extends $output | $input
+export type $replace<Meta, S extends $ZodType> = Meta extends object | $output | $input
   ? Meta extends $output
     ? core.output<S>
-    : core.input<S>
-  : Meta extends object
-    ? Meta extends (infer M)[]
-      ? $replace<M, S>[]
-      : Meta extends (...args: infer P) => infer R
-        ? (
-            ...args: {
-              [K in keyof P]: $replace<P[K], S>; // tuple
-            }
-          ) => $replace<R, S>
-        : { [K in keyof Meta]: $replace<Meta[K], S> }
-    : Meta;
+    : Meta extends $input
+      ? core.input<S>
+      : Meta extends (infer M)[]
+        ? $replace<M, S>[]
+        : Meta extends (...args: infer P) => infer R
+          ? (
+              ...args: {
+                [K in keyof P]: $replace<P[K], S>; // tuple
+              }
+            ) => $replace<R, S>
+          : { [K in keyof Meta]: $replace<Meta[K], S> }
+  : Meta;
 
 type MetadataType = object | undefined;
 export class $ZodRegistry<Meta extends MetadataType = MetadataType, Schema extends $ZodType = $ZodType> {

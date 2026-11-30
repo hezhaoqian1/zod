@@ -31,6 +31,13 @@ function _ensureDefaultMemoizer(): void {
 ///////////////////////////////////////////
 
 export type ZodStandardSchemaWithJSON<T> = StandardSchemaWithJSONProps<core.input<T>, core.output<T>>;
+// short-circuit core.$replace when GlobalMeta only has primitive named fields while keeping declaration-merged $output/$input/object fields routed through $replace
+type _GlobalMetaOwn = { [K in keyof core.GlobalMeta as string extends K ? never : K]: core.GlobalMeta[K] };
+type _ZodGlobalMeta<S extends core.$ZodType> = [_GlobalMetaOwn[keyof _GlobalMetaOwn]] extends [
+  string | number | boolean | bigint | null | undefined,
+]
+  ? core.GlobalMeta
+  : core.$replace<core.GlobalMeta, S>;
 export interface ZodType<
   out Output = unknown,
   out Input = unknown,
@@ -105,7 +112,7 @@ export interface ZodType<
   refine<Ch extends (arg: core.output<this>) => unknown | Promise<unknown>>(
     check: Ch,
     params?: string | core.$ZodCustomParams
-  ): Ch extends (arg: any) => arg is infer R ? this & ZodType<R, core.input<this>> : this;
+  ): Ch extends (arg: any) => arg is infer R ? this & ZodType<R, unknown> : this;
   superRefine(
     refinement: (arg: core.output<this>, ctx: core.$RefinementCtx<core.output<this>>) => void | Promise<void>,
     params?: core.$ZodSuperRefineParams
@@ -139,9 +146,9 @@ export interface ZodType<
   describe(description: string): this;
   description?: string;
   /** Returns the metadata associated with this instance in `z.globalRegistry` */
-  meta(): core.$replace<core.GlobalMeta, this> | undefined;
+  meta(): _ZodGlobalMeta<this> | undefined;
   /** Returns a new instance that has been registered in `z.globalRegistry` with the specified metadata */
-  meta(data: core.$replace<core.GlobalMeta, this>): this;
+  meta(data: _ZodGlobalMeta<this>): this;
 
   // helpers
   /** @deprecated Try safe-parsing `undefined` (this is what `isOptional` does internally):

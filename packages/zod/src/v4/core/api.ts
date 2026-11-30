@@ -9,20 +9,17 @@ export type Params<
   T extends schemas.$ZodType | checks.$ZodCheck,
   IssueTypes extends errors.$ZodIssueBase,
   OmitKeys extends keyof T["_zod"]["def"] = never,
-> = util.Flatten<
-  Partial<
-    util.EmptyToNever<
-      Omit<T["_zod"]["def"], OmitKeys> &
-        ([IssueTypes] extends [never]
-          ? {} // unknown
-          : {
-              error?: string | errors.$ZodErrorMap<IssueTypes> | undefined;
-              /** @deprecated This parameter is deprecated. Use `error` instead. */
-              message?: string | undefined; // supported in Zod 3
-            })
-    >
-  >
->;
+> = [IssueTypes] extends [never]
+  ? Exclude<keyof T["_zod"]["def"], OmitKeys> extends never
+    ? never
+    : util.Identity<{ [K in Exclude<keyof T["_zod"]["def"], OmitKeys>]?: T["_zod"]["def"][K] }>
+  : util.Flatten<
+      { [K in Exclude<keyof T["_zod"]["def"], OmitKeys>]?: T["_zod"]["def"][K] } & {
+        error?: string | errors.$ZodErrorMap<IssueTypes> | undefined;
+        /** @deprecated This parameter is deprecated. Use `error` instead. */
+        message?: string | undefined; // supported in Zod 3
+      }
+    >;
 
 export type TypeParams<
   T extends schemas.$ZodType = schemas.$ZodType & { _isst: never },
