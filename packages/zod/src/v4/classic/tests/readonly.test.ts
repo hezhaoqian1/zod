@@ -296,3 +296,30 @@ test("readonly edge types and deep nesting inference", () => {
     z.infer<typeof deep>["a"]["a"]["a"]["a"]["a"]["a"]["a"]["a"]["a"]["a"]["a"]["a"]["a"]["a"]["a"]
   >().toEqualTypeOf<string>();
 });
+
+test("readonly does not freeze rejected inputs or throw on rejected typed arrays", async () => {
+  const input = { x: 1 };
+  expect(z.string().readonly().safeParse(input).success).toBe(false);
+  expect(Object.isFrozen(input)).toBe(false);
+
+  const bytes = new Uint8Array(1);
+  expect(z.array(z.number()).readonly().safeParse(bytes).success).toBe(false);
+  expect(z.string().readonly().safeParse(bytes).success).toBe(false);
+
+  const refinedInput = { y: 2 };
+  const asyncRejected = z
+    .any()
+    .refine(async () => false)
+    .readonly();
+  expect((await asyncRejected.safeParseAsync(refinedInput)).success).toBe(false);
+  expect(Object.isFrozen(refinedInput)).toBe(false);
+  expect((await asyncRejected.safeParseAsync(bytes)).success).toBe(false);
+
+  // succeeding inner still freezes before outer refinements run
+  const ok = z
+    .object({ a: z.number() })
+    .readonly()
+    .refine((v) => Object.isFrozen(v))
+    .parse({ a: 1 });
+  expect(Object.isFrozen(ok)).toBe(true);
+});
