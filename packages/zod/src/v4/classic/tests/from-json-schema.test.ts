@@ -2077,42 +2077,86 @@ test("enum and const enforce sibling type and assertion constraints (#6746)", ()
   expect(() => fromJSONSchema({ enum: "abc" as any })).toThrow(/enum/);
 });
 
-test("enforces typeless assertion keywords by JSON value domain (#6634)", () => {
-  const minLen = fromJSONSchema({ minLength: 2 });
-  expect(minLen.safeParse("a").success).toBe(false);
-  expect(minLen.parse("ab")).toBe("ab");
-  expect(minLen.parse(42)).toBe(42);
-  expect(minLen.parse(null)).toBe(null);
+test.each([
+  ["minLength", { minLength: 2 }, ["a"], ["ab", 42, null]],
+  ["maxLength", { maxLength: 3 }, ["abcd"], ["abc", 42]],
+  ["pattern", { pattern: "^[a-z]+$" }, ["123"], ["abc", 42]],
+  ["format", { format: "email" }, ["bad"], ["a@b.com", 42]],
+  ["minimum", { minimum: 10 }, [9], [10, "9"]],
+  ["maximum", { maximum: 10 }, [11], [10, "11"]],
+  ["exclusiveMinimum", { exclusiveMinimum: 10 }, [10], [11, "10"]],
+  [
+    "draft-4 exclusiveMinimum",
+    { $schema: "http://json-schema.org/draft-04/schema#", minimum: 10, exclusiveMinimum: true },
+    [10],
+    [11, "10"],
+  ],
+  ["exclusiveMaximum", { exclusiveMaximum: 10 }, [10], [9, "10"]],
+  [
+    "draft-4 exclusiveMaximum",
+    { $schema: "http://json-schema.org/draft-04/schema#", maximum: 10, exclusiveMaximum: true },
+    [10],
+    [9, "10"],
+  ],
+  ["multipleOf", { multipleOf: 5 }, [12], [15, "12"]],
+  ["properties", { properties: { a: { type: "number" } } }, [{ a: "bad" }], [{ a: 1 }, {}, 42]],
+  ["required", { required: ["a"] }, [{}], [{ a: 1 }, 42]],
+  ["required __proto__", { required: ["__proto__"] }, [{}], [JSON.parse('{"__proto__":1}'), 42]],
+  ["additionalProperties false", { additionalProperties: false }, [{ a: 1 }], [{}, "ok"]],
+  ["additionalProperties schema", { additionalProperties: { type: "number" } }, [{ a: "bad" }], [{ a: 1 }, "ok"]],
+  [
+    "patternProperties",
+    { patternProperties: { "^x_": { type: "number" } } },
+    [{ x_1: "bad" }],
+    [{ x_1: 1, y: "ok" }, "ok"],
+  ],
+  ["propertyNames schema", { propertyNames: { minLength: 2 } }, [{ a: 1 }], [{ ab: 1 }, "ok"]],
+  ["propertyNames false", { propertyNames: false }, [{ a: 1 }], [{}, "ok"]],
+  ["minProperties", { minProperties: 2 }, [{ a: 1 }], [{ a: 1, b: 2 }, "ok"]],
+  ["maxProperties", { maxProperties: 1 }, [{ a: 1, b: 2 }], [{ a: 1 }, "ok"]],
+  ["items schema", { items: { type: "string" } }, [[1]], [["a"], "hi"]],
+  ["items false", { items: false }, [[1]], [[], "ok"]],
+  [
+    "prefixItems tuple",
+    { prefixItems: [{ type: "string" }, { type: "number" }], items: false },
+    [
+      ["a", "bad"],
+      ["a", 1, true],
+    ],
+    [["a", 1], "hi"],
+  ],
+  [
+    "draft-7 items tuple + additionalItems",
+    {
+      $schema: "http://json-schema.org/draft-07/schema#",
+      items: [{ type: "string" }],
+      additionalItems: { type: "number" },
+    },
+    [["a", "bad"]],
+    [["a", 1], "hi"],
+  ],
+  ["minItems", { minItems: 2 }, [[1]], [[1, 2], "hi"]],
+  ["maxItems", { maxItems: 1 }, [[1, 2]], [[1], "hi"]],
+  ["uniqueItems", { uniqueItems: true }, [[1, 1]], [[1, 2], "hi"]],
+  [
+    "contains/minContains/maxContains",
+    { contains: { type: "number" }, minContains: 2, maxContains: 2 },
+    [
+      [1, "a"],
+      [1, 2, 3],
+    ],
+    [[1, "a", 2], "hi"],
+  ],
+] as Array<[string, Record<string, unknown>, unknown[], unknown[]]>)(
+  "typeless %s constrains only its JSON value domain (#6634)",
+  (_label, jsonSchema, invalid, valid) => {
+    const schema = fromJSONSchema(jsonSchema as any);
+    for (const v of invalid) expect(schema.safeParse(v).success).toBe(false);
+    for (const v of valid) expect(schema.parse(v)).toEqual(v);
+  }
+);
 
-  const fmtEmail = fromJSONSchema({ format: "email" });
-  expect(fmtEmail.safeParse("bad").success).toBe(false);
-  expect(fmtEmail.parse("a@b.com")).toBe("a@b.com");
-  expect(fmtEmail.parse(42)).toBe(42);
-
-  const numGuard = fromJSONSchema({ minimum: 10, multipleOf: 5 });
-  expect(numGuard.safeParse(5).success).toBe(false);
-  expect(numGuard.safeParse(12).success).toBe(false);
-  expect(numGuard.parse(15)).toBe(15);
-  expect(numGuard.parse("5")).toBe("5");
-
-  const objGuard = fromJSONSchema({ properties: { a: { type: "number" } }, required: ["a"] });
-  expect(objGuard.safeParse({}).success).toBe(false);
-  expect(objGuard.safeParse({ a: "bad" }).success).toBe(false);
-  expect(objGuard.parse({ a: 1 })).toEqual({ a: 1 });
-  expect(objGuard.parse(42)).toBe(42);
-
-  const closedObj = fromJSONSchema({ additionalProperties: false });
-  expect(closedObj.safeParse({ a: 1 }).success).toBe(false);
-  expect(closedObj.parse({})).toEqual({});
-  expect(closedObj.parse("ok")).toBe("ok");
-
-  const arrGuard = fromJSONSchema({ items: { type: "string" }, minItems: 1, uniqueItems: true });
-  expect(arrGuard.safeParse([]).success).toBe(false);
-  expect(arrGuard.safeParse([1]).success).toBe(false);
-  expect(arrGuard.safeParse(["a", "a"]).success).toBe(false);
-  expect(arrGuard.parse(["a", "b"])).toEqual(["a", "b"]);
-  expect(arrGuard.parse("hi")).toBe("hi");
-
+test("enforces typeless assertion composition, refs, and multi-domain guards (#6634)", () => {
   // multi-domain typeless schema constrains each matching JSON type independently
   const multi = fromJSONSchema({ minLength: 3, minimum: 10, required: ["a"], minItems: 2 });
   expect(multi.safeParse("ab").success).toBe(false);
@@ -2125,7 +2169,7 @@ test("enforces typeless assertion keywords by JSON value domain (#6634)", () => 
   expect(multi.parse([1, 2])).toEqual([1, 2]);
   expect(multi.parse(true)).toBe(true);
 
-  // allOf and anyOf composing with typeless constraints keep both sides
+  // allOf, anyOf, and oneOf composing with typeless constraints keep both sides
   const allOfReq = fromJSONSchema({
     allOf: [{ type: "object", properties: { a: { type: "string" }, b: { type: "number" } } }, { required: ["a"] }],
   });
@@ -2151,21 +2195,14 @@ test("enforces typeless assertion keywords by JSON value domain (#6634)", () => 
   expect(anyOfTypeless.parse("ab")).toBe("ab");
   expect(anyOfTypeless.parse(42)).toBe(42);
 
-  // boolean subschemas and __proto__ required keys under typeless guards
-  const noKeys = fromJSONSchema({ propertyNames: false });
-  expect(noKeys.safeParse({ a: 1 }).success).toBe(false);
-  expect(noKeys.parse({})).toEqual({});
-  expect(noKeys.parse("ok")).toBe("ok");
-
-  const emptyArrOnly = fromJSONSchema({ items: false });
-  expect(emptyArrOnly.safeParse([1]).success).toBe(false);
-  expect(emptyArrOnly.parse([])).toEqual([]);
-  expect(emptyArrOnly.parse("ok")).toBe("ok");
-
-  const protoReq = fromJSONSchema({ required: ["__proto__"] });
-  expect(protoReq.safeParse({}).success).toBe(false);
-  expect(protoReq.safeParse(JSON.parse('{"__proto__":1}')).success).toBe(true);
-  expect(protoReq.parse(42)).toBe(42);
+  const oneOfTypeless = fromJSONSchema({
+    minLength: 2,
+    oneOf: [{ type: "string" }, { type: "number" }],
+  });
+  expect(oneOfTypeless.safeParse("a").success).toBe(false);
+  expect(oneOfTypeless.safeParse(true).success).toBe(false);
+  expect(oneOfTypeless.parse("ab")).toBe("ab");
+  expect(oneOfTypeless.parse(42)).toBe(42);
 
   // $ref to typeless $defs entry and required property optin parity (runtime + z.compile)
   const refTypeless = fromJSONSchema({
@@ -2186,6 +2223,6 @@ test("enforces typeless assertion keywords by JSON value domain (#6634)", () => 
   expect(() => fromJSONSchema({ type: "" as any })).toThrow(/Unsupported type/);
   expect(fromJSONSchema({})._zod.def.type).toBe("any");
   for (const io of ["output", "input"] as const) {
-    expect(z.toJSONSchema(minLen, { io })).toBeDefined();
+    expect(z.toJSONSchema(draft7, { io })).toBeDefined();
   }
 });
