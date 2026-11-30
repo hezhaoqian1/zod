@@ -5148,3 +5148,100 @@ test("currency code", () => {
     pattern: z.regexes.currencyCode.source,
   });
 });
+
+test("toJSONSchema scopes checks around overwrite transforms by io direction (#6784)", () => {
+  const body = (s: z.ZodType, io: "input" | "output") => {
+    const { $schema, ...rest } = z.toJSONSchema(s, { io }) as Record<string, unknown>;
+    return rest;
+  };
+
+  // checks before overwrite constrain input only; checks after overwrite constrain output only
+  const minThenTrim = z.string().min(5).trim();
+  expect(body(minThenTrim, "input")).toEqual({ type: "string", minLength: 5 });
+  expect(body(minThenTrim, "output")).toEqual({ type: "string" });
+  expect(minThenTrim.minLength).toBe(5);
+
+  const upperThenLower = z
+    .string()
+    .regex(/^[A-Z]+$/)
+    .toLowerCase();
+  expect(body(upperThenLower, "input")).toEqual({ type: "string", pattern: "^[A-Z]+$" });
+  expect(body(upperThenLower, "output")).toEqual({ type: "string" });
+
+  const trimThenMax = z.string().trim().max(3);
+  expect(body(trimThenMax, "input")).toEqual({ type: "string" });
+  expect(body(trimThenMax, "output")).toEqual({ type: "string", maxLength: 3 });
+
+  const lowerThenRegex = z
+    .string()
+    .toLowerCase()
+    .regex(/^[a-z]+$/);
+  expect(body(lowerThenRegex, "input")).toEqual({ type: "string" });
+  expect(body(lowerThenRegex, "output")).toEqual({ type: "string", pattern: "^[a-z]+$" });
+
+  const trimThenMin = z.string().trim().min(5);
+  expect(body(trimThenMin, "input")).toEqual({ type: "string" });
+  expect(body(trimThenMin, "output")).toEqual({ type: "string", minLength: 5 });
+
+  // multiple overwrites drop middle checks on both sides
+  const multi = z
+    .string()
+    .min(5)
+    .trim()
+    .max(10)
+    .toLowerCase()
+    .regex(/^[a-z]+$/);
+  expect(body(multi, "input")).toEqual({ type: "string", minLength: 5 });
+  expect(body(multi, "output")).toEqual({ type: "string", pattern: "^[a-z]+$" });
+
+  // format schema's own check sits before chained overwrites
+  const emailLower = z.email().toLowerCase();
+  expect(body(emailLower, "input")).toMatchObject({ type: "string", format: "email" });
+  expect(body(emailLower, "output")).toEqual({ type: "string" });
+
+  // numeric, integer, and array overwrites
+  const numScaled = z
+    .number()
+    .max(10)
+    .overwrite((x) => x * 2);
+  expect(body(numScaled, "input")).toEqual({ type: "number", maximum: 10 });
+  expect(body(numScaled, "output")).toEqual({ type: "number" });
+
+  const intShifted = z.int().overwrite((x) => x + 0.5);
+  expect(body(intShifted, "input")).toMatchObject({ type: "integer" });
+  expect(body(intShifted, "output")).toEqual({ type: "number" });
+
+  const arrSliced = z
+    .array(z.string())
+    .min(2)
+    .overwrite((a) => a.slice(0, 1));
+  expect(body(arrSliced, "input")).toEqual({ type: "array", items: { type: "string" }, minItems: 2 });
+  expect(body(arrSliced, "output")).toEqual({ type: "array", items: { type: "string" } });
+
+  // third-party onattach check only applies on its side of the overwrite
+  const customMin = {
+    _zod: {
+      def: { check: "custom_min" },
+      onattach: [
+        (inst: any) => {
+          inst._zod.bag.minimum = 4;
+        },
+      ],
+      check: () => {},
+    },
+  };
+  const customBefore = z
+    .string()
+    .check(customMin as any)
+    .trim();
+  expect(body(customBefore, "input")).toEqual({ type: "string", minLength: 4 });
+  expect(body(customBefore, "output")).toEqual({ type: "string" });
+
+  const customAfter = z
+    .string()
+    .min(2)
+    .trim()
+    .check(customMin as any);
+  expect(body(customAfter, "input")).toEqual({ type: "string", minLength: 2 });
+  expect(body(customAfter, "output")).toEqual({ type: "string", minLength: 4 });
+});
