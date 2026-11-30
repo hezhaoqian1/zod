@@ -14,6 +14,7 @@ import { compile } from "./v4/core/compile.js";
 import * as core from "./v4/core/index.js";
 
 let compiling = false;
+const FALLBACK_FLAG: unique symbol = Symbol.for("zod.compile.fallback");
 
 core.globalConfig.postProcessor = (inst: any) => {
   if (compiling) return;
@@ -21,8 +22,8 @@ core.globalConfig.postProcessor = (inst: any) => {
   if (typeof originalRun !== "function") return;
 
   const shim = (payload: any, ctx: any): any => {
-    // Bypass the fast path for any non-forward / non-sync / check-skipping call. The runtime owns those contracts.
-    if (ctx?.async || ctx?.direction === "backward" || ctx?.skipChecks) {
+    // Bypass the fast path for any non-forward / non-sync / check-skipping / fallback call. The runtime owns those contracts.
+    if (ctx?.async || ctx?.direction === "backward" || ctx?.skipChecks || ctx?.[FALLBACK_FLAG]) {
       return originalRun(payload, ctx);
     }
 

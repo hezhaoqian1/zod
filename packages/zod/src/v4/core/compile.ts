@@ -203,6 +203,12 @@ export function withParser<T extends SomeType>(schema: T, parser: (input: unknow
   return clone;
 }
 
+function withFallbackParams(params: unknown): unknown {
+  return params && typeof params === "object"
+    ? { ...(params as object), [FALLBACK_FLAG]: true }
+    : { [FALLBACK_FLAG]: true };
+}
+
 function installCompiledUserMethods<T extends SomeType>(
   target: T,
   source: T,
@@ -218,7 +224,7 @@ function installCompiledUserMethods<T extends SomeType>(
       if (out !== INVALID) {
         return { success: true, data: out };
       }
-      return originalSafeParse(data, params);
+      return originalSafeParse(data, withFallbackParams(params));
     };
   }
 
@@ -229,7 +235,7 @@ function installCompiledUserMethods<T extends SomeType>(
       if (out !== INVALID) {
         return out;
       }
-      return originalParse(data, params);
+      return originalParse(data, withFallbackParams(params));
     };
   }
 }
@@ -324,6 +330,7 @@ function trackBails(ctx: CompileContext, gen: () => void): boolean {
 function runtimeRun(schema: SomeType, value: unknown): unknown {
   const result = (schema._zod.run as (p: ParsePayload, c: ParseContextInternal) => any)({ value, issues: [] }, {
     async: false,
+    [FALLBACK_FLAG]: true,
   } as ParseContextInternal);
   if (result instanceof Promise) util.throwAsync(result);
   const r = result as { value: unknown; issues: unknown[] };
@@ -387,13 +394,16 @@ function emitRuntimeIsland(doc: Doc, ctx: CompileContext, schema: SomeType, acce
   return outVar;
 }
 
+type KnownValueType = "string" | "number" | "bigint";
+
 function generateChecks(
   doc: Doc,
   ctx: CompileContext,
   schema: SomeType,
   accessor: string,
   hasLength = false,
-  hasSize = false
+  hasSize = false,
+  knownType?: KnownValueType
 ): string {
   const schemaChecks = schema._zod.def.checks as SupportedCheck[] | undefined;
   if (!schemaChecks || schemaChecks.length === 0) return accessor;
@@ -426,7 +436,7 @@ function generateChecks(
         generateLessThanCheck(doc, ctx, def, currentAccessor);
         break;
       case "multiple_of":
-        generateMultipleOfCheck(doc, ctx, def, currentAccessor);
+        generateMultipleOfCheck(doc, ctx, def, currentAccessor, knownType);
         break;
       case "number_format":
         generateNumberFormatCheck(doc, def, currentAccessor);
@@ -487,7 +497,7 @@ function generateChecks(
         break;
       }
       case "string_format":
-        currentAccessor = generateStringFormatCheck(doc, ctx, def, currentAccessor);
+        currentAccessor = generateStringFormatCheck(doc, ctx, def, currentAccessor, true, knownType === "string");
         break;
       case "custom": {
         const nextAccessor = generateCustomRefineCheck(doc, ctx, check as CustomCheck, currentAccessor);
@@ -495,6 +505,7 @@ function generateChecks(
           currentAccessor = nextAccessor;
           hasLength = false;
           hasSize = false;
+          knownType = undefined;
         }
         break;
       }
@@ -516,6 +527,7 @@ function generateChecks(
         currentAccessor = newAccessor;
         hasLength = false;
         hasSize = false;
+        knownType = undefined;
         break;
       }
       default: {
@@ -590,19 +602,29 @@ function generateMultipleOfCheck(
   doc: Doc,
   ctx: CompileContext,
   def: checks.$ZodCheckMultipleOfDef,
-  accessor: string
+  accessor: string,
+  knownType?: KnownValueType
 ): void {
   if (typeof def.value === "bigint") {
     // a zero divisor has no compiled form: `x % 0n` throws
     if (def.value === BigInt(0)) throw new ZodCompileUnsupportedError("multiple_of check with a zero divisor");
+    if (knownType !== "bigint") {
+      // runtime throws Error on type mismatch; bail so safeParse, validate, and unions match it instead of throwing TypeError
+      ctx.definite = false;
+      ctx.bails = true;
+      doc.write(`if (typeof ${accessor} !== "bigint") return INVALID;`);
+    }
     doc.write(`if (${accessor} % ${def.value}n !== 0n) return INVALID;`);
   } else {
-    // Float `%` has well-known precision issues for sub-integer steps
-    // (`1.5 % 0.1`, `2.5e-7 % 1e-7`). Defer to util.floatSafeRemainder so the
-    // exact tolerance logic stays in one place — single function call is fine
-    // since `multipleOf` runs at most once per number.
+    const step = numericOperand(def.value, "multiple_of");
+    if (knownType !== "number") {
+      ctx.definite = false;
+      ctx.bails = true;
+      doc.write(`if (typeof ${accessor} !== "number") return INVALID;`);
+    }
+    // float `%` has precision drift on sub-integer steps; defer to util.floatSafeRemainder
     const remainder = addConstant(ctx, util.floatSafeRemainder);
-    doc.write(`if (${remainder}(${accessor}, ${numericOperand(def.value, "multiple_of")}) !== 0) return INVALID;`);
+    doc.write(`if (${remainder}(${accessor}, ${step}) !== 0) return INVALID;`);
   }
 }
 
@@ -823,20 +845,29 @@ const PATTERN_IS_COMPLETE: Set<string> = new Set([
 ]);
 
 // Returns the accessor holding the (possibly normalized) value after the check — url/normalize formats produce a new value like overwrite does. Never assigns to the incoming accessor: it may be a `const` or a property expression on user input.
-function generateStringFormatCheck(doc: Doc, ctx: CompileContext, def: StringFormatDef, accessor: string): string;
 function generateStringFormatCheck(
   doc: Doc,
   ctx: CompileContext,
   def: StringFormatDef,
   accessor: string,
-  needsValue: boolean
+  needsValue?: true,
+  knownString?: boolean
+): string;
+function generateStringFormatCheck(
+  doc: Doc,
+  ctx: CompileContext,
+  def: StringFormatDef,
+  accessor: string,
+  needsValue: boolean,
+  knownString?: boolean
 ): string | null;
 function generateStringFormatCheck(
   doc: Doc,
   ctx: CompileContext,
   def: StringFormatDef,
   accessor: string,
-  needsValue = true
+  needsValue = true,
+  knownString = false
 ): string | null {
   const fmt = def.format;
   // custom formats run their own predicate ahead of built-in format names
@@ -906,6 +937,12 @@ function generateStringFormatCheck(
     formatDef.protocol !== undefined
   ) {
     // Same three predicates the runtime calls, in the same order, so there is no second URL implementation to drift. Which options exist is known now, so the calls the runtime makes conditionally are emitted conditionally instead.
+    if (!knownString) {
+      // runtime $ZodURL catches non-string errors and runs custom .trim() objects; bail to runtime when value type is unguarded
+      ctx.definite = false;
+      ctx.bails = true;
+      doc.write(`if (typeof ${accessor} !== "string") return INVALID;`);
+    }
     const parseConst = addConstant(ctx, validateURL);
     const defConst = addConstant(ctx, def);
     const trimVar = newVar(ctx);
@@ -1038,20 +1075,24 @@ function generateCheck(
   let typeAccessor: string | null;
   let hasLength = false;
   let hasSize = false;
+  let knownType: KnownValueType | undefined;
 
   switch (type) {
     case "string":
       typeAccessor = generateStringCheck(doc, ctx, schema, accessor, buildsValue);
       hasLength = true;
+      knownType = "string";
       break;
     case "number":
       typeAccessor = generateNumberCheck(doc, schema, accessor);
+      knownType = "number";
       break;
     case "boolean":
       typeAccessor = generateBooleanCheck(doc, accessor);
       break;
     case "bigint":
       typeAccessor = generateBigIntCheck(doc, schema, accessor);
+      knownType = "bigint";
       break;
     case "symbol":
       typeAccessor = generateSymbolCheck(doc, accessor);
@@ -1076,6 +1117,7 @@ function generateCheck(
       break;
     case "nan":
       typeAccessor = generateNaNCheck(doc, accessor);
+      knownType = "number";
       break;
     case "date":
       typeAccessor = generateDateCheck(doc, accessor);
@@ -1160,6 +1202,7 @@ function generateCheck(
     case "template_literal":
       typeAccessor = generateTemplateLiteralCheck(doc, ctx, schema, accessor);
       hasLength = true;
+      knownType = "string";
       break;
     case "lazy":
       typeAccessor = generateLazyCheck(doc, ctx, schema, accessor, buildsValue);
@@ -1186,7 +1229,7 @@ function generateCheck(
   if (typeAccessor === null) return null;
 
   // Generate checks after the type-specific validation (may transform value)
-  return generateChecks(doc, ctx, schema, typeAccessor, hasLength, hasSize);
+  return generateChecks(doc, ctx, schema, typeAccessor, hasLength, hasSize, knownType);
 }
 
 function generateStringCheck(
@@ -1201,7 +1244,7 @@ function generateStringCheck(
   // z.email() carries its format on the def, z.string().email() in def.checks; both route here so the format table has no second copy to drift from.
   const def = schema._zod.def as unknown as StringFormatDef & { format?: string };
   if (def.format === undefined) return accessor;
-  return generateStringFormatCheck(doc, ctx, def, accessor, needsValue);
+  return generateStringFormatCheck(doc, ctx, def, accessor, needsValue, true);
 }
 
 function generateNumberCheck(doc: Doc, schema: SomeType, accessor: string): string {
@@ -2527,6 +2570,7 @@ function generateCustomCheck(doc: Doc, ctx: CompileContext, schema: SomeType, ac
 function runtimeCatch(innerSchema: SomeType, catchValue: () => unknown, value: unknown): unknown {
   const result = (innerSchema._zod.run as (p: ParsePayload, c: ParseContextInternal) => any)({ value, issues: [] }, {
     async: false,
+    [FALLBACK_FLAG]: true,
   } as ParseContextInternal);
   if (result instanceof Promise) util.throwAsync(result);
   const r = result as { value: unknown; issues: any[] };

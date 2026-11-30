@@ -2830,3 +2830,115 @@ test("compiled object and record reject missing keys when optional sits inside i
   expectMatch(exactInter, { a: undefined });
   expectMatch(exactInter, { a: "ok" });
 });
+
+test("compiled catch, runtime islands, and user-method fallbacks preserve at-most-2x callback bound", () => {
+  // compiled catch over a pre-compiled inner must not re-enter inner fast path inside runtimeCatch
+  let catchCalls = 0;
+  const caught = compile(
+    compile(
+      z.string().refine(() => {
+        catchCalls++;
+        return false;
+      })
+    ).catch("fb")
+  );
+  expect(caught.safeParse("hello")).toEqual({ success: true, data: "fb" });
+  expect(catchCalls).toBeLessThanOrEqual(2);
+
+  // runtime island (xor) containing a pre-compiled child must stay <=2x across island + outer fallback
+  let islandCalls = 0;
+  const islanded = compile(
+    z.object({
+      x: z.xor([
+        compile(
+          z.string().refine(() => {
+            islandCalls++;
+            return false;
+          })
+        ),
+        z.number(),
+      ]),
+    })
+  );
+  expect(islanded.safeParse({ x: "hello" }).success).toBe(false);
+  expect(islandCalls).toBeLessThanOrEqual(2);
+
+  // compiled parent falling back through safeParse/parse must skip pre-compiled child fast path and keep params
+  let nestedCalls = 0;
+  const nested = compile(
+    z.object({
+      x: compile(
+        z.string().refine(() => {
+          nestedCalls++;
+          return false;
+        })
+      ),
+    })
+  );
+  const res = nested.safeParse({ x: "hello" }, { error: () => "CUSTOM_ERR" });
+  expect(res.success).toBe(false);
+  expect(res.error!.issues[0]!.message).toBe("CUSTOM_ERR");
+  expect(nestedCalls).toBeLessThanOrEqual(2);
+
+  nestedCalls = 0;
+  expect(() => nested.parse({ x: "hello" }, { error: () => "CUSTOM_PARSE" })).toThrow(/CUSTOM_PARSE/);
+  expect(nestedCalls).toBeLessThanOrEqual(2);
+});
+
+test("compiled url and multipleOf guard unknown value types without TypeError or union/validate drift", () => {
+  // url checks attached to non-string-guaranteed schemas never throw TypeError on non-strings
+  const urlSchemas = [
+    z.any().check(z.url()),
+    z.union([z.string(), z.number()]).check(z.url()),
+    z.any().check(z.url({ normalize: true })),
+    z
+      .string()
+      .overwrite(() => 123 as any)
+      .check(z.url()),
+  ];
+  for (const s of urlSchemas) {
+    const c = compile(s);
+    const bad = s._zod.def.type === "string" ? "https://example.com" : 123;
+    expect(c.safeParse(bad).success).toBe(false);
+    expect(z.validate(c, bad)).toBe(false);
+  }
+  const anyUrl = compile(z.any().check(z.url()));
+  expect(anyUrl.parse("https://example.com")).toBe("https://example.com");
+  const trimLike = { trim: () => "https://example.com" };
+  expect(anyUrl.safeParse(trimLike).success).toBe(true);
+  expect(z.validate(anyUrl, trimLike)).toBe(true);
+
+  // multipleOf(bigint) and multipleOf(number) bail to runtime Error instead of throwing TypeError or swallowing in validate/union
+  const mixMsg = /Cannot mix number and bigint in multiple_of check/;
+  for (const s of [
+    z.any().check(z.multipleOf(2n)),
+    z.union([z.number(), z.bigint()]).check(z.multipleOf(2n)),
+    z.union([z.any().check(z.multipleOf(2n)), z.number()]),
+  ]) {
+    const c = compile(s);
+    expect(() => c.safeParse(4)).toThrow(mixMsg);
+    expect(() => z.validate(c, 4)).toThrow(mixMsg);
+    expect(c.parse(4n)).toBe(4n);
+  }
+  for (const s of [
+    z.any().check(z.multipleOf(2)),
+    z.union([z.number(), z.bigint()]).check(z.multipleOf(2)),
+    z.union([z.any().check(z.multipleOf(2)), z.bigint()]),
+  ]) {
+    const c = compile(s);
+    expect(() => c.safeParse(4n)).toThrow(mixMsg);
+    expect(() => z.validate(c, 4n)).toThrow(mixMsg);
+    expect(c.parse(4)).toBe(4);
+  }
+
+  // normal typed schemas emit zero redundant typeof guards and stay definite
+  const urlCode = compileFn(z.string().check(z.url()), { debug: true });
+  expect(urlCode.code!.match(/typeof /g)?.length).toBe(2); // outer string check + typeof urlVar === "number"
+  expect(urlCode.definite).toBe(true);
+  const numMultCode = compileFn(z.number().multipleOf(2), { debug: true });
+  expect(numMultCode.code!.match(/typeof /g)?.length).toBe(1);
+  expect(numMultCode.definite).toBe(true);
+  const biMultCode = compileFn(z.bigint().multipleOf(2n), { debug: true });
+  expect(biMultCode.code!.match(/typeof /g)?.length).toBe(1);
+  expect(biMultCode.definite).toBe(true);
+});
