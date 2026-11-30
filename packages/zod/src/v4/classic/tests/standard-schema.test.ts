@@ -151,3 +151,100 @@ test("a synchronously throwing check rejects through ~standard instead of throwi
   expect(result).toBeInstanceOf(Promise);
   await expect(result as Promise<unknown>).rejects.toThrow("boom");
 });
+
+test("~standard.validate forwards options.libraryOptions (#6775)", async () => {
+  // #6775 reporter repro: sync error map matches safeParse and respects precedence (schema > libraryOptions > config)
+  const adultSchema = z.object({ age: z.number().min(18) });
+  const libraryOptions = { error: () => "Must be an adult" };
+  const viaSafeParse = adultSchema.safeParse({ age: 3 }, libraryOptions);
+  const viaStandard = adultSchema["~standard"].validate({ age: 3 }, { libraryOptions }) as {
+    issues?: Array<{ message: string; input?: unknown }>;
+  };
+  expect(viaStandard).not.toBeInstanceOf(Promise);
+  expect(viaStandard.issues?.[0]?.message).toBe(viaSafeParse.error?.issues[0]?.message);
+  expect(viaStandard.issues?.[0]?.message).toBe("Must be an adult");
+
+  // precedence: schema error > libraryOptions.error > global customError
+  const prevConfig = z.config().customError;
+  try {
+    z.config({ customError: () => "global" });
+    const withSchemaErr = z.number({ error: () => "schema" });
+    expect(
+      (withSchemaErr["~standard"].validate("x", { libraryOptions: { error: () => "per-call" } }) as any).issues[0]
+        .message
+    ).toBe("schema");
+    expect(
+      (z.number()["~standard"].validate("x", { libraryOptions: { error: () => "per-call" } }) as any).issues[0].message
+    ).toBe("per-call");
+    expect((z.number()["~standard"].validate("x", {}) as any).issues[0].message).toBe("global");
+    expect((z.number()["~standard"].validate("x", { libraryOptions: undefined }) as any).issues[0].message).toBe(
+      "global"
+    );
+  } finally {
+    z.config({ customError: prevConfig });
+  }
+
+  // reportInput, jitless, single-call error invocation, and async: true spoofing guard
+  let syncCalls = 0;
+  const objRes = z.object({ a: z.string() })["~standard"].validate(
+    { a: 123 },
+    {
+      libraryOptions: {
+        error: () => {
+          syncCalls++;
+          return "bad-a";
+        },
+        reportInput: true,
+        jitless: true,
+        async: true,
+      },
+    }
+  ) as { issues?: Array<{ message: string; input?: unknown }> };
+  expect(objRes).not.toBeInstanceOf(Promise);
+  expect(syncCalls).toBe(1);
+  expect(objRes.issues?.[0]?.message).toBe("bad-a");
+  expect(objRes.issues?.[0]?.input).toBe(123);
+
+  // async schema forwards libraryOptions and calls error map once
+  let asyncCalls = 0;
+  const asyncSchema = z.string().refine(async (v) => v.length > 5);
+  const asyncRes = (await asyncSchema["~standard"].validate("abc", {
+    libraryOptions: {
+      error: () => {
+        asyncCalls++;
+        return "too-short-async";
+      },
+      reportInput: true,
+      async: false,
+    },
+  })) as { issues?: Array<{ message: string; input?: unknown }> };
+  expect(asyncCalls).toBe(1);
+  expect(asyncRes.issues?.[0]?.message).toBe("too-short-async");
+  expect(asyncRes.issues?.[0]?.input).toBe("abc");
+
+  // toJSONSchema() and z.compile() surfaces forward libraryOptions too
+  const jsonSchemaStd = z.toJSONSchema(adultSchema);
+  expect((jsonSchemaStd["~standard"].validate({ age: 3 }, { libraryOptions }) as any).issues[0].message).toBe(
+    "Must be an adult"
+  );
+  const compiled = z.compile(adultSchema);
+  const frozenOpts = Object.freeze({ ...libraryOptions, reportInput: true });
+  expect((compiled["~standard"].validate({ age: 3 }, { libraryOptions: frozenOpts }) as any).issues[0]).toMatchObject({
+    message: "Must be an adult",
+    input: 3,
+  });
+
+  // throwing error map rejects instead of escaping validate synchronously
+  const throwingRes = adultSchema["~standard"].validate(
+    { age: 3 },
+    {
+      libraryOptions: {
+        error: () => {
+          throw new Error("map-boom");
+        },
+      },
+    }
+  );
+  expect(throwingRes).toBeInstanceOf(Promise);
+  await expect(throwingRes as Promise<unknown>).rejects.toThrow("map-boom");
+});

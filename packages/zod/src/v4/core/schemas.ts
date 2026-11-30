@@ -321,22 +321,23 @@ export const $ZodType: core.$constructor<$ZodType> = /*@__PURE__*/ core.$constru
 const toStandardResult = (r: ParsePayload, ctx: ParseContextInternal) =>
   r.issues.length ? { issues: util.finalizeIssues(r.issues, ctx) } : { value: r.value };
 
-async function validateAsync(inst: $ZodType, value: unknown) {
-  const ctx: ParseContextInternal = { async: true };
+async function validateAsync(inst: $ZodType, value: unknown, _ctx?: ParseContextInternal) {
+  const ctx: ParseContextInternal = _ctx ? { ..._ctx, async: true } : { async: true };
   return toStandardResult((await inst._zod.run({ value, issues: [] }, ctx)) as ParsePayload, ctx);
 }
 
 export function standardProps(inst: $ZodType): StandardSchemaV1.Props<any, any> {
   return {
-    validate: (value: unknown) => {
-      const ctx: ParseContextInternal = { async: false };
+    validate: (value: unknown, options?: StandardSchemaV1.Options) => {
+      const _ctx = options?.libraryOptions as ParseContextInternal | undefined;
+      const ctx: ParseContextInternal = _ctx ? { ..._ctx, async: false } : { async: false };
       try {
         const r = inst._zod.run({ value, issues: [] }, ctx);
         if (!(r instanceof Promise)) return toStandardResult(r, ctx);
         r.catch(() => {});
       } catch (_) {}
       // async function so a synchronously throwing check rejects instead of escaping validate
-      return validateAsync(inst, value);
+      return validateAsync(inst, value, _ctx);
     },
     vendor: "zod",
     version: 1 as const,
