@@ -270,9 +270,11 @@ export const $ZodType: core.$constructor<$ZodType> = /*@__PURE__*/ core.$constru
         // run checks first, then
         const checkResult = runChecks(payload, ctx);
         if (checkResult instanceof Promise) {
-          return checkResult.then((checkResult) => inst._zod.parse(checkResult, ctx));
+          return checkResult.then((checkResult) =>
+            util.aborted(checkResult) ? checkResult : inst._zod.parse(checkResult, ctx)
+          );
         }
-        return inst._zod.parse(checkResult, ctx);
+        return util.aborted(checkResult) ? checkResult : inst._zod.parse(checkResult, ctx);
       };
 
       inst._zod.run = (payload, ctx) => {
@@ -4701,6 +4703,8 @@ export const $ZodPipe: core.$constructor<$ZodPipe> = /*@__PURE__*/ core.$constru
   inst._zod.parse = (payload, ctx) => {
     if (ctx.direction === "backward") {
       const right = def.out._zod.run(payload, ctx);
+      // canary pass only validates the incoming output type without running def.in
+      if (ctx.skipChecks) return right;
       if (right instanceof Promise) {
         return right.then((right) => handlePipeResult(right, def.in, ctx));
       }
@@ -4768,6 +4772,8 @@ export const $ZodCodec: core.$constructor<$ZodCodec> = /*@__PURE__*/ core.$const
       return handleCodecAResult(left, def, ctx);
     } else {
       const right = def.out._zod.run(payload, ctx);
+      // canary pass only validates the incoming output type without invoking encode or def.in
+      if (ctx.skipChecks) return right;
       if (right instanceof Promise) {
         return right.then((right) => handleCodecAResult(right, def, ctx));
       }

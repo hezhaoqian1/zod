@@ -738,3 +738,75 @@ test("sync codec throws $ZodAsyncError without unhandled rejection on async deco
     process.off("unhandledRejection", onUnhandled);
   }
 });
+
+test("backward canary does not invoke encode on unvalidated values or duplicate encode calls inside checked schemas", async () => {
+  let intCalls = 0;
+  const intToStr = z.codec(z.string(), z.int(), {
+    decode: (s) => Number.parseInt(s, 10),
+    encode: (n) => {
+      intCalls++;
+      return BigInt(n).toString();
+    },
+  });
+  const badArr = z.array(intToStr).min(1).safeEncode([1.5]);
+  expect(badArr.success).toBe(false);
+  expect(intCalls).toBe(0);
+
+  // non-aborting outer check still reports both outer and inner issues without crashing
+  const bothIssues = z.array(intToStr).min(2).safeEncode([1.5]);
+  expect(bothIssues.success).toBe(false);
+  expect(bothIssues.error!.issues.length).toBe(2);
+  expect(intCalls).toBe(0);
+
+  const emailCodec = z.codec(z.string(), z.email(), {
+    decode: (s) => s,
+    encode: (e) => e.split("@")[1]!.toLowerCase(),
+  });
+  expect(
+    z
+      .object({ email: emailCodec })
+      .refine(() => true)
+      .safeEncode({ email: "not-an-email" }).success
+  ).toBe(false);
+
+  // nested checked containers and pipe-wrapped codecs invoke encode exactly once
+  let calls = 0;
+  const counted = z.codec(z.string(), z.number(), {
+    decode: Number,
+    encode: (n) => {
+      calls++;
+      return String(n);
+    },
+  });
+  const deep = z
+    .object({ arr: z.array(z.object({ c: counted.pipe(z.number().min(0)) }).refine(() => true)).min(1) })
+    .refine(() => true);
+  expect(deep.encode({ arr: [{ c: 42 }] })).toEqual({ arr: [{ c: "42" }] });
+  expect(calls).toBe(1);
+
+  // aborting sync/async outer checks stop before invoking encode
+  calls = 0;
+  expect(
+    z
+      .object({ c: counted })
+      .refine(() => false, { abort: true })
+      .safeEncode({ c: 42 }).success
+  ).toBe(false);
+  expect(calls).toBe(0);
+  expect(
+    (
+      await z
+        .object({ c: counted })
+        .refine(async () => false, { abort: true })
+        .safeEncodeAsync({ c: 42 })
+    ).success
+  ).toBe(false);
+  expect(calls).toBe(0);
+  expect(
+    await z
+      .object({ c: counted })
+      .refine(async () => true)
+      .encodeAsync({ c: 42 })
+  ).toEqual({ c: "42" });
+  expect(calls).toBe(1);
+});
