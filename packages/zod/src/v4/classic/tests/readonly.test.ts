@@ -208,6 +208,32 @@ test("readonly edge types and deep nesting inference", () => {
   expectTypeOf<z.infer<typeof roTaggedIsect>>().toEqualTypeOf<readonly string[]>();
   expectTypeOf<z.infer<typeof roExtraIsect>>().toEqualTypeOf<readonly string[]>();
 
+  // ReadonlyArray and readonly tuples carrying extra mutable properties must freeze those properties too
+  interface CustomReadonlyArr extends ReadonlyArray<string> {
+    mutableProp: number;
+  }
+  const roArrProp = z.custom<readonly string[] & { mutableProp: number }>().readonly();
+  const roTupleProp = z.custom<readonly [string, number] & { mutableProp: number }>().readonly();
+  const roIfaceProp = z.custom<CustomReadonlyArr>().readonly();
+  expectTypeOf<z.infer<typeof roArrProp>>().toEqualTypeOf<Readonly<readonly string[] & { mutableProp: number }>>();
+  expectTypeOf<z.infer<typeof roTupleProp>>().toEqualTypeOf<
+    Readonly<readonly [string, number] & { mutableProp: number }>
+  >();
+  expectTypeOf<z.infer<typeof roIfaceProp>>().toEqualTypeOf<Readonly<CustomReadonlyArr>>();
+  const checkReadonly = (
+    a: z.infer<typeof roArrProp>,
+    t: z.infer<typeof roTupleProp>,
+    c: z.infer<typeof roIfaceProp>
+  ) => {
+    // @ts-expect-error extra property on readonly array must be readonly
+    a.mutableProp = 1;
+    // @ts-expect-error extra property on readonly tuple must be readonly
+    t.mutableProp = 1;
+    // @ts-expect-error extra property on ReadonlyArray subclass must be readonly
+    c.mutableProp = 1;
+  };
+  void checkReadonly;
+
   // previously hit TS2589 at depth 15
   const deep = z.readonly(
     z.object({

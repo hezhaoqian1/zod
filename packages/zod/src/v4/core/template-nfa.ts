@@ -872,12 +872,13 @@ function compileNfaNode(
       if (lo > Number.MAX_SAFE_INTEGER || hi > Number.MAX_SAFE_INTEGER) return null;
       const subBudget = { used: budget.used };
       const sub = compileNfaNode(x, lookaheads, subBudget, false, forward, maxLen, laIds, laDepth, true);
-      if (!sub) return null;
-      budget.used = subBudget.used;
-      const gIdx = groupRepeats.length;
-      groupRepeats.push({ sub, lo, hi, minLen: minNodeLen(x) });
-      const s = add(NFA_REPEAT_GROUP, gIdx);
-      return s < 0 ? null : { s, o: [s << 1] };
+      if (sub) {
+        budget.used = subBudget.used;
+        const gIdx = groupRepeats.length;
+        groupRepeats.push({ sub, lo, hi, minLen: minNodeLen(x) });
+        const s = add(NFA_REPEAT_GROUP, gIdx);
+        return s < 0 ? null : { s, o: [s << 1] };
+      }
     }
     const minCopy = x.k === 4 && inGroup && x.a.length > 0 ? x.a.length : 1;
     const minNeed = hi >= 0 ? lo * minCopy + (hi - lo) * (minCopy + 1) : lo * minCopy;
@@ -2222,7 +2223,8 @@ function runNfaTable(
   len: number,
   forward: boolean,
   depth: number,
-  laCtx: (LaState | undefined)[] | null
+  laCtx: (LaState | undefined)[] | null,
+  anchored = false
 ): Uint8Array {
   const repCount = nfa.repeats.length;
   const hasRepeats = repCount > 0;
@@ -2257,6 +2259,7 @@ function runNfaTable(
   swapNfaFrame(frame, hasRepeats, grpStates);
 
   for (let step = 0; step < len; step++) {
+    if (anchored && currLen === 0 && frame.pendingCount === 0) break;
     const pos = forward ? step : len - step;
     const c = input.charCodeAt(forward ? pos : pos - 1);
     const nextPos = pos + dir;
@@ -2299,22 +2302,24 @@ function runNfaTable(
         grpStates
       );
     }
-    nextLen = addNfaState(
-      frame.next,
-      nextLen,
-      start,
-      nextPos,
-      len,
-      input,
-      nfa,
-      frame,
-      nextGen,
-      false,
-      forward,
-      depth,
-      laCtx,
-      grpStates
-    );
+    if (!anchored) {
+      nextLen = addNfaState(
+        frame.next,
+        nextLen,
+        start,
+        nextPos,
+        len,
+        input,
+        nfa,
+        frame,
+        nextGen,
+        false,
+        forward,
+        depth,
+        laCtx,
+        grpStates
+      );
+    }
     if (frame.matched) table[nextPos] = 1;
     swapNfaFrame(frame, hasRepeats, grpStates);
     currLen = nextLen;
@@ -2323,14 +2328,14 @@ function runNfaTable(
   return table;
 }
 
-// over-approximate bounded repeats at positive polarity so L(node) <= L(relaxed)
+// over-approximate bounded repeats and drop negative lookarounds so L(node) <= L(relaxed)
 function relaxNfaNode(node: NfaNode, depth = 0): NfaNode | null {
   if (node.k === 0 || node.k === 1 || node.k === 2 || node.k === 3) return node;
   if (depth > NFA_MAX_DEPTH) return null;
   if (node.k === 7) {
-    if (node.neg) return node;
+    if (node.neg) return { k: 4, a: [] };
     const sub = relaxNfaNode(node.sub, depth + 1);
-    return sub ? { k: 7, sub, neg: false, behind: node.behind } : null;
+    return sub ? { k: 7, sub, neg: false, behind: node.behind } : { k: 4, a: [] };
   }
   if (node.k === 4) {
     const a: NfaNode[] = new Array(node.a.length);
@@ -2356,6 +2361,110 @@ function relaxNfaNode(node: NfaNode, depth = 0): NfaNode | null {
   return { k: 6, x, lo: node.lo, hi: node.hi };
 }
 
+function escCode(c: number): string {
+  return `\\u${c.toString(16).padStart(4, "0")}`;
+}
+
+function nodeToRegex(node: NfaNode, depth = 0): string | null {
+  if (depth > NFA_MAX_DEPTH) return null;
+  if (node.k === 0) return escCode(node.c);
+  if (node.k === 1) return ".";
+  if (node.k === 2) {
+    const r = node.r;
+    if (r.length === 0) return "(?!)";
+    if (r.length === 2 && r[0] === 0 && r[1] === 0xffff) return "[\\s\\S]";
+    let s = "[";
+    for (let i = 0; i < r.length; i += 2) {
+      const a = r[i]!;
+      const b = r[i + 1]!;
+      s += a === b ? escCode(a) : `${escCode(a)}-${escCode(b)}`;
+    }
+    return `${s}]`;
+  }
+  if (node.k === 3) {
+    if (node.o === NFA_START) return "^";
+    if (node.o === NFA_END) return "$";
+    if (node.o === NFA_WORD) return "\\b";
+    if (node.o === NFA_NOT_WORD) return "\\B";
+    if (node.o === NFA_MSTART) return "(?:^|(?<=[\\r\\n\\u2028\\u2029]))";
+    return "(?:$|(?=[\\r\\n\\u2028\\u2029]))";
+  }
+  if (node.k === 4) {
+    let s = "";
+    for (let i = 0; i < node.a.length; i++) {
+      const p = nodeToRegex(node.a[i]!, depth + 1);
+      if (p === null) return null;
+      s += p;
+    }
+    return s;
+  }
+  if (node.k === 5) {
+    const parts: string[] = new Array(node.b.length);
+    for (let i = 0; i < node.b.length; i++) {
+      const p = nodeToRegex(node.b[i]!, depth + 1);
+      if (p === null) return null;
+      parts[i] = p;
+    }
+    return `(?:${parts.join("|")})`;
+  }
+  if (node.k === 7) {
+    const sub = nodeToRegex(node.sub, depth + 1);
+    return sub === null ? null : `(?${node.behind ? "<" : ""}${node.neg ? "!" : "="}${sub})`;
+  }
+  const inner = nodeToRegex(node.x, depth + 1);
+  if (inner === null) return null;
+  const q =
+    node.hi === -1
+      ? node.lo === 0
+        ? "*"
+        : node.lo === 1
+          ? "+"
+          : `{${node.lo},}`
+      : node.lo === 0 && node.hi === 1
+        ? "?"
+        : node.lo === node.hi
+          ? `{${node.lo}}`
+          : `{${node.lo},${node.hi}}`;
+  return `(?:${inner})${q}`;
+}
+
+function flattenSeq(node: NfaNode, out: NfaNode[], depth = 0): boolean {
+  if (depth > NFA_MAX_DEPTH) return false;
+  if (node.k === 4) {
+    for (let i = 0; i < node.a.length; i++) {
+      if (!flattenSeq(node.a[i]!, out, depth + 1)) return false;
+    }
+    return true;
+  }
+  out.push(node);
+  return true;
+}
+
+// split uncompilable top-level seq into linear NFA prefix + sticky RegExp tail so a failing tail never backtracks into prefix
+function buildPrefixSplit(ast: NfaNode): { prefixNfa: TemplateNFA; tailRe: RegExp } | null {
+  const parts: NfaNode[] = [];
+  if (!flattenSeq(ast, parts) || parts.length < 2) return null;
+  let split = 0;
+  while (split < parts.length && compileNfaNode(parts[split]!, [], { used: 0 }, false, true, -1, new Map())) {
+    split++;
+  }
+  if (split === parts.length) split = parts.length - 1;
+  while (split >= 2) {
+    const prefixNfa = compileNfaNode({ k: 4, a: parts.slice(0, split) }, [], { used: 0 }, true, true, -1, new Map());
+    if (prefixNfa?.anchoredStart) {
+      const tailSrc = nodeToRegex({ k: 4, a: parts.slice(split) });
+      if (tailSrc === null) return null;
+      try {
+        return { prefixNfa, tailRe: new RegExp(tailSrc, "y") };
+      } catch {
+        return null;
+      }
+    }
+    split--;
+  }
+  return null;
+}
+
 function runTemplateNFA(nfa: TemplateNFA, input: string): boolean | null {
   const len = input.length;
   const laCtx = nfa.lookaheads.length > 0 ? new Array<LaState | undefined>(nfa.lookaheads.length) : null;
@@ -2379,6 +2488,7 @@ export function makeTemplateMatcher(pattern: RegExp, source: string, fast: strin
   let boundedNfa: TemplateNFA | undefined;
   let failedBound = Number.POSITIVE_INFINITY;
   let relaxedNfa: TemplateNFA | null | undefined;
+  let prefixSplit: { prefixNfa: TemplateNFA; tailRe: RegExp } | null | undefined;
   const getFallback = (): RegExp => {
     if (!fallback) fallback = fast === source ? pattern : new RegExp(`^${fast}$`);
     return fallback;
@@ -2390,6 +2500,26 @@ export function makeTemplateMatcher(pattern: RegExp, source: string, fast: strin
         relaxedNfa = relaxed ? compileNfaNode(relaxed, [], { used: 0 }, true, true, -1, new Map()) : null;
       }
       if (relaxedNfa && runTemplateNFA(relaxedNfa, input) === false) return false;
+      if (prefixSplit === undefined) prefixSplit = buildPrefixSplit(ast);
+      if (prefixSplit) {
+        const { prefixNfa, tailRe } = prefixSplit;
+        const len = input.length;
+        const laCtx =
+          prefixNfa.lookaheads.length > 0 ? new Array<LaState | undefined>(prefixNfa.lookaheads.length) : null;
+        grpWords = 0;
+        try {
+          const table = runNfaTable(prefixNfa, input, len, true, 0, laCtx, true);
+          for (let p = 0; p <= len; p++) {
+            if (table[p] === 1) {
+              tailRe.lastIndex = p;
+              if (tailRe.test(input)) return true;
+            }
+          }
+          return false;
+        } catch (e) {
+          if (e !== NFA_GRP_OVERFLOW) throw e;
+        }
+      }
     }
     return getFallback().test(input);
   };

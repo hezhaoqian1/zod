@@ -183,7 +183,7 @@ export type MakeReadonly<T> = T extends readonly unknown[]
     ? readonly [Head, ...Tail]
     : T extends Array<infer V>
       ? ReadonlyArray<V>
-      : T
+      : Readonly<T>
   : T extends BuiltIn
     ? T extends Map<infer K, infer V>
       ? ReadonlyMap<K, V>

@@ -1257,4 +1257,39 @@ test("linear NFA handles Annex B escapes, lookbehind, deep parens, large enums, 
   ]);
   expect(negLa3Lvl.safeParse("abf").success).toBe(true);
   expect(negLa3Lvl.safeParse("abbbf").success).toBe(false);
+
+  // outer small-ish repeat with huge inner group falls through to unroll outer, and doubly-huge nested repeats + negative lookarounds stay linear via relaxed prefilter + prefix split
+  const nested17 = z.templateLiteral([z.string().regex(/(a+)+b/), z.string().regex(/(?:(?:cd){0,33000}e){0,17}/)]);
+  const nested33k40k = z.templateLiteral([
+    z.string().regex(/(a+)+b/),
+    z.string().regex(/(?:(?:cd){0,33000}e){0,40000}/),
+  ]);
+  const negNested17 = z.templateLiteral([
+    z.string().regex(/(a+)+b/),
+    z.string().regex(/(?!(?:(?:cd){0,33000}e){0,17})/),
+  ]);
+  const negNested40k = z.templateLiteral([
+    z.string().regex(/(a+)+b/),
+    z.string().regex(/(?!(?:(?:cd){0,33000}e){1,40000}).*/),
+  ]);
+  for (const [schema, payload] of [
+    [nested17, `${"a".repeat(27)}b${"cd".repeat(33001)}e`],
+    [nested33k40k, `${"a".repeat(27)}b${"cd".repeat(33001)}e`],
+    [nested33k40k, `${"a".repeat(27)}!${"cd".repeat(33001)}e`],
+    [negNested17, `${"a".repeat(27)}!${"cd".repeat(33001)}e`],
+    [negNested40k, `${"a".repeat(27)}!${"cd".repeat(33001)}e`],
+    [negNested40k, `${"a".repeat(27)}b${"cd".repeat(33000)}e`],
+  ] as [z.ZodTemplateLiteral<string>, string][]) {
+    for (const target of [schema, z.compile(schema, { strict: true })]) {
+      expect(target.safeParse(payload).success).toBe(false);
+      const t0 = performance.now();
+      target.safeParse(payload);
+      expect(performance.now() - t0).toBeLessThan(50);
+    }
+  }
+  expect(nested17.safeParse(`${"a".repeat(27)}b${"cd".repeat(33000)}e`).success).toBe(true);
+  expect(nested17.safeParse(`${"a".repeat(27)}b${"e".repeat(17)}`).success).toBe(true);
+  expect(nested17.safeParse(`${"a".repeat(27)}b${"e".repeat(18)}`).success).toBe(false);
+  expect(nested33k40k.safeParse(`${"a".repeat(27)}b${"cd".repeat(33000)}e`).success).toBe(true);
+  expect(negNested40k.safeParse(`${"a".repeat(27)}b${"cd".repeat(33001)}e`).success).toBe(true);
 }, 120_000);
