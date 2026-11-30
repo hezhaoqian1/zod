@@ -370,7 +370,28 @@ test("getEnumValues handles NaN, numeric edge keys, large numeric enums, and ext
   expect(emptyDir.options).toEqual([]);
   expect(emptyDir.safeParse("Up").success).toBe(false);
   const aliased = z.enum({ 0: "B", A: 0, B: 0 } as const);
+  expect(aliased.options).toEqual([0, 0]);
   expect(aliased.exclude(["A"]).options).toEqual([0]);
   expect(aliased.exclude(["B"]).options).toEqual([0]);
   expect(aliased.exclude(["A", "B"]).options).toEqual([]);
+
+  // options preserves string enum aliases and -0 while keeping invalid_value isolated from caller mutation (#6783)
+  enum Color {
+    Red = "red",
+    Rouge = "red",
+    Blue = "blue",
+  }
+  const color = z.enum(Color);
+  expect(color.options).toEqual(["red", "red", "blue"]);
+  expect(color.options.length).toBe(Object.keys(color.enum).length);
+  color.options.push("green" as any);
+  expect(color.safeParse("green").success).toBe(false);
+  expect(color.safeParse("bad").error!.issues[0]).toMatchObject({ values: ["red", "red", "blue"] });
+
+  const zero = z.enum({ NegativeZero: -0 });
+  expect(Object.is(zero.options[0], -0)).toBe(true);
+  expect(Object.is(zero.parse(-0), -0)).toBe(true);
+  const revNegZero = z.enum({ 0: "Neg", Neg: -0 } as const);
+  expect(revNegZero.options.length).toBe(1);
+  expect(Object.is(revNegZero.options[0], -0)).toBe(true);
 });
