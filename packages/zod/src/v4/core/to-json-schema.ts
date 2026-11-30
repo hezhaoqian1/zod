@@ -548,11 +548,12 @@ function foldObjects(members: JSONSchema._JSONSchema[]): JSONSchema.ObjectSchema
  * This runs from `finalize`, after `extractDefs`, which is what keeps it clear of the `$ref`
  * machinery: a member extracted into `$defs` is already a `$ref` by now and declines to fold, so it
  * keeps its reference and its own closedness rather than being inlined as a stale copy. */
-function foldIntersection(json: JSONSchema.BaseSchema): void {
+function foldIntersection(json: JSONSchema.BaseSchema): boolean {
   const allOf = json.allOf;
-  if (!Array.isArray(allOf) || allOf.length < 2) return;
-  // An `override` runs before this pass and may have written object keywords onto the intersection itself. Those are deliberate, so decline rather than overwrite them.
-  for (const key of FOLDABLE_KEYS) if (key in json) return;
+  if (!Array.isArray(allOf) || allOf.length < 2) return true;
+  // an override runs before this pass and may have written object keywords onto the intersection itself
+  for (const key of FOLDABLE_KEYS) if (key in json) return true;
+  if ("unevaluatedProperties" in json) return true;
 
   // An intersection distributes over a union: `A & (X | Y)` is `(A & X) | (A & Y)`. Only the first union is distributed over; a second one stays among the members every branch folds against, where it fails the object check and declines the whole intersection rather than multiplying out.
   const unions = allOf.filter((m) => m && typeof m === "object" && UNION_KEYS.some((k) => Array.isArray(m[k])));
@@ -563,16 +564,183 @@ function foldIntersection(json: JSONSchema.BaseSchema): void {
   } else {
     const union = unions[0]!;
     const keyword = UNION_KEYS.find((k) => Array.isArray(union[k]))!;
-    if (Object.keys(union).length !== 1) return;
+    if (Object.keys(union).length !== 1) return false;
     const rest = allOf.filter((m) => m !== union);
     const branches = (union[keyword] as JSONSchema._JSONSchema[]).map((branch) => foldObjects([...rest, branch]));
-    if (branches.some((b) => !b)) return;
+    if (branches.some((b) => !b)) return false;
     folded = { [keyword]: branches } as JSONSchema.BaseSchema;
   }
-  if (!folded) return;
+  if (!folded) return false;
 
   delete json.allOf;
   assignProps(json, folded);
+  return true;
+}
+
+function openDeclinedIntersections(
+  ctx: ToJSONSchemaContext,
+  declined: [JSONSchema.BaseSchema[], JSONSchema.BaseSchema[]][]
+): void {
+  const byRef = new Map<string, Seen>();
+  for (const seen of ctx.seen.values()) {
+    if (seen.def && typeof seen.schema.$ref === "string" && !byRef.has(seen.schema.$ref)) {
+      byRef.set(seen.schema.$ref, seen);
+    }
+  }
+  const supportsUnevaluated = ctx.target === "draft-2020-12" || ctx.target === "draft-2019-09";
+  const openedDefs = new Map<Seen, boolean>();
+  const intersectionRefs = new Set<JSONSchema.BaseSchema>();
+  const seenClassify = new Set<object>();
+  const seenOpen = new Set<object>();
+
+  // returns -1 if node cannot match an object, else bitmask: bit 1 = has closed constraint, bit 2 = closes every accepted object
+  const classify = (node: JSONSchema._JSONSchema): number => {
+    if (typeof node !== "object" || !node) return node === true ? 0 : -1;
+    if (seenClassify.has(node)) return 0;
+    if (
+      (node.not && typeof node.not === "object" && !Object.keys(node.not).length) ||
+      (node.type !== undefined &&
+        !(Array.isArray(node.type) ? node.type.includes("object") : node.type === "object")) ||
+      (node.const !== undefined &&
+        !(typeof node.const === "object" && node.const !== null && !Array.isArray(node.const))) ||
+      (Array.isArray(node.enum) && !node.enum.some((v) => v && typeof v === "object" && !Array.isArray(v)))
+    ) {
+      return -1;
+    }
+    seenClassify.add(node);
+    let bits = node.additionalProperties === false || node.unevaluatedProperties === false ? 3 : 0;
+    if (typeof node.$ref === "string") {
+      const target = byRef.get(node.$ref);
+      if (target) {
+        const prev = openedDefs.get(target);
+        if (prev !== undefined) bits |= prev ? 3 : 1;
+        else if (target.def) {
+          const sub = classify(target.def);
+          if (sub < 0) bits = -1;
+          else bits |= sub;
+        }
+      }
+    }
+    if (bits >= 0 && Array.isArray(node.allOf)) {
+      for (const m of node.allOf) {
+        const sub = classify(m);
+        if (sub < 0) {
+          bits = -1;
+          break;
+        }
+        bits |= sub;
+      }
+    }
+    if (bits >= 0) {
+      for (const k of UNION_KEYS) {
+        const bs = node[k];
+        if (!Array.isArray(bs)) continue;
+        let anyObj = false;
+        let allClosed = true;
+        for (const b of bs) {
+          const sub = classify(b);
+          if (sub < 0) continue;
+          anyObj = true;
+          bits |= sub & 1;
+          if (!(sub & 2)) allClosed = false;
+        }
+        if (!anyObj) {
+          bits = -1;
+          break;
+        }
+        if (allClosed) bits |= 3;
+      }
+    }
+    seenClassify.delete(node);
+    return bits;
+  };
+
+  const openMember = (node: JSONSchema._JSONSchema): JSONSchema._JSONSchema => {
+    if (typeof node !== "object" || !node || seenOpen.has(node)) return node;
+    seenOpen.add(node);
+    let copy: JSONSchema.BaseSchema | undefined;
+    const clone = () => {
+      copy ??= { ...node };
+      return copy;
+    };
+    if (node.additionalProperties === false) delete clone().additionalProperties;
+    if (node.unevaluatedProperties === false) delete clone().unevaluatedProperties;
+    if (typeof node.$ref === "string") {
+      const target = byRef.get(node.$ref);
+      if (target?.def) {
+        if (!openedDefs.has(target)) {
+          const bits = classify(target.def);
+          if (bits > 0) {
+            openedDefs.set(target, (bits & 2) !== 0);
+            const opened = openMember(target.def) as JSONSchema.BaseSchema;
+            if (opened !== target.def) {
+              for (const k in target.def) delete target.def[k];
+              assignProps(target.def, opened);
+            }
+          }
+        }
+        if (openedDefs.has(target)) intersectionRefs.add(clone());
+      }
+    }
+    if (Array.isArray(node.allOf)) {
+      const mapped = node.allOf.map(openMember);
+      if (mapped.some((m, i) => m !== node.allOf![i])) clone().allOf = mapped as JSONSchema.BaseSchema[];
+    }
+    for (const k of UNION_KEYS) {
+      const bs = node[k];
+      if (!Array.isArray(bs)) continue;
+      const mapped = bs.map((b) => (classify(b) >= 0 ? openMember(b) : b));
+      if (mapped.some((b, i) => b !== bs[i])) clone()[k] = mapped as JSONSchema.BaseSchema[];
+    }
+    seenOpen.delete(node);
+    return copy ?? node;
+  };
+
+  for (const [allOf, targets] of declined) {
+    let objCount = 0;
+    let anyClosed = false;
+    let allClosed = true;
+    const mask = allOf.map((m) => {
+      const bits = classify(m);
+      if (bits >= 0) {
+        objCount++;
+        if (bits & 1) anyClosed = true;
+        if (!(bits & 2)) allClosed = false;
+      }
+      return bits;
+    });
+    if (objCount < 2 || !anyClosed) continue;
+    const opened = allOf.map((m, i) => (mask[i]! >= 0 ? openMember(m) : m)) as JSONSchema.BaseSchema[];
+    for (const json of targets) {
+      json.allOf = opened;
+      if (allClosed && supportsUnevaluated) json.unevaluatedProperties = false;
+    }
+  }
+
+  if (supportsUnevaluated && openedDefs.size) {
+    const closedRefs = new Set<string>();
+    for (const [seen, wasClosed] of openedDefs) {
+      if (wasClosed && typeof seen.schema.$ref === "string") closedRefs.add(seen.schema.$ref);
+    }
+    if (closedRefs.size) {
+      const closeRef = (node: JSONSchema.BaseSchema | undefined) => {
+        if (
+          node &&
+          typeof node.$ref === "string" &&
+          closedRefs.has(node.$ref) &&
+          !intersectionRefs.has(node) &&
+          node.unevaluatedProperties === undefined &&
+          node.additionalProperties === undefined
+        ) {
+          node.unevaluatedProperties = false;
+        }
+      };
+      for (const seen of ctx.seen.values()) {
+        closeRef(seen.schema);
+        if (!openedDefs.has(seen)) closeRef(seen.def);
+      }
+    }
+  }
 }
 
 export function finalize<T extends schemas.$ZodType>(
@@ -690,9 +858,14 @@ export function finalize<T extends schemas.$ZodType>(
           else carriers.set(allOf, [json!]);
         }
       }
+      const declined: [JSONSchema.BaseSchema[], JSONSchema.BaseSchema[]][] = [];
       for (const allOf of ctx.intersections) {
-        for (const json of carriers.get(allOf) ?? []) foldIntersection(json);
+        const targets = carriers.get(allOf);
+        if (!targets) continue;
+        const openTargets = targets.filter((json) => !foldIntersection(json));
+        if (openTargets.length) declined.push([allOf, openTargets]);
       }
+      if (declined.length) openDeclinedIntersections(ctx, declined);
     }
   }
 

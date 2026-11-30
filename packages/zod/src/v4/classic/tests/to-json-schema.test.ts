@@ -1615,7 +1615,6 @@ describe("toJSONSchema", () => {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "allOf": [
           {
-            "additionalProperties": false,
             "properties": {
               "label": {
                 "type": "string",
@@ -4952,6 +4951,130 @@ describe("intersection folding declines", () => {
     }) as any;
     expect(result.allOf).toHaveLength(3);
     expect(result.allOf[2]).toBeNull();
+  });
+
+  test("unfolded allOf opens closed members and closes with unevaluatedProperties (#6777)", () => {
+    const A = z.object({ a: z.string() });
+    const B = z.object({ b: z.string() });
+
+    // inline titled member: draft-2020-12 and draft-2019-09 close at the allOf; older drafts stay open
+    const titled = z.intersection(A.meta({ title: "A" }), B);
+    const titled2020 = z.toJSONSchema(titled) as any;
+    expect(titled2020).toEqual({
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      allOf: [
+        { type: "object", properties: { a: { type: "string" } }, required: ["a"], title: "A" },
+        { type: "object", properties: { b: { type: "string" } }, required: ["b"] },
+      ],
+      unevaluatedProperties: false,
+    });
+    expect((z.toJSONSchema(titled, { target: "draft-2019-09" }) as any).unevaluatedProperties).toBe(false);
+    for (const target of ["draft-07", "draft-04", "openapi-3.0"] as const) {
+      const legacy = z.toJSONSchema(titled, { target }) as any;
+      if (target === "openapi-3.0") validateOpenAPI30Schema(legacy);
+      expect(legacy.unevaluatedProperties).toBeUndefined();
+      expect(legacy.allOf[0].additionalProperties).toBeUndefined();
+      expect(legacy.allOf[1].additionalProperties).toBeUndefined();
+    }
+
+    // referenced member ($defs): opens def, preserves $ref, closes allOf; standalone uses stay closed
+    const named = z.object({ a: z.string() }).meta({ id: "NamedOpen" });
+    const withRef = z.toJSONSchema(named.and(B)) as any;
+    expect(withRef.allOf[0]).toEqual({ $ref: "#/$defs/NamedOpen" });
+    expect(withRef.allOf[1].additionalProperties).toBeUndefined();
+    expect(withRef.$defs.NamedOpen.additionalProperties).toBeUndefined();
+    expect(withRef.unevaluatedProperties).toBe(false);
+
+    // shared inline and shared $ref keep standalone closedness untouched
+    const sharedDesc = z.object({ c: z.string() }).describe("S");
+    const inlineShared = z.toJSONSchema(z.object({ x: sharedDesc.and(B), y: sharedDesc })) as any;
+    expect(inlineShared.properties.x.allOf[0].additionalProperties).toBeUndefined();
+    expect(inlineShared.properties.x.unevaluatedProperties).toBe(false);
+    expect(inlineShared.properties.y.additionalProperties).toBe(false);
+
+    const sharedRef = z.object({ c: z.string() }).meta({ id: "SharedRef" });
+    const refShared = z.toJSONSchema(
+      z.object({ x: sharedRef.and(B), y: sharedRef.and(z.object({ d: z.number() })), z: sharedRef })
+    ) as any;
+    expect(refShared.$defs.SharedRef.additionalProperties).toBeUndefined();
+    expect(refShared.properties.x).toMatchObject({
+      allOf: [{ $ref: "#/$defs/SharedRef" }, { properties: { b: {} } }],
+      unevaluatedProperties: false,
+    });
+    expect(refShared.properties.y).toMatchObject({
+      allOf: [{ $ref: "#/$defs/SharedRef" }, { properties: { d: {} } }],
+      unevaluatedProperties: false,
+    });
+    expect(refShared.properties.z).toEqual({ $ref: "#/$defs/SharedRef", unevaluatedProperties: false });
+
+    // cyclic $ref keeps self-reference closed inside the def while opening the def for the intersection
+    const cyclic: any = z.object({
+      get next() {
+        return z.optional(cyclic);
+      },
+      n: z.string(),
+    });
+    const cycJson = z.toJSONSchema(cyclic.and(z.object({ m: z.string() }))) as any;
+    expect(cycJson.unevaluatedProperties).toBe(false);
+    expect(cycJson.allOf[0]).toEqual({ $ref: "#/$defs/__schema0" });
+    expect(cycJson.$defs.__schema0.additionalProperties).toBeUndefined();
+    expect(cycJson.$defs.__schema0.properties.next).toEqual({
+      $ref: "#/$defs/__schema0",
+      unevaluatedProperties: false,
+    });
+
+    // open or catchall sibling keeps the intersection open (no unevaluatedProperties)
+    const withLoose = z.toJSONSchema(A.meta({ title: "A" }).and(z.looseObject({ b: z.string() }))) as any;
+    expect(withLoose.allOf[0].additionalProperties).toBeUndefined();
+    expect(withLoose.unevaluatedProperties).toBeUndefined();
+
+    const withCatchall = z.toJSONSchema(A.meta({ title: "A" }).and(B.catchall(z.number()))) as any;
+    expect(withCatchall.allOf[0].additionalProperties).toBeUndefined();
+    expect(withCatchall.allOf[1].additionalProperties).toEqual({ type: "number" });
+    expect(withCatchall.unevaluatedProperties).toBeUndefined();
+
+    // nested annotated intersection moves unevaluatedProperties to the outer allOf
+    const nested = z.toJSONSchema(titled.meta({ title: "AB" }).and(z.object({ c: z.string() }))) as any;
+    expect(nested.unevaluatedProperties).toBe(false);
+    expect(nested.allOf[0].unevaluatedProperties).toBeUndefined();
+    expect(nested.allOf[1].additionalProperties).toBeUndefined();
+
+    // union and nullable members open their closed object branches
+    const withUnion = z.toJSONSchema(
+      A.meta({ title: "A" }).and(
+        z.discriminatedUnion("k", [
+          z.object({ k: z.literal("x"), x: z.string() }),
+          z.object({ k: z.literal("y"), y: z.number() }),
+        ])
+      )
+    ) as any;
+    expect(withUnion.unevaluatedProperties).toBe(false);
+    expect(withUnion.allOf[0].additionalProperties).toBeUndefined();
+    expect(withUnion.allOf[1].oneOf[0].additionalProperties).toBeUndefined();
+    expect(withUnion.allOf[1].oneOf[1].additionalProperties).toBeUndefined();
+
+    const withNullable = z.toJSONSchema(A.and(z.nullable(B))) as any;
+    expect(withNullable.unevaluatedProperties).toBe(false);
+    expect(withNullable.allOf[0].additionalProperties).toBeUndefined();
+    expect(withNullable.allOf[1].anyOf[0].additionalProperties).toBeUndefined();
+
+    // wrapper sharing the intersection allOf array inherits the opened form and unevaluatedProperties
+    const wrapped = z.toJSONSchema(z.object({ v: titled.optional() })) as any;
+    expect(wrapped.properties.v.unevaluatedProperties).toBe(false);
+    expect(wrapped.properties.v.allOf[0].additionalProperties).toBeUndefined();
+
+    // io: "input" closes only when members themselves are closed (strictObject), not regular objects
+    expect((z.toJSONSchema(titled, { io: "input" }) as any).unevaluatedProperties).toBeUndefined();
+    const strictTitled = z.toJSONSchema(
+      z
+        .strictObject({ a: z.string() })
+        .meta({ title: "A" })
+        .and(z.strictObject({ b: z.string() })),
+      { io: "input" }
+    ) as any;
+    expect(strictTitled.unevaluatedProperties).toBe(false);
+    expect(strictTitled.allOf[0].additionalProperties).toBeUndefined();
+    expect(strictTitled.allOf[1].additionalProperties).toBeUndefined();
   });
 });
 
