@@ -2741,3 +2741,54 @@ test("compiled lazy, union, catch, and transform throw $ZodAsyncError without un
     process.off("unhandledRejection", onUnhandled);
   }
 });
+
+test("compiled default preserves factory identity and throwing factories, lazy propagates inner refusals once, and tuple trims only trailing undefined", () => {
+  // default factory results are returned verbatim (frozen/null-proto preserved), while static defaults stay isolated
+  const frozen = Object.freeze({ a: 1 });
+  const cFrozen = compile(z.object({ a: z.number() }).default(() => frozen));
+  expect(cFrozen.parse(undefined)).toBe(frozen);
+  expect(Object.isFrozen(cFrozen.parse(undefined))).toBe(true);
+  const cNullProto = compile(z.record(z.string(), z.number()).default(() => Object.create(null)));
+  expect(Object.getPrototypeOf(cNullProto.parse(undefined))).toBeNull();
+  const cStatic = compile(z.object({ a: z.number() }).default({ a: 1 }));
+  const s1 = cStatic.parse(undefined);
+  s1.a = 99;
+  expect(cStatic.parse(undefined)).toEqual({ a: 1 });
+
+  // throwing default/prefault factories clear definite so validate does not swallow runtime throws
+  const throwTuple = z.tuple([
+    z.string(),
+    z.string().default(() => {
+      throw new Error("boom");
+    }),
+  ]);
+  expect(() => compile(throwTuple).validate([123])).toThrow("boom");
+
+  // lazy resolves getter once and propagates non-islandable inner .catch(fn) refusal
+  let getterCalls = 0;
+  const sLazy = z.lazy(() => {
+    getterCalls++;
+    return z.string().catch((ctx) => ctx.error.issues[0]!.message);
+  });
+  const cLazy = compile(sLazy);
+  expect(cLazy.parse(123, { error: () => "CUSTOM" })).toBe("CUSTOM");
+  expect(getterCalls).toBe(1);
+  let plainCalls = 0;
+  const cPlainLazy = compile(
+    z.lazy(() => {
+      plainCalls++;
+      return z.object({ a: z.string() });
+    })
+  );
+  expect(cPlainLazy.parse({ a: "ok" })).toEqual({ a: "ok" });
+  expect(cPlainLazy.validate({ a: "ok" })).toBe(true);
+  expect(plainCalls).toBe(1);
+
+  // tuple optional tail continues past undefined slots and trims only trailing absent undefineds
+  const tailTup = z.tuple([z.string().min(5).prefault("x").optional(), z.number().default(42).optional()]);
+  expect(compile(tailTup).parse([])).toEqual([undefined, 42]);
+  expect(compile(tailTup).validate([])).toBe(true);
+  const trimTup = z.tuple([z.string().min(5).prefault("x").optional(), z.string().min(5).prefault("y").optional()]);
+  expect(compile(trimTup).parse([])).toEqual([]);
+  expect(compile(trimTup).parse([undefined])).toEqual([undefined]);
+});

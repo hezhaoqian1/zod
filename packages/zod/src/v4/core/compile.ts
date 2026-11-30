@@ -1162,7 +1162,7 @@ function generateCheck(
       hasLength = true;
       break;
     case "lazy":
-      typeAccessor = generateLazyCheck(doc, ctx, schema, accessor);
+      typeAccessor = generateLazyCheck(doc, ctx, schema, accessor, buildsValue);
       break;
     case "pipe":
       typeAccessor = generatePipeCheck(doc, ctx, schema, accessor);
@@ -1830,13 +1830,14 @@ function generateDefaultCheck(
   const defaultGetter = descriptor
     ? () => (schema._zod.def as unknown as { defaultValue: unknown }).defaultValue
     : undefined;
+  const hoistDefault = () => (descriptor?.get ? addUserConstant(ctx, defaultGetter) : addConstant(ctx, defaultGetter));
 
   // prefault differs from default: undefined-input is first replaced with the prefault value, then run through the inner schema.
   if (schema._zod.def.type === "prefault") {
     if (!defaultGetter) {
       return generateCheck(doc, ctx, def.innerType, accessor, buildsValue);
     }
-    const defaultFn = addConstant(ctx, defaultGetter);
+    const defaultFn = hoistDefault();
     const inputVar = newVar(ctx);
     doc.write(`let ${inputVar} = ${accessor};`);
     doc.write(`if (${accessor} === undefined) ${inputVar} = ${defaultFn}();`);
@@ -1847,20 +1848,19 @@ function generateDefaultCheck(
 
   // Default allows undefined (replaces with default value), otherwise validates inner type
   if (defaultGetter) {
-    const defaultFn = addConstant(ctx, defaultGetter);
-    const cloneFn = outputVar ? addConstant(ctx, util.shallowClone) : null;
+    const defaultFn = hoistDefault();
     if (outputVar) doc.write(`let ${outputVar};`);
     doc.write(`if (${accessor} === undefined) {`);
     doc.indented((d) => {
-      // Shallow-clone the default so callers can mutate the result without affecting subsequent parses (#5855 — also covers Map/Set).
-      d.write(outputVar ? `${outputVar} = ${cloneFn}(${defaultFn}());` : `${defaultFn}();`);
+      // static defaults already shallow-clone inside the def getter; factory defaults return verbatim
+      d.write(outputVar ? `${outputVar} = ${defaultFn}();` : `${defaultFn}();`);
     });
     doc.write(`} else {`);
     doc.indented((d) => {
       const needInner = Boolean(outputVar) || mayOutputUndefined(def.innerType);
       const innerOutput = generateCheck(d, ctx, def.innerType, accessor, needInner);
       if (outputVar) {
-        d.write(`${outputVar} = ${innerOutput} === undefined ? ${cloneFn}(${defaultFn}()) : ${innerOutput};`);
+        d.write(`${outputVar} = ${innerOutput} === undefined ? ${defaultFn}() : ${innerOutput};`);
       } else if (needInner) {
         d.write(`if (${innerOutput} === undefined) ${defaultFn}();`);
       }
@@ -1963,13 +1963,19 @@ function generateTupleCheck(
           d2.write(`})();`);
           // a bail-out is not the failure an absent slot truncates on
           if (bails) d2.write(`if (${branchVar} === INVALID) return INVALID;`);
-          d2.write(`if (${branchVar} === INVALID || ${branchVar} === undefined) break ${tailLabel};`);
+          d2.write(`if (${branchVar} === INVALID) break ${tailLabel};`);
           if (outputVar) d2.write(`${outputVar}[${i}] = ${branchVar};`);
         });
         d.write(`}`);
       }
     });
     doc.write(`}`);
+    if (outputVar) {
+      // trim only trailing absent undefined slots so a later defaulted slot still populates
+      doc.write(
+        `while (${outputVar}.length > ${accessor}.length && ${outputVar}[${outputVar}.length - 1] === undefined) ${outputVar}.pop();`
+      );
+    }
   }
 
   if (rest) {
@@ -2431,18 +2437,15 @@ function generateTemplateLiteralCheck(doc: Doc, ctx: CompileContext, schema: Som
   return accessor;
 }
 
-function generateLazyCheck(doc: Doc, ctx: CompileContext, schema: SomeType, accessor: string): string {
-  // cache resolved lazy target and delegate to runtimeRun so sync async-guards and recursive schemas stay exact
-  const def = schema._zod.def as unknown as { getter: () => SomeType };
-  const getterConst = addUserConstant(ctx, def.getter);
-  const cacheConst = addConstant(ctx, { inner: null as SomeType | null });
-  const runConst = addConstant(ctx, runtimeRun);
-
-  doc.write(`if (!${cacheConst}.inner) ${cacheConst}.inner = ${getterConst}();`);
-  const outputVar = newVar(ctx);
-  doc.write(`const ${outputVar} = ${runConst}(${cacheConst}.inner, ${accessor});`);
-  doc.write(`if (${outputVar} === INVALID) return INVALID;`);
-  return outputVar;
+function generateLazyCheck(
+  doc: Doc,
+  ctx: CompileContext,
+  schema: SomeType,
+  accessor: string,
+  buildsValue = true
+): string | null {
+  // reuse cached _zod.innerType (already checked acyclic by compileFn) so getter runs once and inner refusals propagate
+  return compileChild(doc, ctx, (schema._zod as unknown as { innerType: SomeType }).innerType, accessor, buildsValue);
 }
 
 function generatePipeCheck(doc: Doc, ctx: CompileContext, schema: SomeType, accessor: string): string {
