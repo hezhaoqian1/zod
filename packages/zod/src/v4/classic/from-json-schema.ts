@@ -457,6 +457,104 @@ function getTupleRest(restSchema: JSONSchema._JSONSchema | undefined, ctx: Conve
 // the RFC 3339 full-time keyword, narrower than `z.iso.time()`; local because sharing it via `timeSource` pins that builder into every bundle (+139 B gzipped on a mini `z.boolean()`)
 const fullTime = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
 
+const STRING_ASSERTION_KEYS = ["minLength", "maxLength", "pattern", "format"] as const;
+const NUMBER_ASSERTION_KEYS = ["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf"] as const;
+const OBJECT_ASSERTION_KEYS = [
+  "properties",
+  "required",
+  "patternProperties",
+  "propertyNames",
+  "minProperties",
+  "maxProperties",
+] as const;
+const ARRAY_ASSERTION_KEYS = ["items", "prefixItems", "additionalItems", "minItems", "maxItems", "contains"] as const;
+
+function hasAnyKey(schema: JSONSchema.JSONSchema, keys: readonly string[]): boolean {
+  return keys.some((k) => schema[k] !== undefined);
+}
+
+function guardDomain(base: ZodType, matchesType: (value: unknown) => boolean, domainSchema: ZodType): ZodType {
+  // identity transform pipe keeps toJSONSchema valid and sees raw input before $ref defaults run
+  const guard = z
+    .transform((value: unknown) => value)
+    .check((payload) => {
+      if (!matchesType(payload.value)) return;
+      const result = domainSchema.safeParse(payload.value);
+      if (!result.success) {
+        for (const iss of result.error.issues) {
+          payload.issues.push({ ...iss, continue: true } as any);
+        }
+      }
+    });
+  return guard.pipe(base);
+}
+
+function applyRefSiblings(refSchema: ZodType, schema: JSONSchema.JSONSchema, ctx: ConversionContext): ZodType {
+  let result = refSchema;
+  if (schema.enum !== undefined) {
+    result = z.intersection(result, convertBaseSchema({ enum: schema.enum }, ctx));
+  }
+  if (schema.const !== undefined) {
+    result = z.intersection(result, z.literal(schema.const));
+  }
+  if (schema.type !== undefined) {
+    const typed: JSONSchema.JSONSchema = { ...schema };
+    delete typed.$ref;
+    delete typed.not;
+    delete typed.enum;
+    delete typed.const;
+    const typedSchema = convertBaseSchema(typed, ctx);
+    // strict object and propertyNames issues would be reconciled away by z.intersection
+    const hasStrictOrKeyGuard =
+      (schema.type === "object" || (Array.isArray(schema.type) && schema.type.includes("object"))) &&
+      (schema.additionalProperties === false || schema.propertyNames !== undefined);
+    return hasStrictOrKeyGuard ? guardDomain(result, () => true, typedSchema) : z.intersection(result, typedSchema);
+  }
+
+  const hasStr = hasAnyKey(schema, STRING_ASSERTION_KEYS);
+  const hasNum = hasAnyKey(schema, NUMBER_ASSERTION_KEYS);
+  const hasObj =
+    hasAnyKey(schema, OBJECT_ASSERTION_KEYS) ||
+    (schema.additionalProperties !== undefined && schema.additionalProperties !== true);
+  const hasArr = hasAnyKey(schema, ARRAY_ASSERTION_KEYS) || schema.uniqueItems === true;
+  if (!hasStr && !hasNum && !hasObj && !hasArr) {
+    return result;
+  }
+
+  const siblingBase: JSONSchema.JSONSchema = { ...schema };
+  delete siblingBase.$ref;
+  delete siblingBase.not;
+  delete siblingBase.enum;
+  delete siblingBase.const;
+
+  // typeless draft 2020-12 assertions only constrain values of their own JSON type
+  if (hasStr) {
+    result = guardDomain(
+      result,
+      (v) => typeof v === "string",
+      convertBaseSchema({ ...siblingBase, type: "string" }, ctx)
+    );
+  }
+  if (hasNum) {
+    result = guardDomain(
+      result,
+      (v) => typeof v === "number",
+      convertBaseSchema({ ...siblingBase, type: "number" }, ctx)
+    );
+  }
+  if (hasObj) {
+    result = guardDomain(
+      result,
+      (v) => typeof v === "object" && v !== null && !Array.isArray(v),
+      convertBaseSchema({ ...siblingBase, type: "object" }, ctx)
+    );
+  }
+  if (hasArr) {
+    result = guardDomain(result, (v) => Array.isArray(v), convertBaseSchema({ ...siblingBase, type: "array" }, ctx));
+  }
+  return result;
+}
+
 function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext): ZodType {
   // Handle unsupported features
   if (schema.not !== undefined) {
@@ -482,26 +580,25 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
   // Handle $ref
   if (schema.$ref) {
     const refPath = schema.$ref;
+    let refSchema: ZodType;
     if (ctx.refs.has(refPath)) {
-      return ctx.refs.get(refPath)!;
-    }
-
-    if (ctx.processing.has(refPath)) {
+      refSchema = ctx.refs.get(refPath)!;
+    } else if (ctx.processing.has(refPath)) {
       // Circular reference - use lazy
-      return z.lazy(() => {
+      refSchema = z.lazy(() => {
         if (!ctx.refs.has(refPath)) {
           throw new Error(`Circular reference not resolved: ${refPath}`);
         }
         return ctx.refs.get(refPath)!;
       });
+    } else {
+      ctx.processing.add(refPath);
+      const resolved = resolveRef(refPath, ctx);
+      refSchema = convertSchema(resolved, ctx);
+      ctx.refs.set(refPath, refSchema);
+      ctx.processing.delete(refPath);
     }
-
-    ctx.processing.add(refPath);
-    const resolved = resolveRef(refPath, ctx);
-    const zodSchema = convertSchema(resolved, ctx);
-    ctx.refs.set(refPath, zodSchema);
-    ctx.processing.delete(refPath);
-    return zodSchema;
+    return ctx.version === "draft-2020-12" ? applyRefSiblings(refSchema, schema, ctx) : refSchema;
   }
 
   // Handle enum

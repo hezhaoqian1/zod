@@ -1629,3 +1629,113 @@ test("required enforces keys absent from properties without bypassing additional
   expect(strictWithKey.success).toBe(false);
   expect(strictWithKey.error!.issues.map((i) => i.code)).toEqual(["unrecognized_keys"]);
 });
+
+test("draft 2020-12 enforces assertion keywords alongside $ref (#6742)", () => {
+  // string, number, object, array, type, enum, and const siblings alongside shared $defs
+  const doc = fromJSONSchema({
+    $defs: {
+      Name: { type: "string" },
+      Count: { type: "number" },
+      Base: {
+        type: "object",
+        properties: { id: { type: "string" }, tag: { type: "string", default: "x" } },
+        required: ["id"],
+      },
+      List: { type: "array", items: { type: "number" } },
+      Any: {},
+    },
+    type: "object",
+    properties: {
+      long: { $ref: "#/$defs/Name", minLength: 5, pattern: "^[a-z]+$" },
+      short: { $ref: "#/$defs/Name", maxLength: 3 },
+      plain: { $ref: "#/$defs/Name" },
+      count: { $ref: "#/$defs/Count", minimum: 10, maximum: 20 },
+      ext: { $ref: "#/$defs/Base", properties: { extra: { type: "number" } }, required: ["extra"] },
+      rawCount: { $ref: "#/$defs/Base", minProperties: 2 },
+      closed: { $ref: "#/$defs/Base", additionalProperties: false },
+      list: { $ref: "#/$defs/List", minItems: 2, uniqueItems: true },
+      typed: { $ref: "#/$defs/Any", type: "string", minLength: 2 },
+      picked: { $ref: "#/$defs/Name", enum: ["alice", "bob"] },
+      fixed: { $ref: "#/$defs/Name", const: "exact" },
+    },
+  });
+  expect(
+    doc.parse({
+      long: "abcde",
+      short: "ab",
+      plain: "x",
+      count: 15,
+      ext: { id: "1", extra: 2 },
+      rawCount: { id: "1", b: 2 },
+      list: [1, 2],
+      typed: "ok",
+      picked: "alice",
+      fixed: "exact",
+    })
+  ).toBeTruthy();
+  expect(doc.safeParse({ long: "a" }).success).toBe(false);
+  expect(doc.safeParse({ long: "ABCDE" }).success).toBe(false);
+  expect(doc.safeParse({ short: "abcd" }).success).toBe(false);
+  expect(doc.safeParse({ plain: "a" }).success).toBe(true);
+  expect(doc.safeParse({ count: 5 }).success).toBe(false);
+  expect(doc.safeParse({ ext: { id: "1" } }).success).toBe(false);
+  expect(doc.safeParse({ rawCount: { id: "1" } }).success).toBe(false);
+  expect(doc.safeParse({ closed: { id: "1" } }).success).toBe(false);
+  expect(doc.safeParse({ list: [1] }).success).toBe(false);
+  expect(doc.safeParse({ list: [1, 1] }).success).toBe(false);
+  expect(doc.safeParse({ typed: 123 }).success).toBe(false);
+  expect(doc.safeParse({ typed: "a" }).success).toBe(false);
+  expect(doc.safeParse({ picked: "charlie" }).success).toBe(false);
+  expect(doc.safeParse({ fixed: "other" }).success).toBe(false);
+  expect(() => z.toJSONSchema(doc)).not.toThrow();
+
+  // typeless sibling keywords only constrain values of their own JSON type
+  const multi = fromJSONSchema({
+    $defs: {
+      NullableName: { anyOf: [{ type: "string" }, { type: "null" }] },
+      StrOrNum: { type: ["string", "number"] },
+    },
+    type: "object",
+    properties: {
+      nullable: { $ref: "#/$defs/NullableName", minLength: 5 },
+      both: { $ref: "#/$defs/StrOrNum", minLength: 3, minimum: 10 },
+    },
+  });
+  expect(multi.parse({ nullable: null, both: "abc" })).toEqual({ nullable: null, both: "abc" });
+  expect(multi.parse({ nullable: "abcde", both: 10 })).toEqual({ nullable: "abcde", both: 10 });
+  expect(multi.safeParse({ nullable: "a" }).success).toBe(false);
+  expect(multi.safeParse({ both: "ab" }).success).toBe(false);
+  expect(multi.safeParse({ both: 5 }).success).toBe(false);
+
+  // recursive and chained $ref preserve sibling assertions
+  const recursive = fromJSONSchema({
+    $defs: {
+      Node: {
+        type: "object",
+        properties: { name: { type: "string" }, child: { $ref: "#/$defs/Node", required: ["name"] } },
+      },
+    },
+    $ref: "#/$defs/Node",
+  });
+  expect(recursive.parse({})).toEqual({});
+  expect(recursive.parse({ child: { name: "ok" } })).toEqual({ child: { name: "ok" } });
+  expect(recursive.safeParse({ child: {} }).success).toBe(false);
+
+  const chained = fromJSONSchema({
+    $defs: { A: { type: "string" }, B: { $ref: "#/$defs/A", minLength: 3 } },
+    $ref: "#/$defs/B",
+    maxLength: 5,
+  });
+  expect(chained.parse("abcd")).toBe("abcd");
+  expect(chained.safeParse("ab").success).toBe(false);
+  expect(chained.safeParse("abcdef").success).toBe(false);
+
+  // draft-07 ignores sibling assertions next to $ref
+  const draft7 = fromJSONSchema({
+    $schema: "http://json-schema.org/draft-07/schema#",
+    definitions: { Name: { type: "string" } },
+    $ref: "#/definitions/Name",
+    minLength: 5,
+  });
+  expect(draft7.parse("a")).toBe("a");
+});
