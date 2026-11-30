@@ -31,17 +31,24 @@ function _ensureDefaultMemoizer(): void {
 ///////////////////////////////////////////
 
 export type ZodStandardSchemaWithJSON<T> = StandardSchemaWithJSONProps<core.input<T>, core.output<T>>;
-// short-circuit core.$replace when GlobalMeta only has primitive named fields and an unnarrowed string index
+// short-circuit core.$replace when GlobalMeta only has pure primitive named fields and an unnarrowed string index
 type _GlobalMetaOwn = { [K in keyof core.GlobalMeta as string extends K ? never : K]: core.GlobalMeta[K] };
+type _GlobalMetaVals = _GlobalMetaOwn[keyof _GlobalMetaOwn];
 type _GlobalMetaFast = unknown extends core.GlobalMeta[string]
   ? 0 extends 1 & core.GlobalMeta[string]
     ? false
-    : 0 extends 1 & _GlobalMetaOwn[keyof _GlobalMetaOwn]
+    : 0 extends 1 & _GlobalMetaVals
       ? false
-      : [_GlobalMetaOwn[keyof _GlobalMetaOwn]] extends [string | number | boolean | bigint | null | undefined]
-        ? core.GlobalMeta extends (...args: any[]) => any
-          ? false
-          : true
+      : [Extract<_GlobalMetaVals, object>] extends [never]
+        ? [_GlobalMetaVals] extends [string | number | boolean | bigint | null | undefined]
+          ? core.GlobalMeta extends (...args: any[]) => any
+            ? false
+            : core.GlobalMeta extends abstract new (
+                  ...args: any[]
+                ) => any
+              ? false
+              : true
+          : false
         : false
   : false;
 type _ZodGlobalMeta<S extends core.$ZodType> = _GlobalMetaFast extends true
