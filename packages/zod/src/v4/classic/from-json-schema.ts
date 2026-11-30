@@ -474,28 +474,26 @@ function hasAnyKey(schema: JSONSchema.JSONSchema, keys: readonly string[]): bool
 }
 
 function guardDomain(base: ZodType, matchesType: (value: unknown) => boolean, domainSchema: ZodType): ZodType {
-  // identity transform pipe keeps toJSONSchema valid and sees raw input before $ref defaults run
-  const guard = z
-    .transform((value: unknown) => value)
-    .check((payload) => {
-      if (!matchesType(payload.value)) return;
-      const result = domainSchema.safeParse(payload.value);
-      if (!result.success) {
-        for (const iss of result.error.issues) {
-          payload.issues.push({ ...iss, continue: true } as any);
-        }
+  // z.any() keeps optin undefined so required $ref properties stay required, and piping avoids intersection key reconciliation
+  const guard = z.any().check((payload) => {
+    if (!matchesType(payload.value)) return;
+    const result = domainSchema.safeParse(payload.value);
+    if (!result.success) {
+      for (const iss of result.error.issues) {
+        payload.issues.push({ ...iss, continue: true } as any);
       }
-    });
+    }
+  });
   return guard.pipe(base);
 }
 
 function applyRefSiblings(refSchema: ZodType, schema: JSONSchema.JSONSchema, ctx: ConversionContext): ZodType {
   let result = refSchema;
   if (schema.enum !== undefined) {
-    result = z.intersection(result, convertBaseSchema({ enum: schema.enum }, ctx));
+    result = guardDomain(result, () => true, convertBaseSchema({ enum: schema.enum }, ctx));
   }
   if (schema.const !== undefined) {
-    result = z.intersection(result, z.literal(schema.const));
+    result = guardDomain(result, () => true, z.literal(schema.const));
   }
   if (schema.type !== undefined) {
     const typed: JSONSchema.JSONSchema = { ...schema };
@@ -503,12 +501,7 @@ function applyRefSiblings(refSchema: ZodType, schema: JSONSchema.JSONSchema, ctx
     delete typed.not;
     delete typed.enum;
     delete typed.const;
-    const typedSchema = convertBaseSchema(typed, ctx);
-    // strict object and propertyNames issues would be reconciled away by z.intersection
-    const hasStrictOrKeyGuard =
-      (schema.type === "object" || (Array.isArray(schema.type) && schema.type.includes("object"))) &&
-      (schema.additionalProperties === false || schema.propertyNames !== undefined);
-    return hasStrictOrKeyGuard ? guardDomain(result, () => true, typedSchema) : z.intersection(result, typedSchema);
+    return guardDomain(result, () => true, convertBaseSchema(typed, ctx));
   }
 
   const hasStr = hasAnyKey(schema, STRING_ASSERTION_KEYS);
@@ -1009,24 +1002,25 @@ function convertSchema(schema: JSONSchema.JSONSchema | boolean, ctx: ConversionC
     hasConstraint = true;
   };
 
-  // Process composition keywords LAST (they can appear together)
+  // Process composition keywords LAST (they can appear together); pre-2019-09 drafts ignore siblings next to $ref
+  if (!schema.$ref || ctx.version === "draft-2020-12") {
+    // Handle anyOf - wrap base schema with union
+    if (schema.anyOf && Array.isArray(schema.anyOf)) {
+      const options = schema.anyOf.map((s) => convertSchema(s, ctx));
+      combine(z.union(options as [ZodType, ZodType, ...ZodType[]]));
+    }
 
-  // Handle anyOf - wrap base schema with union
-  if (schema.anyOf && Array.isArray(schema.anyOf)) {
-    const options = schema.anyOf.map((s) => convertSchema(s, ctx));
-    combine(z.union(options as [ZodType, ZodType, ...ZodType[]]));
-  }
+    // Handle oneOf - exclusive union (exactly one must match)
+    if (schema.oneOf && Array.isArray(schema.oneOf)) {
+      const options = schema.oneOf.map((s) => convertSchema(s, ctx));
+      combine(z.xor(options as [ZodType, ZodType, ...ZodType[]]));
+    }
 
-  // Handle oneOf - exclusive union (exactly one must match)
-  if (schema.oneOf && Array.isArray(schema.oneOf)) {
-    const options = schema.oneOf.map((s) => convertSchema(s, ctx));
-    combine(z.xor(options as [ZodType, ZodType, ...ZodType[]]));
-  }
-
-  // Handle allOf - wrap base schema with intersection
-  if (schema.allOf && Array.isArray(schema.allOf)) {
-    for (const sub of schema.allOf) {
-      combine(convertSchema(sub, ctx));
+    // Handle allOf - wrap base schema with intersection
+    if (schema.allOf && Array.isArray(schema.allOf)) {
+      for (const sub of schema.allOf) {
+        combine(convertSchema(sub, ctx));
+      }
     }
   }
 

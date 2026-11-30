@@ -5026,8 +5026,10 @@ export const $ZodReadonly: core.$constructor<$ZodReadonly> = /*@__PURE__*/ core.
 );
 
 function handleReadonlyResult(payload: ParsePayload): ParsePayload {
-  // skip rejected parses so caller inputs stay unfrozen and non-freezable views never throw, and skip in-flight memo back-edges
-  if (!payload.issues.length && !payload.memo) payload.value = Object.freeze(payload.value);
+  // skip rejected parses so caller inputs stay unfrozen and non-freezable views never throw, while still freezing reconcilable unrecognized_keys
+  if (!payload.memo && (!payload.issues.length || !payload.issues.some((iss) => iss.code !== "unrecognized_keys"))) {
+    payload.value = Object.freeze(payload.value);
+  }
   return payload;
 }
 

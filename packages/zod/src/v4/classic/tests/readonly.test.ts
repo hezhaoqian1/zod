@@ -322,4 +322,14 @@ test("readonly does not freeze rejected inputs or throw on rejected typed arrays
     .refine((v) => Object.isFrozen(v))
     .parse({ a: 1 });
   expect(Object.isFrozen(ok)).toBe(true);
+
+  // reconcilable unrecognized_keys in an intersection still freeze the parsed copy
+  const inter = z.intersection(
+    z
+      .strictObject({ a: z.number() })
+      .readonly()
+      .refine((v) => Object.isFrozen(v)),
+    z.object({ b: z.number() })
+  );
+  expect(inter.parse({ a: 1, b: 2 })).toEqual({ a: 1, b: 2 });
 });

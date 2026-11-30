@@ -1730,12 +1730,41 @@ test("draft 2020-12 enforces assertion keywords alongside $ref (#6742)", () => {
   expect(chained.safeParse("ab").success).toBe(false);
   expect(chained.safeParse("abcdef").success).toBe(false);
 
-  // draft-07 ignores sibling assertions next to $ref
+  // draft-07 ignores sibling assertions and composition next to $ref
   const draft7 = fromJSONSchema({
     $schema: "http://json-schema.org/draft-07/schema#",
     definitions: { Name: { type: "string" } },
     $ref: "#/definitions/Name",
+    type: "number",
     minLength: 5,
+    allOf: [{ type: "string", minLength: 2 }],
   });
   expect(draft7.parse("a")).toBe("a");
+
+  // sibling guard keeps required $ref(Any) non-optional and preserves target strict/propertyNames guards
+  const reqAny = fromJSONSchema({
+    $defs: { Any: {} },
+    type: "object",
+    properties: { x: { $ref: "#/$defs/Any", minLength: 5 } },
+    required: ["x"],
+  });
+  expect(reqAny.safeParse({}).success).toBe(false);
+  expect(z.compile(reqAny).validate({})).toBe(false);
+  expect(reqAny.parse({ x: 123 })).toEqual({ x: 123 });
+  expect(reqAny.safeParse({ x: "a" }).success).toBe(false);
+
+  const strictTyped = fromJSONSchema({
+    $defs: {
+      Strict: { type: "object", properties: { a: { type: "string" } }, additionalProperties: false },
+      Keyed: { type: "object", propertyNames: { pattern: "^[a-z]+$" } },
+    },
+    type: "object",
+    properties: {
+      s: { $ref: "#/$defs/Strict", type: "object", properties: { b: { type: "number" } } },
+      k: { $ref: "#/$defs/Keyed", type: "object", minProperties: 1 },
+    },
+  });
+  expect(strictTyped.safeParse({ s: { a: "ok", b: 1 } }).success).toBe(false);
+  expect(strictTyped.safeParse({ k: { BAD: 1 } }).success).toBe(false);
+  expect(strictTyped.parse({ s: { a: "ok" }, k: { ok: 1 } })).toEqual({ s: { a: "ok" }, k: { ok: 1 } });
 });
