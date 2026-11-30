@@ -2042,7 +2042,7 @@ function handlePropertyResult(
   }
 
   if (result.value === undefined) {
-    if (isPresent || (optin === "defaulted" && !isOptionalOut)) {
+    if (isPresent || !isOptionalOut) {
       (final.value as any)[key] = undefined;
     }
   } else {
@@ -2256,6 +2256,7 @@ export const $ZodObject: core.$constructor<$ZodObject> = /*@__PURE__*/ core.$con
     const abortEarly = ctx?.abortEarly;
     let seen = payload.issues.length;
 
+    const backward = ctx.direction === "backward";
     try {
       for (const key of value.allKeys) {
         if (abortEarly && payload.issues.length !== seen) {
@@ -2264,8 +2265,8 @@ export const $ZodObject: core.$constructor<$ZodObject> = /*@__PURE__*/ core.$con
         }
         if (key === "__proto__") continue;
         const el = (shape as any)[key]!;
-        const optin = el._zod.optin;
-        const optout = el._zod.optout;
+        const optin = backward ? el._zod.optout : el._zod.optin;
+        const optout = backward ? (el._zod.optin !== undefined ? "optional" : undefined) : el._zod.optout;
 
         const r = el._zod.run({ value: input[key], issues: [] }, ctx);
         if (r instanceof Promise) {
@@ -2391,7 +2392,7 @@ export const $ZodObjectJIT: core.$constructor<$ZodObject> = /*@__PURE__*/ core.$
         return payload;
       }
 
-      if (jit && fastEnabled && ctx?.async === false && ctx.jitless !== true) {
+      if (jit && fastEnabled && ctx?.async === false && ctx.jitless !== true && ctx.direction !== "backward") {
         // always synchronous
         if (!fastpass) fastpass = generateFastpass(def.shape, !!(memo && inst._zod.parse !== ownParse));
         payload = fastpass(payload, ctx);
@@ -2876,17 +2877,19 @@ export const $ZodDiscriminatedUnion: core.$constructor<$ZodDiscriminatedUnion> =
         return payload;
       }
 
+      // touch lazy discriminator map first so duplicate-discriminator schema errors still surface on encode
+      const map = disc.value;
+      if (ctx.direction === "backward") {
+        return _super(payload, ctx);
+      }
+
       const value = input?.[def.discriminator];
-      const opt = disc.value.get(value as util.Primitive);
-      // forward metadata cannot choose an encoder for an absent tag
-      if (opt && (value !== undefined || ctx.direction !== "backward")) {
+      const opt = map.get(value as util.Primitive);
+      if (opt) {
         return opt._zod.run(payload, ctx) as any;
       }
 
-      // Fall back to union matching when the fast discriminator path fails:
-      // - explicitly enabled via unionFallback, or
-      // - during backward direction (encode), since codec-based discriminators have different values in forward vs backward directions
-      if (def.unionFallback || ctx.direction === "backward") {
+      if (def.unionFallback) {
         return _super(payload, ctx);
       }
 
@@ -2896,7 +2899,7 @@ export const $ZodDiscriminatedUnion: core.$constructor<$ZodDiscriminatedUnion> =
         errors: [],
         note: "No matching discriminator",
         discriminator: def.discriminator,
-        options: Array.from(disc.value.keys()).filter((value) => disc.value.get(value) !== null),
+        options: Array.from(map.keys()).filter((value) => map.get(value) !== null),
         input,
         path: [def.discriminator],
         inst,
@@ -3265,12 +3268,20 @@ export const $ZodTuple: core.$constructor<$ZodTuple> = /*@__PURE__*/ core.$const
       return payload;
     }
 
+    const backward = ctx.direction === "backward";
     const len = input.length;
-    optinStart ??= getTupleOptStart(items, "optin");
-    if (len < optinStart) {
+    let minLen: number;
+    if (backward) {
+      optoutStart ??= getTupleOptStart(items, "optout");
+      minLen = optoutStart;
+    } else {
+      optinStart ??= getTupleOptStart(items, "optin");
+      minLen = optinStart;
+    }
+    if (len < minLen) {
       payload.issues.push({
         code: "too_small",
-        minimum: optinStart,
+        minimum: minLen,
         inclusive: true,
         input,
         inst,
@@ -3295,10 +3306,16 @@ export const $ZodTuple: core.$constructor<$ZodTuple> = /*@__PURE__*/ core.$const
     let optout = items.length;
     let itemEnd = items.length;
     if (len < items.length) {
-      optout = optoutStart ??= getTupleOptStart(items, "optout");
+      if (backward) {
+        optinStart ??= getTupleOptStart(items, "optin");
+        optout = optinStart;
+      } else {
+        optoutStart ??= getTupleOptStart(items, "optout");
+        optout = optoutStart;
+      }
       // stop before absent middle-rung optional slots so neither parse nor side effects run for truncated tails
       for (let i = len > optout ? len : optout; i < items.length; i++) {
-        if (items[i]._zod.optin === "optional") {
+        if ((backward ? items[i]._zod.optout : items[i]._zod.optin) === "optional") {
           itemEnd = i;
           break;
         }
@@ -3347,9 +3364,9 @@ export const $ZodTuple: core.$constructor<$ZodTuple> = /*@__PURE__*/ core.$const
     }
 
     if (proms) {
-      return Promise.all(proms).then(() => handleTupleResults(itemResults, payload, items, input, optout));
+      return Promise.all(proms).then(() => handleTupleResults(itemResults, payload, items, input, optout, backward));
     }
-    return handleTupleResults(itemResults, payload, items, input, optout);
+    return handleTupleResults(itemResults, payload, items, input, optout, backward);
   };
   if (def.rest) capSize(inst, arraySize);
 });
@@ -3368,7 +3385,8 @@ function handleTupleResults(
   final: ParsePayload<any[]>,
   items: readonly $ZodType[],
   input: unknown[],
-  optoutStart: number
+  optoutStart: number,
+  backward: boolean
 ) {
   // mirror $ZodObject's swallow-on-absent-optional rule after optoutStart
   for (let i = 0; i < itemResults.length; i++) {
@@ -3385,7 +3403,8 @@ function handleTupleResults(
 
   // drop trailing absent slots that produced undefined while keeping explicit undefined inside input
   for (let i = final.value.length - 1; i >= input.length; i--) {
-    if (items[i]._zod.optout === "optional" && final.value[i] === undefined) {
+    const outOptional = backward ? items[i]._zod.optin !== undefined : items[i]._zod.optout === "optional";
+    if (outOptional && final.value[i] === undefined) {
       final.value.length = i;
     } else {
       break;

@@ -810,3 +810,51 @@ test("backward canary does not invoke encode on unvalidated values or duplicate 
   ).toEqual({ c: "42" });
   expect(calls).toBe(1);
 });
+
+test("object, tuple, and discriminatedUnion honor output optionality and codec discriminators on backward encode", async () => {
+  const nullToOpt = z.codec(z.string().nullable(), z.string().optional(), {
+    decode: (v) => (v === null ? undefined : v),
+    encode: (v) => (v === undefined ? null : v),
+  });
+  const optToNull = z.codec(z.string().optional(), z.string().nullable(), {
+    decode: (v) => (v === undefined ? null : v),
+    encode: (v) => (v === null ? undefined : v),
+  });
+
+  // object: omitted optional-out key encodes to required input key (JIT, jitless, async, and checked)
+  const User = z.object({ id: z.string(), nickname: nullToOpt });
+  expect(User.encode({ id: "1" })).toEqual({ id: "1", nickname: null });
+  expect(User.encode({ id: "1" }, { jitless: true })).toEqual({ id: "1", nickname: null });
+  expect(await User.encodeAsync({ id: "1" })).toEqual({ id: "1", nickname: null });
+  expect(User.refine((u) => u.id === "1").encode({ id: "1" })).toEqual({ id: "1", nickname: null });
+  expect(User.encode({ id: "1", nickname: "neo" })).toEqual({ id: "1", nickname: "neo" });
+
+  // object: missing required-out key is rejected on encode (both codec and default)
+  const RevUser = z.object({ id: z.string(), nickname: optToNull });
+  expect(RevUser.safeEncode({ id: "1" } as any).success).toBe(false);
+  expect(RevUser.encode({ id: "1", nickname: null })).toEqual({ id: "1", nickname: undefined });
+  expect(z.object({ tag: z.any().default("x") }).safeEncode({} as any).success).toBe(false);
+  expect(z.object({ tag: z.any().default("x") }).encode({ tag: "y" })).toEqual({ tag: "y" });
+  expect(z.object({ a: z.string().optional() }).encode({})).toEqual({});
+
+  // tuple: uses optoutStart for minimum length and optin for outgoing optionality
+  const Pair = z.tuple([z.string(), nullToOpt]);
+  expect(Pair.encode(["1"])).toEqual(["1", null]);
+  expect(Pair.encode(["1", "neo"])).toEqual(["1", "neo"]);
+  expect(z.tuple([z.string(), z.any().default("x")]).safeEncode(["1"] as any).success).toBe(false);
+  expect(z.tuple([z.string(), optToNull]).safeEncode(["1"] as any).success).toBe(false);
+  expect(z.tuple([z.string(), optToNull]).encode(["1", null])).toEqual(["1", undefined]);
+  expect(z.tuple([z.string(), z.string().optional()]).encode(["1"])).toEqual(["1"]);
+
+  // discriminatedUnion: backward encode falls back to union matching even when output value collides with another branch's forward tag
+  const v1ToV2 = z.codec(z.literal("1"), z.literal("2"), {
+    decode: () => "2" as const,
+    encode: () => "1" as const,
+  });
+  const du = z.discriminatedUnion("v", [
+    z.object({ v: v1ToV2, oldField: z.string() }),
+    z.object({ v: z.literal("2"), newField: z.number() }),
+  ]);
+  expect(du.encode({ v: "2", oldField: "hi" })).toEqual({ v: "1", oldField: "hi" });
+  expect(du.encode({ v: "2", newField: 7 })).toEqual({ v: "2", newField: 7 });
+});
