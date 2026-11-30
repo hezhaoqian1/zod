@@ -46,8 +46,6 @@ export interface ZodMiniType<
 export const ZodMiniType: core.$constructor<ZodMiniType> = /*@__PURE__*/ core.$constructor<ZodMiniType>(
   "ZodMiniType",
   (inst, def) => {
-    if (!inst._zod) throw new Error("Uninitialized schema in ZodMiniType.");
-
     core.$ZodType.init(inst, def);
 
     inst.def = def;

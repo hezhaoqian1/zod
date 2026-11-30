@@ -613,7 +613,7 @@ export function slugify(input: string): string {
 }
 
 export const captureStackTrace: (targetObject: object, constructorOpt?: Function) => void = (
-  "captureStackTrace" in Error ? Error.captureStackTrace : (..._args: any[]) => {}
+  "captureStackTrace" in Error ? Error.captureStackTrace : () => {}
 ) as any;
 
 export function isObject(data: any): data is Record<PropertyKey, unknown> {

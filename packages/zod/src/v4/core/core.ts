@@ -112,12 +112,11 @@ export /*@__NO_SIDE_EFFECTS__*/ function $constructor<T extends ZodTrait, D = T[
   }
 
   // doesn't work if Parent has a constructor with arguments
-  const Parent = params?.Parent ?? Object;
-  class Definition extends Parent {}
-  Object.defineProperty(Definition, "name", { value: name });
+  const Parent = params?.Parent;
+  const Definition = Parent ? Object.defineProperty(class extends Parent {}, "name", { value: name }) : undefined;
 
   function _(this: any, def: D) {
-    const inst = params?.Parent ? newError(Definition) : this;
+    const inst = Definition ? newError(Definition) : this;
     init(inst, def);
 
     const zod = inst._zod;
@@ -140,7 +139,7 @@ export /*@__NO_SIDE_EFFECTS__*/ function $constructor<T extends ZodTrait, D = T[
   Object.defineProperty(_, "init", { value: init });
   Object.defineProperty(_, Symbol.hasInstance, {
     value: (inst: any) => {
-      if (params?.Parent && inst instanceof params.Parent) return true;
+      if (Parent && inst instanceof Parent) return true;
       return inst?._zod?.traits?.has(name);
     },
   });
@@ -226,7 +225,7 @@ interface GlobalThisWithConfig {
 }
 
 const _g = globalThis as GlobalThisWithConfig;
-if (!_g.__zod_globalConfig) _g.__zod_globalConfig = {};
+_g.__zod_globalConfig ||= {};
 export const globalConfig: $ZodConfig = _g.__zod_globalConfig;
 
 export function config(newConfig?: Partial<$ZodConfig>): $ZodConfig {

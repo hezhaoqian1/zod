@@ -238,17 +238,15 @@ export interface $ZodError<T = unknown> extends Error {
  * cheap; the computed message is cached on the internals object. The
  * setter preserves plain assignment semantics for consumers that
  * overwrite `message`. */
-function _getMessage(this: $ZodError): string {
-  const internals = this._zod as { def: $ZodIssue[]; message?: string };
-  internals.message ??= JSON.stringify(internals.def, util.jsonStringifyReplacer, 2);
-  return internals.message;
-}
-function _setMessage(this: $ZodError, value: string): void {
-  (this._zod as { message?: string }).message = value;
-}
 const _messageDesc: PropertyDescriptor = {
-  get: _getMessage,
-  set: _setMessage,
+  get(this: $ZodError): string {
+    const internals = this._zod as { def: $ZodIssue[]; message?: string };
+    internals.message ??= JSON.stringify(internals.def, util.jsonStringifyReplacer, 2);
+    return internals.message;
+  },
+  set(this: $ZodError, value: string): void {
+    (this._zod as { message?: string }).message = value;
+  },
   enumerable: true,
   configurable: true,
 };

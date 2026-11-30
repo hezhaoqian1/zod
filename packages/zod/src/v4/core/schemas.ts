@@ -204,14 +204,13 @@ export interface _$ZodType<T extends $ZodTypeInternals = $ZodTypeInternals>
 export const $ZodType: core.$constructor<$ZodType> = /*@__PURE__*/ core.$constructor<$ZodType>(
   "$ZodType",
   (inst, def) => {
-    inst ??= {} as any;
-
-    inst._zod.def = def; // set _def property
-    inst._zod.bag ||= {}; // initialize _bag object
+    const zod = inst._zod;
+    zod.def = def;
+    zod.bag ||= {};
 
     const defChecks = def.checks;
     // if inst is itself a checks.$ZodCheck, run it as a check
-    const checks: checks.$ZodCheck<never>[] | undefined = inst._zod.traits.has("$ZodCheck")
+    const checks: checks.$ZodCheck<never>[] | undefined = zod.traits.has("$ZodCheck")
       ? [inst as any, ...(defChecks ?? [])]
       : defChecks?.length
         ? [...defChecks]
@@ -277,7 +276,7 @@ export const $ZodType: core.$constructor<$ZodType> = /*@__PURE__*/ core.$constru
         return util.aborted(checkResult) ? checkResult : inst._zod.parse(checkResult, ctx);
       };
 
-      inst._zod.run = (payload, ctx) => {
+      zod.run = (payload, ctx) => {
         if (ctx.skipChecks) {
           return inst._zod.parse(payload, ctx);
         }
