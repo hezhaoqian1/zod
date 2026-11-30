@@ -2101,7 +2101,6 @@ test.each([
   ["multipleOf", { multipleOf: 5 }, [12], [15, "12"]],
   ["properties", { properties: { a: { type: "number" } } }, [{ a: "bad" }], [{ a: 1 }, {}, 42]],
   ["required", { required: ["a"] }, [{}], [{ a: 1 }, 42]],
-  ["required __proto__", { required: ["__proto__"] }, [{}], [JSON.parse('{"__proto__":1}'), 42]],
   ["additionalProperties false", { additionalProperties: false }, [{ a: 1 }], [{}, "ok"]],
   ["additionalProperties schema", { additionalProperties: { type: "number" } }, [{ a: "bad" }], [{ a: 1 }, "ok"]],
   [
@@ -2203,6 +2202,59 @@ test("enforces typeless assertion composition, refs, and multi-domain guards (#6
   expect(oneOfTypeless.safeParse(true).success).toBe(false);
   expect(oneOfTypeless.parse("ab")).toBe("ab");
   expect(oneOfTypeless.parse(42)).toBe(42);
+
+  // additionalProperties: false and propertyNames survive allOf/anyOf composition without intersection key reconciliation
+  const composedKeyCases: Array<[Record<string, unknown>, unknown, unknown[]]> = [
+    [{ additionalProperties: false, allOf: [{ minLength: 2 }] }, { a: 1 }, [{}, "ab"]],
+    [{ additionalProperties: false, allOf: [{ properties: { a: { type: "string" } } }] }, { a: "x" }, [{}, 42]],
+    [{ propertyNames: false, allOf: [{ minLength: 2 }] }, { a: 1 }, [{}, "ab"]],
+    [{ propertyNames: { minLength: 3 }, allOf: [{ minLength: 2 }] }, { a: 1 }, [{ abc: 1 }, "ab"]],
+    [{ additionalProperties: false, anyOf: [{ type: "object" }, { type: "string" }] }, { a: 1 }, [{}, "hi"]],
+    [{ allOf: [{ propertyNames: { minLength: 3 } }, { required: ["a"] }] }, { a: 1 }, [42]],
+    [
+      {
+        allOf: [
+          { type: "object", properties: { a: { type: "string" } }, additionalProperties: false },
+          { required: ["a"] },
+        ],
+      },
+      { a: "ok", extra: 1 },
+      [{ a: "ok" }],
+    ],
+  ];
+  for (const [jsonSchema, invalid, valid] of composedKeyCases) {
+    const s = fromJSONSchema(jsonSchema as any);
+    expect(s.safeParse(invalid).success).toBe(false);
+    expect(z.compile(s).validate(invalid)).toBe(false);
+    for (const v of valid) {
+      expect(s.parse(v)).toEqual(v);
+      expect(z.compile(s).validate(v)).toBe(true);
+    }
+  }
+
+  // standalone typeless object/array schemas propagate nested default and readOnly outputs like typed equivalents
+  const typelessReqDefault = fromJSONSchema({
+    properties: { a: { type: "number", default: 1 } },
+    required: ["a"],
+  });
+  expect(typelessReqDefault.parse({})).toEqual({ a: 1 });
+  expect(z.compile(typelessReqDefault).parse({})).toEqual({ a: 1 });
+  expect(typelessReqDefault.parse(42)).toBe(42);
+
+  const typelessOptDefault = fromJSONSchema({ properties: { a: { type: "number", default: 1 } } });
+  expect(typelessOptDefault.parse({})).toEqual({ a: 1 });
+
+  const typelessArrDefault = fromJSONSchema({ items: { type: "number", default: 1 } });
+  expect(typelessArrDefault.parse([undefined])).toEqual([1]);
+
+  const typelessReadOnly = fromJSONSchema({ properties: { a: { type: "object", readOnly: true } } });
+  expect(Object.isFrozen((typelessReadOnly.parse({ a: { x: 1 } }) as { a: object }).a)).toBe(true);
+
+  // typeless required __proto__ validates presence on raw input while object parse strips __proto__
+  const protoReq = fromJSONSchema({ required: ["__proto__"] });
+  expect(protoReq.safeParse({}).success).toBe(false);
+  expect(protoReq.parse(JSON.parse('{"__proto__":1}'))).toEqual({});
+  expect(protoReq.parse(42)).toBe(42);
 
   // $ref to typeless $defs entry and required property optin parity (runtime + z.compile)
   const refTypeless = fromJSONSchema({

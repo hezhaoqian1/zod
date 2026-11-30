@@ -1,6 +1,6 @@
 import type * as JSONSchema from "../core/json-schema.js";
 import { type $ZodRegistry, globalRegistry } from "../core/registries.js";
-import { assignProp, defineLazy, isPlainObject } from "../core/util.js";
+import { assignProp, clone, defineLazy, isPlainObject } from "../core/util.js";
 import * as _checks from "./checks.js";
 import * as _iso from "./iso.js";
 import * as _schemas from "./schemas.js";
@@ -473,14 +473,21 @@ function hasAnyKey(schema: JSONSchema.JSONSchema, keys: readonly string[]): bool
   return keys.some((k) => schema[k] !== undefined);
 }
 
-function guardDomain(base: ZodType, matchesType: (value: unknown) => boolean, domainSchema: ZodType): ZodType {
+function guardDomain(
+  base: ZodType,
+  matchesType: (value: unknown) => boolean,
+  domainSchema: ZodType,
+  applyOutput = false
+): ZodType {
   // identity transform pipe keeps io:input pointing to base while delegating optin preserves requiredness and target defaults
   const guard = z
     .transform((value: unknown) => value)
     .check((payload) => {
       if (!matchesType(payload.value)) return;
       const result = domainSchema.safeParse(payload.value);
-      if (!result.success) {
+      if (result.success) {
+        if (applyOutput) payload.value = result.data;
+      } else {
         for (const iss of result.error.issues) {
           payload.issues.push({ ...iss, continue: true } as any);
         }
@@ -498,6 +505,39 @@ function guardDomain(base: ZodType, matchesType: (value: unknown) => boolean, do
     }
   });
   return guard.pipe(base);
+}
+
+// prevent z.intersection from reconciling per-branch additionalProperties/propertyNames rejections under JSON Schema composition
+function sealKeyIssues(schema: ZodType): ZodType {
+  const sealed = clone(schema);
+  const run = sealed._zod.run;
+  const fix = (p: any) => {
+    for (let i = 0; i < p.issues.length; i++) {
+      const iss = p.issues[i];
+      if (iss.code === "unrecognized_keys" && !iss.path?.length) {
+        p.issues[i] = {
+          code: "custom",
+          message: `Unrecognized key(s): ${(iss.keys as string[]).join(", ")}`,
+          input: iss.input,
+          continue: true,
+        };
+      } else if (iss.code === "invalid_key" && iss.origin === "record" && iss.path?.length === 1) {
+        p.issues[i] = {
+          code: "custom",
+          message: `Invalid key: "${String(iss.path[0])}"`,
+          path: iss.path,
+          input: iss.input,
+          continue: true,
+        };
+      }
+    }
+    return p;
+  };
+  sealed._zod.run = (payload, ctx) => {
+    const res = run(payload, ctx);
+    return res instanceof Promise ? res.then(fix) : fix(res);
+  };
+  return sealed;
 }
 
 function resolveRefSchema(refPath: string, ctx: ConversionContext): ZodType {
@@ -629,7 +669,12 @@ function convertEnum(enumValues: unknown[]): ZodType {
   ]);
 }
 
-function applyTypelessAssertions(base: ZodType, schema: JSONSchema.JSONSchema, ctx: ConversionContext): ZodType {
+function applyTypelessAssertions(
+  base: ZodType,
+  schema: JSONSchema.JSONSchema,
+  ctx: ConversionContext,
+  applyOutput = false
+): ZodType {
   const hasStr = hasAnyKey(schema, STRING_ASSERTION_KEYS);
   const hasNum = hasAnyKey(schema, NUMBER_ASSERTION_KEYS);
   const hasObj =
@@ -649,13 +694,33 @@ function applyTypelessAssertions(base: ZodType, schema: JSONSchema.JSONSchema, c
   let result = base;
   // typeless assertions only constrain values of their own JSON type
   if (hasStr)
-    result = guardDomain(result, TYPE_CHECKS.string!, convertBaseSchema({ ...siblingBase, type: "string" }, ctx));
+    result = guardDomain(
+      result,
+      TYPE_CHECKS.string!,
+      convertBaseSchema({ ...siblingBase, type: "string" }, ctx),
+      applyOutput
+    );
   if (hasNum)
-    result = guardDomain(result, TYPE_CHECKS.number!, convertBaseSchema({ ...siblingBase, type: "number" }, ctx));
+    result = guardDomain(
+      result,
+      TYPE_CHECKS.number!,
+      convertBaseSchema({ ...siblingBase, type: "number" }, ctx),
+      applyOutput
+    );
   if (hasObj)
-    result = guardDomain(result, TYPE_CHECKS.object!, convertBaseSchema({ ...siblingBase, type: "object" }, ctx));
+    result = guardDomain(
+      result,
+      TYPE_CHECKS.object!,
+      convertBaseSchema({ ...siblingBase, type: "object" }, ctx),
+      applyOutput
+    );
   if (hasArr)
-    result = guardDomain(result, TYPE_CHECKS.array!, convertBaseSchema({ ...siblingBase, type: "array" }, ctx));
+    result = guardDomain(
+      result,
+      TYPE_CHECKS.array!,
+      convertBaseSchema({ ...siblingBase, type: "array" }, ctx),
+      applyOutput
+    );
   return result;
 }
 
@@ -780,7 +845,7 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
   }
 
   if (type === undefined) {
-    return applyTypelessAssertions(z.any(), schema, ctx);
+    return applyTypelessAssertions(z.any(), schema, ctx, true);
   }
 
   let zodSchema: ZodType;
@@ -1132,9 +1197,15 @@ function convertSchema(schema: JSONSchema.JSONSchema | boolean, ctx: ConversionC
       schema.not !== undefined ||
       hasAssertionKeywords(schema)
   );
+  let intersected = false;
   const combine = (next: ZodType) => {
-    baseSchema = hasConstraint ? z.intersection(baseSchema, next) : next;
-    hasConstraint = true;
+    if (hasConstraint) {
+      baseSchema = z.intersection(intersected ? baseSchema : sealKeyIssues(baseSchema), sealKeyIssues(next));
+      intersected = true;
+    } else {
+      baseSchema = next;
+      hasConstraint = true;
+    }
   };
 
   // Process composition keywords LAST (they can appear together)
