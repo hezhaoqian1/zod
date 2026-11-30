@@ -520,13 +520,150 @@ function resolveRefSchema(refPath: string, ctx: ConversionContext): ZodType {
   return refSchema;
 }
 
+const TYPE_CHECKS: Record<string, (value: unknown) => boolean> = {
+  string: (v) => typeof v === "string",
+  number: (v) => typeof v === "number",
+  integer: (v) => typeof v === "number" && Number.isInteger(v),
+  boolean: (v) => typeof v === "boolean",
+  null: (v) => v === null,
+  array: (v) => Array.isArray(v),
+  object: (v) => typeof v === "object" && v !== null && !Array.isArray(v),
+};
+
+function isJsonPrimitive(value: unknown): value is string | number | boolean | null {
+  return value === null || typeof value !== "object";
+}
+
+function jsonEquals(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || a === null || typeof b !== "object" || b === null) return false;
+  if (Array.isArray(b)) {
+    if (!Array.isArray(a) || a.length !== b.length) return false;
+    for (let i = 0; i < b.length; i++) {
+      if (!jsonEquals(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  if (Array.isArray(a) || !isPlainObject(a)) return false;
+  const keysB = Object.keys(b);
+  const keysA = Object.keys(a);
+  if (keysA.length !== keysB.length) return false;
+  for (const k of keysB) {
+    if (!Object.prototype.propertyIsEnumerable.call(a, k) || !jsonEquals((a as any)[k], (b as any)[k])) return false;
+  }
+  return true;
+}
+
+function allMatchJsonType(values: unknown[], type: string | string[]): boolean {
+  const types = Array.isArray(type) ? type : [type];
+  if (types.length === 0 || !types.every((t) => Object.prototype.hasOwnProperty.call(TYPE_CHECKS, t))) return false;
+  return values.every((v) => types.some((t) => TYPE_CHECKS[t]!(v)));
+}
+
+function hasAssertionKeywords(schema: JSONSchema.JSONSchema): boolean {
+  return (
+    hasAnyKey(schema, STRING_ASSERTION_KEYS) ||
+    hasAnyKey(schema, NUMBER_ASSERTION_KEYS) ||
+    hasAnyKey(schema, OBJECT_ASSERTION_KEYS) ||
+    (schema.additionalProperties !== undefined && schema.additionalProperties !== true) ||
+    hasAnyKey(schema, ARRAY_ASSERTION_KEYS) ||
+    schema.uniqueItems === true
+  );
+}
+
+function isOpenAPI30NullEnum(schema: JSONSchema.JSONSchema, ctx: ConversionContext): boolean {
+  return (
+    ctx.version === "openapi-3.0" &&
+    schema.nullable === true &&
+    schema.const === undefined &&
+    Array.isArray(schema.enum) &&
+    schema.enum.length === 1 &&
+    schema.enum[0] === null &&
+    !hasAssertionKeywords(schema)
+  );
+}
+
+function convertConst(value: unknown): ZodType {
+  if (isJsonPrimitive(value)) {
+    return z.literal(value);
+  }
+  return z.any().check((payload) => {
+    if (!jsonEquals(payload.value, value)) {
+      payload.issues.push({
+        code: "custom",
+        message: `Invalid input: expected ${JSON.stringify(value)}`,
+        input: payload.value,
+      });
+    }
+  });
+}
+
+function convertEnum(enumValues: unknown[]): ZodType {
+  if (enumValues.length === 0) {
+    return z.never();
+  }
+  if (enumValues.length === 1) {
+    return convertConst(enumValues[0]!);
+  }
+  if (enumValues.some((v) => !isJsonPrimitive(v))) {
+    return z.any().check((payload) => {
+      if (!enumValues.some((v) => jsonEquals(payload.value, v))) {
+        payload.issues.push({
+          code: "custom",
+          message: `Invalid option: expected one of ${enumValues.map((v) => JSON.stringify(v)).join(" | ")}`,
+          input: payload.value,
+        });
+      }
+    });
+  }
+  if (enumValues.every((v) => typeof v === "string")) {
+    return z.enum(enumValues as [string, ...string[]]);
+  }
+  const literalSchemas = enumValues.map((v) => z.literal(v as string | number | boolean | null));
+  return z.union([literalSchemas[0]!, literalSchemas[1]!, ...literalSchemas.slice(2)] as [
+    ZodType,
+    ZodType,
+    ...ZodType[],
+  ]);
+}
+
+function applyTypelessAssertions(base: ZodType, schema: JSONSchema.JSONSchema, ctx: ConversionContext): ZodType {
+  const hasStr = hasAnyKey(schema, STRING_ASSERTION_KEYS);
+  const hasNum = hasAnyKey(schema, NUMBER_ASSERTION_KEYS);
+  const hasObj =
+    hasAnyKey(schema, OBJECT_ASSERTION_KEYS) ||
+    (schema.additionalProperties !== undefined && schema.additionalProperties !== true);
+  const hasArr = hasAnyKey(schema, ARRAY_ASSERTION_KEYS) || schema.uniqueItems === true;
+  if (!hasStr && !hasNum && !hasObj && !hasArr) {
+    return base;
+  }
+
+  const siblingBase: JSONSchema.JSONSchema = { ...schema };
+  delete siblingBase.$ref;
+  delete siblingBase.not;
+  delete siblingBase.enum;
+  delete siblingBase.const;
+
+  let result = base;
+  // typeless assertions only constrain values of their own JSON type
+  if (hasStr)
+    result = guardDomain(result, TYPE_CHECKS.string!, convertBaseSchema({ ...siblingBase, type: "string" }, ctx));
+  if (hasNum)
+    result = guardDomain(result, TYPE_CHECKS.number!, convertBaseSchema({ ...siblingBase, type: "number" }, ctx));
+  if (hasObj)
+    result = guardDomain(result, TYPE_CHECKS.object!, convertBaseSchema({ ...siblingBase, type: "object" }, ctx));
+  if (hasArr)
+    result = guardDomain(result, TYPE_CHECKS.array!, convertBaseSchema({ ...siblingBase, type: "array" }, ctx));
+  return result;
+}
+
 function applyRefSiblings(refSchema: ZodType, schema: JSONSchema.JSONSchema, ctx: ConversionContext): ZodType {
   let result = refSchema;
   if (schema.enum !== undefined) {
-    result = guardDomain(result, () => true, convertBaseSchema({ enum: schema.enum }, ctx));
+    result = guardDomain(result, () => true, convertEnum(schema.enum));
   }
   if (schema.const !== undefined) {
-    result = guardDomain(result, () => true, z.literal(schema.const));
+    result = guardDomain(result, () => true, convertConst(schema.const));
   }
   if (schema.type !== undefined) {
     const typed: JSONSchema.JSONSchema = { ...schema };
@@ -536,49 +673,7 @@ function applyRefSiblings(refSchema: ZodType, schema: JSONSchema.JSONSchema, ctx
     delete typed.const;
     return guardDomain(result, () => true, convertBaseSchema(typed, ctx));
   }
-
-  const hasStr = hasAnyKey(schema, STRING_ASSERTION_KEYS);
-  const hasNum = hasAnyKey(schema, NUMBER_ASSERTION_KEYS);
-  const hasObj =
-    hasAnyKey(schema, OBJECT_ASSERTION_KEYS) ||
-    (schema.additionalProperties !== undefined && schema.additionalProperties !== true);
-  const hasArr = hasAnyKey(schema, ARRAY_ASSERTION_KEYS) || schema.uniqueItems === true;
-  if (!hasStr && !hasNum && !hasObj && !hasArr) {
-    return result;
-  }
-
-  const siblingBase: JSONSchema.JSONSchema = { ...schema };
-  delete siblingBase.$ref;
-  delete siblingBase.not;
-  delete siblingBase.enum;
-  delete siblingBase.const;
-
-  // typeless draft 2020-12 assertions only constrain values of their own JSON type
-  if (hasStr) {
-    result = guardDomain(
-      result,
-      (v) => typeof v === "string",
-      convertBaseSchema({ ...siblingBase, type: "string" }, ctx)
-    );
-  }
-  if (hasNum) {
-    result = guardDomain(
-      result,
-      (v) => typeof v === "number",
-      convertBaseSchema({ ...siblingBase, type: "number" }, ctx)
-    );
-  }
-  if (hasObj) {
-    result = guardDomain(
-      result,
-      (v) => typeof v === "object" && v !== null && !Array.isArray(v),
-      convertBaseSchema({ ...siblingBase, type: "object" }, ctx)
-    );
-  }
-  if (hasArr) {
-    result = guardDomain(result, (v) => Array.isArray(v), convertBaseSchema({ ...siblingBase, type: "array" }, ctx));
-  }
-  return result;
+  return applyTypelessAssertions(result, schema, ctx);
 }
 
 function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext): ZodType {
@@ -592,6 +687,9 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
     (!Array.isArray(schema.required) || !schema.required.every((k) => typeof k === "string"))
   ) {
     throw new Error("required must be an array of strings");
+  }
+  if (schema.enum !== undefined && !Array.isArray(schema.enum)) {
+    throw new Error("enum must be an array");
   }
 
   // Handle unsupported features
@@ -620,45 +718,43 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
     return applyRefSiblings(resolveRefSchema(schema.$ref, ctx), schema, ctx);
   }
 
-  // Handle enum
-  if (schema.enum !== undefined) {
-    const enumValues = schema.enum;
-
-    // Special case: OpenAPI 3.0 null representation { type: "string", nullable: true, enum: [null] }
-    if (
-      ctx.version === "openapi-3.0" &&
-      schema.nullable === true &&
-      enumValues.length === 1 &&
-      enumValues[0] === null
-    ) {
+  // Handle enum and const alongside any sibling type or assertion keywords
+  if (schema.enum !== undefined || schema.const !== undefined) {
+    if (isOpenAPI30NullEnum(schema, ctx)) {
       return z.null();
     }
 
-    if (enumValues.length === 0) {
-      return z.never();
+    let candidates: unknown[];
+    let valueSchema: ZodType;
+    if (schema.const !== undefined) {
+      if (schema.enum !== undefined && !schema.enum.some((v) => jsonEquals(schema.const, v))) {
+        if (schema.type !== undefined) {
+          const typed: JSONSchema.JSONSchema = { ...schema };
+          delete typed.enum;
+          delete typed.const;
+          convertBaseSchema(typed, ctx);
+        }
+        return z.never();
+      }
+      candidates = [schema.const];
+      valueSchema = convertConst(schema.const);
+    } else {
+      candidates = schema.enum!;
+      valueSchema = convertEnum(candidates);
     }
-    if (enumValues.length === 1) {
-      return z.literal(enumValues[0]!);
-    }
-    // Check if all values are strings
-    if (enumValues.every((v) => typeof v === "string")) {
-      return z.enum(enumValues as [string, ...string[]]);
-    }
-    // Mixed types - use union of literals
-    const literalSchemas = enumValues.map((v) => z.literal(v));
-    if (literalSchemas.length < 2) {
-      return literalSchemas[0]!;
-    }
-    return z.union([literalSchemas[0]!, literalSchemas[1]!, ...literalSchemas.slice(2)] as [
-      ZodType,
-      ZodType,
-      ...ZodType[],
-    ]);
-  }
 
-  // Handle const
-  if (schema.const !== undefined) {
-    return z.literal(schema.const);
+    const hasExtra = hasAssertionKeywords(schema);
+    if (schema.type !== undefined) {
+      if (!hasExtra && allMatchJsonType(candidates, schema.type)) {
+        return valueSchema;
+      }
+      const sibling: JSONSchema.JSONSchema = { ...schema };
+      delete sibling.enum;
+      delete sibling.const;
+      const siblingSchema = convertBaseSchema(sibling, ctx);
+      return candidates.length === 0 ? z.never() : guardDomain(siblingSchema, () => true, valueSchema);
+    }
+    return hasExtra ? applyTypelessAssertions(valueSchema, schema, ctx) : valueSchema;
   }
 
   // Handle type
@@ -1020,6 +1116,7 @@ function convertSchema(schema: JSONSchema.JSONSchema | boolean, ctx: ConversionC
 
   // Convert base schema first (ignoring composition keywords)
   let baseSchema = convertBaseSchema(schema, ctx);
+  const baseIsNever = baseSchema._zod.def.type === "never";
   // pre-2019-09 drafts ignore every sibling keyword alongside $ref
   if (schema.$ref && ctx.version !== "draft-2020-12") {
     return baseSchema;
@@ -1106,6 +1203,20 @@ function convertSchema(schema: JSONSchema.JSONSchema | boolean, ctx: ConversionC
     }
     for (const key of ["uniqueItems", "minContains", "maxContains"] as const) {
       if (schema[key] !== undefined) extraMeta[key] = schema[key];
+    }
+  }
+  if (schema.$ref === undefined && !baseIsNever && !isOpenAPI30NullEnum(schema, ctx)) {
+    const hasExtra = hasAssertionKeywords(schema);
+    if (schema.const !== undefined) {
+      const carried =
+        !isJsonPrimitive(schema.const) ||
+        (schema.type !== undefined && (hasExtra || !allMatchJsonType([schema.const], schema.type)));
+      if (carried) extraMeta.const = schema.const;
+    } else if (schema.enum !== undefined) {
+      const carried =
+        schema.enum.some((v) => !isJsonPrimitive(v)) ||
+        (schema.type !== undefined && (hasExtra || !allMatchJsonType(schema.enum, schema.type)));
+      if (carried) extraMeta.enum = schema.enum;
     }
   }
 

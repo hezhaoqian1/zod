@@ -1860,3 +1860,170 @@ test("rejects non-string-array required values (#6785)", () => {
   expect(dup.safeParse({}).success).toBe(false);
   expect(dup.parse({ name: "ok" })).toEqual({ name: "ok" });
 });
+
+test("const and enum compare objects and arrays structurally (#6746)", () => {
+  const constObj = fromJSONSchema({ const: { a: 1, b: [2, { c: true }] } });
+  expect(constObj.parse({ b: [2, { c: true }], a: 1 })).toEqual({ b: [2, { c: true }], a: 1 });
+  expect(constObj.safeParse({ a: 1, b: [2, { c: false }] }).success).toBe(false);
+  expect(constObj.safeParse({ a: 1, b: [2, { c: true }], extra: undefined }).success).toBe(false);
+  const nonEnumSpoof = Object.defineProperty({ b: [2, { c: true }], x: 1 }, "a", { value: 1, enumerable: false });
+  expect(constObj.safeParse(nonEnumSpoof).success).toBe(false);
+  const cyclic: any = { a: 1 };
+  cyclic.b = cyclic;
+  expect(constObj.safeParse(cyclic).success).toBe(false);
+  const nullProto = Object.assign(Object.create(null), { a: 1 });
+  expect(fromJSONSchema({ const: { a: 1 } }).safeParse(nullProto).success).toBe(true);
+
+  const emptyConstObj = fromJSONSchema({ const: {} });
+  expect(emptyConstObj.parse({})).toEqual({});
+  expect(emptyConstObj.safeParse(new Date()).success).toBe(false);
+  expect(emptyConstObj.safeParse(new Map()).success).toBe(false);
+  expect(emptyConstObj.safeParse([]).success).toBe(false);
+  expect(emptyConstObj.safeParse(null).success).toBe(false);
+
+  const constArr = fromJSONSchema({ const: [1, [2, [3, null]]] });
+  expect(constArr.parse([1, [2, [3, null]]])).toEqual([1, [2, [3, null]]]);
+  expect(constArr.safeParse(1).success).toBe(false);
+  expect(constArr.safeParse([1, [2, [3]]]).success).toBe(false);
+  expect(constArr.safeParse([1, [2, [3, Number.NaN]]]).success).toBe(false);
+  expect(constArr.safeParse([1, [2, [3, Number.POSITIVE_INFINITY]]]).success).toBe(false);
+
+  const objEnum = fromJSONSchema({ enum: [{ a: 1, nested: { k: [1, 2] } }, { a: null }] });
+  expect(objEnum.parse({ nested: { k: [1, 2] }, a: 1 })).toEqual({ nested: { k: [1, 2] }, a: 1 });
+  expect(objEnum.parse({ a: null })).toEqual({ a: null });
+  expect(objEnum.safeParse({ a: Number.NaN }).success).toBe(false);
+  expect(objEnum.safeParse({ a: 1, nested: { k: [1, Number.NaN] } }).success).toBe(false);
+  expect(fromJSONSchema({ const: null }).safeParse(Number.NaN).success).toBe(false);
+  expect(fromJSONSchema({ const: 0 }).safeParse(Number.NaN).success).toBe(false);
+
+  const mixedEnum = fromJSONSchema({ enum: [{ a: 1 }, [1, 2], "x", null] });
+  expect(mixedEnum.parse({ a: 1 })).toEqual({ a: 1 });
+  expect(mixedEnum.parse([1, 2])).toEqual([1, 2]);
+  expect(mixedEnum.parse("x")).toBe("x");
+  expect(mixedEnum.parse(null)).toBe(null);
+  expect(mixedEnum.safeParse(1).success).toBe(false);
+  expect(mixedEnum.safeParse({ a: 2 }).success).toBe(false);
+
+  const singleObjEnum = fromJSONSchema({ enum: [{ a: 1 }] });
+  expect(singleObjEnum.parse({ a: 1 })).toEqual({ a: 1 });
+  expect(singleObjEnum.safeParse({ a: 2 }).success).toBe(false);
+
+  // required object property and $ref sibling preserve structural equality and requiredness
+  const nested = fromJSONSchema({
+    type: "object",
+    properties: { cfg: { const: { a: 1 } } },
+    required: ["cfg"],
+  });
+  expect(nested.safeParse({}).success).toBe(false);
+  expect(z.compile(nested).validate({})).toBe(false);
+  expect(nested.parse({ cfg: { a: 1 } })).toEqual({ cfg: { a: 1 } });
+
+  const refConst = fromJSONSchema({
+    $defs: { AnyObj: { type: "object" } },
+    $ref: "#/$defs/AnyObj",
+    const: { a: 1 },
+  });
+  expect(refConst.parse({ a: 1 })).toEqual({ a: 1 });
+  expect(refConst.safeParse({ a: 2 }).success).toBe(false);
+
+  // toJSONSchema round-trips structural const and enum in both io directions
+  for (const io of ["output", "input"] as const) {
+    expect(z.toJSONSchema(constArr, { io })).toMatchObject({ const: [1, [2, [3, null]]] });
+    expect(z.toJSONSchema(mixedEnum, { io })).toMatchObject({ enum: [{ a: 1 }, [1, 2], "x", null] });
+  }
+});
+
+test("enum and const enforce sibling type and assertion constraints (#6746)", () => {
+  expect(fromJSONSchema({ type: "string", enum: ["a"], minLength: 2 }).safeParse("a").success).toBe(false);
+  expect(fromJSONSchema({ type: "string", const: "a", minLength: 2 }).safeParse("a").success).toBe(false);
+
+  const numEnum = fromJSONSchema({ type: "number", enum: [1, 5], minimum: 3 });
+  expect(numEnum.safeParse(1).success).toBe(false);
+  expect(numEnum.parse(5)).toBe(5);
+  expect(numEnum.safeParse(4).success).toBe(false);
+
+  const intEnum = fromJSONSchema({ type: "integer", enum: [1, 1.5] });
+  expect(intEnum.parse(1)).toBe(1);
+  expect(intEnum.safeParse(1.5).success).toBe(false);
+
+  const strEnum = fromJSONSchema({ type: "string", enum: ["a", 1] });
+  expect(strEnum.parse("a")).toBe("a");
+  expect(strEnum.safeParse(1).success).toBe(false);
+
+  const multiType = fromJSONSchema({
+    type: ["string", "number"],
+    enum: ["a", "bb", 1, 5, true],
+    minLength: 2,
+    minimum: 3,
+  });
+  expect(multiType.parse("bb")).toBe("bb");
+  expect(multiType.parse(5)).toBe(5);
+  expect(multiType.safeParse("a").success).toBe(false);
+  expect(multiType.safeParse(1).success).toBe(false);
+  expect(multiType.safeParse(true).success).toBe(false);
+
+  const bothMatch = fromJSONSchema({ enum: ["a", "b"], const: "a" });
+  expect(bothMatch.parse("a")).toBe("a");
+  expect(bothMatch.safeParse("b").success).toBe(false);
+  expect(fromJSONSchema({ enum: ["a", "b"], const: "c" }).safeParse("c").success).toBe(false);
+
+  const objConstFail = fromJSONSchema({
+    type: "object",
+    const: { a: 1 },
+    properties: { a: { type: "number", minimum: 5 } },
+  });
+  expect(objConstFail.safeParse({ a: 1 }).success).toBe(false);
+
+  const objStrictEnum = fromJSONSchema({
+    type: "object",
+    enum: [{ a: 1 }, { a: 1, b: 2 }],
+    properties: { a: { type: "number" } },
+    additionalProperties: false,
+  });
+  expect(objStrictEnum.parse({ a: 1 })).toEqual({ a: 1 });
+  expect(objStrictEnum.safeParse({ a: 1, b: 2 }).success).toBe(false);
+
+  const objDefaultConst = fromJSONSchema({
+    type: "object",
+    const: { a: 1 },
+    properties: { a: { type: "number" }, b: { type: "string", default: "x" } },
+  });
+  expect(objDefaultConst.parse({ a: 1 })).toEqual({ a: 1, b: "x" });
+  expect(objDefaultConst.safeParse({ a: 1, b: "x" }).success).toBe(false);
+
+  // typeless assertions alongside enum only constrain their matching JSON type
+  const typelessStr = fromJSONSchema({ enum: [1, "a", "ab"], minLength: 2 });
+  expect(typelessStr.parse(1)).toBe(1);
+  expect(typelessStr.parse("ab")).toBe("ab");
+  expect(typelessStr.safeParse("a").success).toBe(false);
+
+  const typelessObj = fromJSONSchema({ enum: [{ a: 1 }, { a: 1, b: 2 }, "ok"], required: ["b"] });
+  expect(typelessObj.parse("ok")).toBe("ok");
+  expect(typelessObj.parse({ a: 1, b: 2 })).toEqual({ a: 1, b: 2 });
+  expect(typelessObj.safeParse({ a: 1 }).success).toBe(false);
+
+  // OpenAPI 3.0 nullable enum semantics
+  const oaNullable = fromJSONSchema(
+    { type: "string", nullable: true, enum: ["a", null] },
+    { defaultTarget: "openapi-3.0" }
+  );
+  expect(oaNullable.parse("a")).toBe("a");
+  expect(oaNullable.parse(null)).toBe(null);
+  expect(oaNullable.safeParse("b").success).toBe(false);
+
+  const oaNullOnly = fromJSONSchema({ type: "string", nullable: true, enum: [null] }, { defaultTarget: "openapi-3.0" });
+  expect(oaNullOnly.parse(null)).toBe(null);
+  expect(oaNullOnly.safeParse("a").success).toBe(false);
+
+  // plain primitive typed enum keeps fast path without polluting globalRegistry, while guarded enum round-trips
+  const plain = fromJSONSchema({ type: "string", enum: ["a", "b"] });
+  expect(z.globalRegistry.get(plain)).toBeUndefined();
+  expect(z.toJSONSchema(plain)).toMatchObject({ type: "string", enum: ["a", "b"] });
+
+  const guarded = fromJSONSchema({ type: "string", enum: ["a", "bb"], minLength: 2 });
+  expect(z.toJSONSchema(guarded, { io: "output" })).toMatchObject({ type: "string", minLength: 2, enum: ["a", "bb"] });
+  expect(z.toJSONSchema(guarded, { io: "input" })).toMatchObject({ type: "string", minLength: 2 });
+
+  expect(() => fromJSONSchema({ enum: null as any })).toThrow(/enum/);
+  expect(() => fromJSONSchema({ enum: "abc" as any })).toThrow(/enum/);
+});

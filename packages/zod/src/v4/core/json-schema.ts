@@ -94,8 +94,8 @@ export type JSONSchema = {
   minProperties?: number;
   required?: string[];
   dependentRequired?: Record<string, string[]>;
-  enum?: Array<string | number | boolean | null>;
-  const?: string | number | boolean | null;
+  enum?: unknown[];
+  const?: unknown;
 
   // metadata
   id?: string;
