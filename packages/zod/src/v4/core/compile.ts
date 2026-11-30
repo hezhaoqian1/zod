@@ -1550,6 +1550,8 @@ function fastPathAcceptsAbsence(schema: SomeType): boolean {
     case "enum":
       return !!(schema._zod as unknown as { values?: Set<unknown> }).values?.has(undefined);
     case "optional":
+      // non-exact optional accepts undefined regardless of inner, so wrappers without optin still need a presence check
+      return !isExactOptional(schema) || (def.innerType ? fastPathAcceptsAbsence(def.innerType) : true);
     case "nullable":
     case "readonly":
     case "success":

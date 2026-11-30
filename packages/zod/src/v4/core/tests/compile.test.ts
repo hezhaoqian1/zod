@@ -2803,3 +2803,30 @@ test("compiled default preserves factory identity and throwing factories, lazy p
   expect("a" in compile(optTx).parse({})).toBe(false);
   expect("a" in optTx.parse({}, { jitless: true })).toBe(false);
 });
+
+test("compiled object and record reject missing keys when optional sits inside intersection or success (#6767)", () => {
+  const schemas = [
+    z.object({ a: z.success(z.string().optional()) }),
+    z.object({ a: z.intersection(z.string().optional(), z.string().optional()) }),
+    z.object({ a: z.intersection(z.string().optional(), z.any()) }),
+    z.record(z.literal("a"), z.success(z.string().optional())),
+    z.record(z.literal("a"), z.intersection(z.string().optional(), z.string().optional())),
+  ];
+  for (const schema of schemas) {
+    const compiled = compile(schema);
+    expectMatch(schema, {});
+    expectMatch(schema, { a: undefined });
+    expectMatch(schema, { a: "ok" });
+    expect(compiled.validate({})).toBe(false);
+    expect(compiled.validate({ a: undefined })).toBe(true);
+    expect(compiled.safeParse({}).error!.issues).toMatchObject([
+      { code: "invalid_type", expected: "nonoptional", path: ["a"] },
+    ]);
+  }
+
+  // exactOptional still delegates absence acceptance to its inner schema
+  const exactInter = z.object({ a: z.intersection(z.exactOptional(z.string()), z.exactOptional(z.string())) });
+  expectMatch(exactInter, {});
+  expectMatch(exactInter, { a: undefined });
+  expectMatch(exactInter, { a: "ok" });
+});
