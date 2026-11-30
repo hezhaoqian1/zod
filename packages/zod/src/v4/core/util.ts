@@ -836,7 +836,7 @@ export function createTransparentProxy<T extends object>(getter: () => T): T {
 export function stringifyPrimitive(value: any): string {
   if (typeof value === "bigint") return value.toString() + "n";
   if (typeof value === "string") return `"${value}"`;
-  return `${value}`;
+  return String(value);
 }
 
 export function optionalKeys(shape: schemas.$ZodShape): string[] {

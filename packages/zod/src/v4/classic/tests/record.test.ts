@@ -1118,4 +1118,14 @@ test("invalid_key and invalid_element sub-issues finalize lazily across safePars
     .safeParse("a");
   expect((userUnderscore.error!.issues[0] as any)._issues).toEqual(["x"]);
   expect("issues" in userUnderscore.error!.issues[0]).toBe(false);
+
+  // partialRecord with enumerable Symbol keys formats unrecognized_keys without throwing TypeError
+  const sym = Symbol("extra");
+  const symRes = z.partialRecord(z.enum(["a", "b"]), z.string()).safeParse({ a: "ok", [sym]: "bad" });
+  expect(symRes.success).toBe(false);
+  expect(symRes.error!.issues[0]).toMatchObject({
+    code: "unrecognized_keys",
+    keys: [sym],
+    message: "Unrecognized key: Symbol(extra)",
+  });
 });

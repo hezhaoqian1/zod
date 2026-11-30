@@ -351,4 +351,26 @@ test("getEnumValues handles NaN, numeric edge keys, large numeric enums, and ext
   expect(() => custom.exclude([0 as any])).toThrow();
   expect(custom.extract(["0" as any]).options).toEqual(["zero"]);
   expect(z.enum(["__proto__", "a"]).exclude(["__proto__"]).options).toEqual(["a"]);
+
+  // exclude on TS numeric enums removes reverse-mapping entries (including negatives, floats, aliases, and full exclusion)
+  enum Dir {
+    Up = 0,
+    Down = 1,
+    Neg = -1,
+    Half = 0.5,
+  }
+  const notUp = z.enum(Dir).exclude(["Up", "Neg"]);
+  expect(notUp.options).toEqual([Dir.Down, Dir.Half]);
+  expect(notUp.safeParse("Up").success).toBe(false);
+  expect(notUp.safeParse("Neg").success).toBe(false);
+  expect(notUp.safeParse(Dir.Up).success).toBe(false);
+  expect(notUp.safeParse(Dir.Down).success).toBe(true);
+  expect(notUp.safeParse(Dir.Half).success).toBe(true);
+  const emptyDir = z.enum(Dir).exclude(["Up", "Down", "Neg", "Half"]);
+  expect(emptyDir.options).toEqual([]);
+  expect(emptyDir.safeParse("Up").success).toBe(false);
+  const aliased = z.enum({ 0: "B", A: 0, B: 0 } as const);
+  expect(aliased.exclude(["A"]).options).toEqual([0]);
+  expect(aliased.exclude(["B"]).options).toEqual([0]);
+  expect(aliased.exclude(["A", "B"]).options).toEqual([]);
 });

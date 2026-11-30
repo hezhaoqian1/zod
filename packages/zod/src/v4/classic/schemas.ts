@@ -2146,7 +2146,12 @@ export const ZodEnum: core.$constructor<ZodEnum> = /*@__PURE__*/ core.$construct
     const newEntries: Record<string, any> = { ...def.entries };
     for (const value of values) {
       assertEnumKey(def.entries, value);
+      const v = newEntries[value];
       delete newEntries[value];
+      // strip matching TS numeric enum reverse-mapping entry so excluded names do not leak as valid values
+      if (typeof v === "number" && !Number.isNaN(v) && newEntries[v] === value) {
+        delete newEntries[v];
+      }
     }
     return new ZodEnum({
       ...def,
