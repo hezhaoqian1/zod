@@ -5125,7 +5125,7 @@ describe("intersection folding declines", () => {
     expect(rootOut.$defs.__schema0.properties.child.allOf[0]).toEqual({ $ref: "#/$defs/__schema0" });
     expect(rootOut.$defs.__schema0.properties.child.unevaluatedProperties).toBe(false);
 
-    // standalone mixed-union $ref keeps closedness on its closed branch
+    // standalone mixed-union $ref keeps closedness on its closed branch without leaking internal id
     const strictMember = z.strictObject({ a: z.string() }).meta({ id: "StrictMember" });
     const mixedUnion = z.union([strictMember, z.looseObject({ c: z.string() })]).meta({ id: "MixedUnion" });
     const mixedOut = z.toJSONSchema(z.object({ x: mixedUnion.and(z.strictObject({ b: z.string() })), y: mixedUnion }), {
@@ -5133,8 +5133,81 @@ describe("intersection folding declines", () => {
     }) as any;
     expect(mixedOut.properties.y).toEqual({ $ref: "#/$defs/MixedUnion" });
     expect(mixedOut.$defs.MixedUnion.anyOf[0]).toEqual({ $ref: "#/$defs/StrictMember", unevaluatedProperties: false });
-    expect(mixedOut.properties.x.allOf[0].anyOf[0]).toEqual({ $ref: "#/$defs/StrictMember" });
+    const mixedOpenRef = mixedOut.properties.x.allOf[0].$ref as string;
+    expect(mixedOpenRef).toMatch(/^#\/\$defs\/__schema\d+$/);
+    const mixedOpenDef = mixedOut.$defs[mixedOpenRef.slice("#/$defs/".length)];
+    expect(mixedOpenDef.id).toBeUndefined();
+    expect(mixedOpenDef.anyOf[0]).toEqual({ $ref: "#/$defs/StrictMember" });
     expect(mixedOut.properties.x.allOf[1].additionalProperties).toBeUndefined();
+
+    // cyclic partially-closed unions (named, id-less root, mutual cycle, direct union cycle) never create circular JSON graphs
+    const mixedCyclicOut: any = z
+      .union([
+        z.object({
+          a: z.string(),
+          get child() {
+            return z.optional(mixedCyclicOut.and(z.object({ b: z.string() })));
+          },
+        }),
+        z.looseObject({ c: z.string() }),
+      ])
+      .meta({ id: "MixedCyclicOut" });
+    const cycMixedJson = z.toJSONSchema(mixedCyclicOut) as any;
+    expect(cycMixedJson.$defs.MixedCyclicOut.anyOf[0].additionalProperties).toBe(false);
+    const cycMixedOpenRef = cycMixedJson.$defs.MixedCyclicOut.anyOf[0].properties.child.allOf[0].$ref as string;
+    expect(cycMixedJson.$defs[cycMixedOpenRef.slice("#/$defs/".length)].anyOf[0].additionalProperties).toBeUndefined();
+
+    const mixedCyclicRoot: any = z.union([
+      z.strictObject({
+        a: z.string(),
+        get child() {
+          return z.optional(mixedCyclicRoot.and(z.strictObject({ b: z.string() })));
+        },
+      }),
+      z.looseObject({ c: z.string() }),
+    ]);
+    const cycRootJson = z.toJSONSchema(mixedCyclicRoot, { io: "input" }) as any;
+    expect(cycRootJson.anyOf[0].additionalProperties).toBe(false);
+    expect(cycRootJson.anyOf[0].properties.child.allOf[0].$ref).toMatch(/^#\/\$defs\/__schema\d+$/);
+
+    const mutualObjB: any = z.object({
+      b: z.string(),
+      get ac() {
+        return z.optional(mutualMixedA.and(z.object({ c: z.string() })));
+      },
+    });
+    const mutualMixedA: any = z
+      .union([
+        z.object({
+          a: z.string(),
+          get b() {
+            return z.optional(mutualObjB);
+          },
+        }),
+        z.looseObject({ z: z.string() }),
+      ])
+      .meta({ id: "MutualMixedA" });
+    expect(() => z.toJSONSchema(mutualMixedA)).not.toThrow();
+
+    const directMixed: any = z
+      .union([z.lazy(() => directMixed), z.strictObject({ a: z.string() }), z.looseObject({ c: z.string() })])
+      .meta({ id: "DirectMixed" });
+    const directMixedJson = z.toJSONSchema(directMixed.and(z.strictObject({ b: z.string() })), { io: "input" }) as any;
+    const dmRef = directMixedJson.allOf[0].$ref as string;
+    const dmDef = directMixedJson.$defs[dmRef.slice("#/$defs/".length)];
+    expect(dmDef.anyOf[0]).toEqual({ $ref: dmRef });
+    expect(dmDef.anyOf[1].additionalProperties).toBeUndefined();
+
+    // override adding unevaluatedProperties on "#" before promoteRoot still rewrites copy.$ref
+    const rootWithOverride = z.toJSONSchema(strictRoot, {
+      io: "input",
+      override(ctx) {
+        if (Array.isArray((ctx.jsonSchema as any).allOf) && (ctx.jsonSchema as any).allOf[0]?.$ref === "#") {
+          (ctx.jsonSchema as any).allOf[0] = { $ref: "#", unevaluatedProperties: false };
+        }
+      },
+    }) as any;
+    expect(rootWithOverride.$defs.__schema0.properties.child.allOf[0]).toEqual({ $ref: "#/$defs/__schema0" });
 
     // $ref diamond DAG stays linear instead of exponential
     let diamond: z.ZodType = z.object({ leaf: z.string() }).meta({ id: "Diamond0" });
@@ -5315,7 +5388,12 @@ test("toJSONSchema scopes checks around overwrite transforms by io direction (#6
   expect(body(customAfter, "output")).toEqual({ type: "string", minLength: 4 });
 
   // pre-overwrite parent allOf, $ref, and unrepresentable divisor must not leak into io: "output"
-  expect(body(z.string().startsWith("FOO").endsWith("BAR").toLowerCase(), "output")).toEqual({ type: "string" });
+  const startsEndsLower = z.string().startsWith("FOO").endsWith("BAR").toLowerCase();
+  expect(body(startsEndsLower, "output")).toEqual({ type: "string" });
+  expect(body(startsEndsLower, "input")).toEqual({
+    type: "string",
+    allOf: [{ pattern: "^FOO.*" }, { pattern: ".*BAR$" }],
+  });
   expect(
     body(
       z
@@ -5336,16 +5414,13 @@ test("toJSONSchema scopes checks around overwrite transforms by io direction (#6
       "output"
     )
   ).toEqual({ type: "string" });
-  expect(
-    body(
-      z
-        .number()
-        .multipleOf(2)
-        .multipleOf(3)
-        .overwrite((x) => x + 1),
-      "output"
-    )
-  ).toEqual({ type: "number" });
+  const multiDivOverwrite = z
+    .number()
+    .multipleOf(2)
+    .multipleOf(3)
+    .overwrite((x) => x + 1);
+  expect(body(multiDivOverwrite, "output")).toEqual({ type: "number" });
+  expect(body(multiDivOverwrite, "input")).toEqual({ type: "number", multipleOf: 2, allOf: [{ multipleOf: 3 }] });
   expect(
     body(
       z
@@ -5383,4 +5458,8 @@ test("toJSONSchema scopes checks around overwrite transforms by io direction (#6
     z.number()
   );
   expect(body(looseKeyOverwrite, "output")).toEqual({ type: "object" });
+  expect(body(looseKeyOverwrite, "input")).toEqual({
+    type: "object",
+    patternProperties: { "^LABEL:": { type: "number" } },
+  });
 });

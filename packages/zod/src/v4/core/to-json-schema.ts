@@ -619,7 +619,9 @@ function openDeclinedIntersections(ctx: ToJSONSchemaContext, root: Seen, decline
     }
   }
   const supportsUnevaluated = ctx.target === "draft-2020-12" || ctx.target === "draft-2019-09";
+  const defsSegment = ctx.target === "draft-2020-12" ? "$defs" : "definitions";
   const openedDefs = new Set<Seen>();
+  const partialOpenDefs = new Map<Seen, string>();
   const intersectionRefs = new Set<JSONSchema.BaseSchema>();
   const seenClassify = new Set<object>();
   const classifyCache = new Map<object, number>();
@@ -627,17 +629,29 @@ function openDeclinedIntersections(ctx: ToJSONSchemaContext, root: Seen, decline
   const openCache = new Map<object, JSONSchema._JSONSchema>();
   let classifyCycle = false;
   let openCycle = false;
+  let usedIds: Set<string> | undefined;
+
+  const allocDefId = () => {
+    if (!usedIds) {
+      usedIds = new Set();
+      for (const s of ctx.seen.values()) if (s.defId) usedIds.add(s.defId);
+    }
+    let defId = `__schema${ctx.counter++}`;
+    while (usedIds.has(defId)) defId = `__schema${ctx.counter++}`;
+    usedIds.add(defId);
+    return defId;
+  };
+  const makeDefRef = (defId: string) =>
+    ctx.external
+      ? `${(ctx.external.uri ?? ((id: string) => id))("__shared")}#/${defsSegment}/${defId}`
+      : `#/${defsSegment}/${defId}`;
 
   // promote an id-less cyclic root into $defs so standalone root stays closed via $ref + unevaluatedProperties
   const promoteRoot = () => {
     if (root.defId || ctx.external || !supportsUnevaluated) return;
-    const used = new Set<string>();
-    for (const s of ctx.seen.values()) if (s.defId) used.add(s.defId);
-    let defId = `__schema${ctx.counter++}`;
-    while (used.has(defId)) defId = `__schema${ctx.counter++}`;
+    const defId = allocDefId();
     root.defId = defId;
-    const defsSegment = ctx.target === "draft-2020-12" ? "$defs" : "definitions";
-    const newRef = `#/${defsSegment}/${defId}`;
+    const newRef = makeDefRef(defId);
     byRef.delete("#");
     byRef.set(newRef, root);
     const rewrite = (obj: JSONSchema.BaseSchema | undefined) => {
@@ -751,7 +765,10 @@ function openDeclinedIntersections(ctx: ToJSONSchemaContext, root: Seen, decline
         } else {
           const bits = classify(target.def);
           if (bits === 3) {
-            if (target === root && !target.defId) promoteRoot();
+            if (target === root && !target.defId) {
+              promoteRoot();
+              if (copy && copy.$ref === "#" && typeof root.schema.$ref === "string") copy.$ref = root.schema.$ref;
+            }
             openedDefs.add(target);
             classifyCache.delete(target.def);
             const opened = openMember(target.def) as JSONSchema.BaseSchema;
@@ -761,20 +778,19 @@ function openDeclinedIntersections(ctx: ToJSONSchemaContext, root: Seen, decline
             }
             intersectionRefs.add(clone());
           } else if (bits > 0) {
-            // partially-closed def (e.g. mixed union): inline an opened copy so standalone uses stay closed
-            const inlined = openMember(target.def) as JSONSchema.BaseSchema;
-            const merged: JSONSchema.BaseSchema = { ...inlined };
-            for (const k of Reflect.ownKeys(node)) {
-              if (
-                k !== "$ref" &&
-                k !== "additionalProperties" &&
-                k !== "unevaluatedProperties" &&
-                Object.prototype.propertyIsEnumerable.call(node, k)
-              ) {
-                assignProp(merged, k, (node as any)[k]);
-              }
+            // partially-closed def (e.g. mixed union): extract an open $defs variant so cycles stay acyclic and standalone uses stay closed
+            let openRef = partialOpenDefs.get(target);
+            if (!openRef) {
+              const defId = allocDefId();
+              openRef = makeDefRef(defId);
+              partialOpenDefs.set(target, openRef);
+              const openDef: JSONSchema.BaseSchema = {};
+              ctx.seen.set(openDef as any, { schema: { $ref: openRef }, def: openDef, defId, count: 1, ref: null });
+              const opened = openMember(target.def) as JSONSchema.BaseSchema;
+              assignProps(openDef, opened);
+              if (target.defId && openDef.id === target.defId) delete openDef.id;
             }
-            copy = merged;
+            clone().$ref = openRef;
           }
         }
       }
