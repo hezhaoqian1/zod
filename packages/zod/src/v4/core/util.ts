@@ -773,18 +773,16 @@ export type Normalize<T> = T extends undefined
       >
     : never;
 
-export function normalizeParams<T>(_params: T): Normalize<T> {
-  const params: any = _params;
-
+export function normalizeParams<T>(params: T): Normalize<T> {
   if (!params) return {} as any;
   if (typeof params === "string") return { error: () => params } as any;
-  if (params.message !== undefined) {
-    if (params.error !== undefined) throw new Error("Cannot specify both `message` and `error` params");
-    params.error = params.message;
+  if ((params as any).message !== undefined) {
+    if ((params as any).error !== undefined) throw new Error("Cannot specify both `message` and `error` params");
+    (params as any).error = (params as any).message;
   }
-  delete params.message;
-  if (typeof params.error === "string") return { ...params, error: () => params.error } as any;
-  return params;
+  delete (params as any).message;
+  if (typeof (params as any).error === "string") return { ...params, error: () => (params as any).error } as any;
+  return params as any;
 }
 
 export function createTransparentProxy<T extends object>(getter: () => T): T {
@@ -1011,7 +1009,7 @@ export type Constructor<T, Def extends any[] = any[]> = new (...args: Def) => T;
 export function aborted(x: schemas.ParsePayload, startIndex = 0): boolean {
   if (x.aborted === true) return true;
   for (let i = startIndex; i < x.issues.length; i++) {
-    if (x.issues[i]?.continue !== true) {
+    if (x.issues[i]!.continue !== true) {
       return true;
     }
   }
@@ -1022,7 +1020,7 @@ export function aborted(x: schemas.ParsePayload, startIndex = 0): boolean {
 export function explicitlyAborted(x: schemas.ParsePayload, startIndex = 0): boolean {
   if (x.aborted === true) return true;
   for (let i = startIndex; i < x.issues.length; i++) {
-    if (x.issues[i]?.continue === false) {
+    if (x.issues[i]!.continue === false) {
       return true;
     }
   }
@@ -1112,9 +1110,9 @@ export function finalizeIssue(
 
   // Decreasing specificity, first map to return a message wins. `inst` is whatever raised the issue, so a check's own map outranks the owning schema's.
   const schemaError = iss.schema !== inst ? iss.schema?._zod.def?.error : undefined;
-  const message = iss.message
-    ? iss.message
-    : (unwrapMessage(inst?._zod.def?.error?.(iss as never)) ??
+  const message =
+    iss.message ||
+    (unwrapMessage(inst?._zod.def?.error?.(iss as never)) ??
       unwrapMessage(schemaError?.(iss as never)) ??
       unwrapMessage(ctx?.error?.(iss as never)) ??
       unwrapMessage(config.customError?.(iss)) ??

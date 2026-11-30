@@ -19,8 +19,8 @@ export type $Parse = <T extends schemas.$ZodType>(
   _params?: $ParseParams
 ) => core.output<T>;
 
-export const _parse: (_Err: $ZodErrorClass) => $Parse = (_Err) => {
-  const fn: $Parse = (schema, value, _ctx, _params) => {
+export const _parse: (_Err: $ZodErrorClass) => $Parse = (_Err) =>
+  function fn(schema, value, _ctx, _params) {
     const ctx: schemas.ParseContextInternal = _ctx ? { ..._ctx, async: false } : { async: false };
     const result = schema._zod.run({ value, issues: [] }, ctx);
     if (result instanceof Promise) {
@@ -33,8 +33,6 @@ export const _parse: (_Err: $ZodErrorClass) => $Parse = (_Err) => {
     }
     return result.value as core.output<typeof schema>;
   };
-  return fn;
-};
 
 export const parse: $Parse = /* @__PURE__*/ _parse(errors.$ZodRealError);
 
@@ -45,8 +43,8 @@ export type $ParseAsync = <T extends schemas.$ZodType>(
   _params?: $ParseParams
 ) => Promise<core.output<T>>;
 
-export const _parseAsync: (_Err: $ZodErrorClass) => $ParseAsync = (_Err) => {
-  const fn: $ParseAsync = async (schema, value, _ctx, params) => {
+export const _parseAsync: (_Err: $ZodErrorClass) => $ParseAsync = (_Err) =>
+  async function fn(schema, value, _ctx, params) {
     const ctx: schemas.ParseContextInternal = _ctx ? { ..._ctx, async: true } : { async: true };
     let result = schema._zod.run({ value, issues: [] }, ctx);
     if (result instanceof Promise) result = await result;
@@ -57,8 +55,6 @@ export const _parseAsync: (_Err: $ZodErrorClass) => $ParseAsync = (_Err) => {
     }
     return result.value as core.output<typeof schema>;
   };
-  return fn;
-};
 
 export const parseAsync: $ParseAsync = /* @__PURE__*/ _parseAsync(errors.$ZodRealError);
 

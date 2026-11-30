@@ -67,9 +67,8 @@ export /*@__NO_SIDE_EFFECTS__*/ function $constructor<T extends ZodTrait, D = T[
   }
   Internals.prototype = zodProto;
 
-  const protoMembers = proto;
   // One trait's members land on every prototype whose chain composes it, so the answer is per prototype rather than per trait.
-  const initialized = protoMembers && new WeakSet<object>();
+  const initialized = proto && new WeakSet<object>();
 
   function init(inst: T, def: D) {
     if (!inst._zod) {
@@ -97,16 +96,16 @@ export /*@__NO_SIDE_EFFECTS__*/ function $constructor<T extends ZodTrait, D = T[
       const target = up ?? own;
       if (!initialized.has(target)) {
         initialized.add(target);
-        installMembers(target, protoMembers!);
+        installMembers(target, proto!);
       }
     }
 
     // support prototype modifications; for-in avoids the array allocation of Object.keys on the (usually empty) prototype
-    const proto = _.prototype;
-    for (const k in proto) {
-      if (!Object.prototype.hasOwnProperty.call(proto, k)) continue;
+    const p = _.prototype;
+    for (const k in p) {
+      if (!Object.prototype.hasOwnProperty.call(p, k)) continue;
       if (!(k in inst)) {
-        (inst as any)[k] = proto[k].bind(inst);
+        (inst as any)[k] = p[k].bind(inst);
       }
     }
   }

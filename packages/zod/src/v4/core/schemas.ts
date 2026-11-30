@@ -321,23 +321,30 @@ export const $ZodType: core.$constructor<$ZodType> = /*@__PURE__*/ core.$constru
 const toStandardResult = (r: ParsePayload, ctx: ParseContextInternal) =>
   r.issues.length ? { issues: util.finalizeIssues(r.issues, ctx) } : { value: r.value };
 
-async function validateAsync(inst: $ZodType, value: unknown, _ctx?: ParseContextInternal) {
-  const ctx: ParseContextInternal = _ctx ? { ..._ctx, async: true } : { async: true };
-  return toStandardResult((await inst._zod.run({ value, issues: [] }, ctx)) as ParsePayload, ctx);
-}
-
 export function standardProps(inst: $ZodType): StandardSchemaV1.Props<any, any> {
   return {
     validate: (value: unknown, options?: StandardSchemaV1.Options) => {
-      const _ctx = options?.libraryOptions as ParseContextInternal | undefined;
-      const ctx: ParseContextInternal = _ctx ? { ..._ctx, async: false } : { async: false };
+      let opt: ParseContextInternal | undefined;
       try {
+        const o = options?.libraryOptions;
+        // only forward public ParseContext fields so untyped libraryOptions cannot smuggle internal flags
+        if (o) opt = { error: o.error as any, reportInput: o.reportInput as any, jitless: o.jitless as any };
+        const ctx: ParseContextInternal = opt ? { ...opt, async: false } : { async: false };
         const r = inst._zod.run({ value, issues: [] }, ctx);
         if (!(r instanceof Promise)) return toStandardResult(r, ctx);
         r.catch(() => {});
-      } catch (_) {}
-      // async function so a synchronously throwing check rejects instead of escaping validate
-      return validateAsync(inst, value, _ctx);
+      } catch (err) {
+        // reject non-async throws directly so checks and error maps never re-run
+        if (!(err instanceof core.$ZodAsyncError)) {
+          return (async () => {
+            throw err;
+          })();
+        }
+      }
+      return (async () => {
+        const ctx: ParseContextInternal = opt ? { ...opt, async: true } : { async: true };
+        return toStandardResult((await inst._zod.run({ value, issues: [] }, ctx)) as ParsePayload, ctx);
+      })();
     },
     vendor: "zod",
     version: 1 as const,

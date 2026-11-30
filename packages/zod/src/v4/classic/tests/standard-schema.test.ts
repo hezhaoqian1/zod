@@ -234,17 +234,117 @@ test("~standard.validate forwards options.libraryOptions (#6775)", async () => {
     input: 3,
   });
 
-  // throwing error map rejects instead of escaping validate synchronously
-  const throwingRes = adultSchema["~standard"].validate(
-    { age: 3 },
-    {
-      libraryOptions: {
-        error: () => {
-          throw new Error("map-boom");
-        },
+  // throwing error map rejects instead of escaping validate synchronously, without re-executing schema or error map
+  let baseRefineCalls = 0;
+  z.string()
+    .refine(() => {
+      baseRefineCalls++;
+      return false;
+    })
+    .safeParse("hi");
+  let refineCalls = 0;
+  let throwErrCalls = 0;
+  const sideEffectSchema = z.string().refine(() => {
+    refineCalls++;
+    return false;
+  });
+  const throwingRes = sideEffectSchema["~standard"].validate("hi", {
+    libraryOptions: {
+      error: () => {
+        throwErrCalls++;
+        throw new Error("map-boom");
       },
-    }
-  );
+    },
+  });
   expect(throwingRes).toBeInstanceOf(Promise);
   await expect(throwingRes as Promise<unknown>).rejects.toThrow("map-boom");
+  expect(refineCalls).toBe(baseRefineCalls);
+  expect(throwErrCalls).toBe(1);
+
+  // transient first-call throw must reject instead of silently recovering on a second pass
+  let transientCalls = 0;
+  const transientRes = z.number()["~standard"].validate("bad", {
+    libraryOptions: {
+      error: () => {
+        if (++transientCalls === 1) throw new Error("first-boom");
+        return "recovered";
+      },
+    },
+  });
+  await expect(transientRes as Promise<unknown>).rejects.toThrow("first-boom");
+  expect(transientCalls).toBe(1);
+
+  // throwing sync check before async check runs once
+  let preAsyncCalls = 0;
+  const syncBeforeAsync = z
+    .string()
+    .refine(() => {
+      preAsyncCalls++;
+      throw new Error("sync-before-async");
+    })
+    .refine(async () => true);
+  await expect(
+    syncBeforeAsync["~standard"].validate("hi", { libraryOptions: { error: () => "e" } }) as Promise<unknown>
+  ).rejects.toThrow("sync-before-async");
+  expect(preAsyncCalls).toBe(1);
+
+  // throwing option getters reject instead of throwing synchronously, and async paths read getters once
+  const optGetterRes = z.string()["~standard"].validate("a", {
+    get libraryOptions(): Record<string, unknown> {
+      throw new Error("opt-getter-boom");
+    },
+  });
+  expect(optGetterRes).toBeInstanceOf(Promise);
+  await expect(optGetterRes as Promise<unknown>).rejects.toThrow("opt-getter-boom");
+
+  const libGetterRes = z.string()["~standard"].validate("a", {
+    libraryOptions: {
+      get error() {
+        throw new Error("lib-getter-boom");
+      },
+    },
+  });
+  expect(libGetterRes).toBeInstanceOf(Promise);
+  await expect(libGetterRes as Promise<unknown>).rejects.toThrow("lib-getter-boom");
+
+  let getterReads = 0;
+  await asyncSchema["~standard"].validate("abc", {
+    libraryOptions: {
+      get error() {
+        getterReads++;
+        return () => "once";
+      },
+    },
+  });
+  expect(getterReads).toBe(1);
+
+  // internal ParseContextInternal flags cannot be smuggled through untyped libraryOptions
+  const skipRes = z
+    .string()
+    .min(10)
+    ["~standard"].validate("a", { libraryOptions: { skipChecks: true } }) as {
+    issues?: unknown[];
+  };
+  expect(skipRes.issues?.length).toBeGreaterThan(0);
+
+  const codec = z.codec(z.string(), z.number(), {
+    decode: (s) => Number(s),
+    encode: (n) => String(n),
+  });
+  const codecRes = codec["~standard"].validate(42, { libraryOptions: { direction: "backward" } }) as {
+    issues?: unknown[];
+  };
+  expect(codecRes.issues?.length).toBeGreaterThan(0);
+
+  const tfRes = z
+    .string()
+    .transform((s) => s.length)
+    ["~standard"].validate(42, { libraryOptions: { direction: "backward" } }) as { issues?: unknown[] };
+  expect(tfRes).not.toBeInstanceOf(Promise);
+  expect(tfRes.issues?.length).toBeGreaterThan(0);
+
+  const multiRes = z
+    .object({ a: z.string(), b: z.number() })
+    ["~standard"].validate({ a: 1, b: "x" }, { libraryOptions: { abortEarly: true } }) as { issues?: unknown[] };
+  expect(multiRes.issues?.length).toBe(2);
 });
