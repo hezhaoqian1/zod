@@ -1808,3 +1808,55 @@ test("draft 2020-12 enforces assertion keywords alongside $ref (#6742)", () => {
   expect(strictTyped.safeParse({ k: { BAD: 1 } }).success).toBe(false);
   expect(strictTyped.parse({ s: { a: "ok" }, k: { ok: 1 } })).toEqual({ s: { a: "ok" }, k: { ok: 1 } });
 });
+
+test("rejects non-string-array required values (#6785)", () => {
+  for (const bad of [
+    null,
+    false,
+    true,
+    0,
+    123,
+    "",
+    "name",
+    { a: true },
+    [123],
+    [null],
+    ["name", 1],
+    [{}],
+    [undefined],
+  ]) {
+    expect(() =>
+      fromJSONSchema({ type: "object", properties: { name: { type: "string" } }, required: bad as any })
+    ).toThrow(/required/);
+  }
+
+  expect(() => fromJSONSchema({ required: null as any })).toThrow(/required/);
+  expect(() => fromJSONSchema({ type: ["object", "null"], required: null as any })).toThrow(/required/);
+  expect(() =>
+    fromJSONSchema({ type: "object", properties: { child: { type: "object", required: null as any } } })
+  ).toThrow(/required/);
+  expect(() => fromJSONSchema({ $defs: { A: { type: "object" } }, $ref: "#/$defs/A", required: null as any })).toThrow(
+    /required/
+  );
+
+  // pre-2019-09 drafts ignore siblings alongside $ref
+  const draft7Ref = fromJSONSchema({
+    $schema: "http://json-schema.org/draft-07/schema#",
+    definitions: { A: { type: "object", properties: { a: { type: "string" } } } },
+    $ref: "#/definitions/A",
+    required: null as any,
+  });
+  expect(draft7Ref.parse({})).toEqual({});
+
+  // omitted, undefined, empty, and deduplicated string arrays remain valid
+  expect(fromJSONSchema({ type: "object", properties: { name: { type: "string" } } }).parse({})).toEqual({});
+  expect(
+    fromJSONSchema({ type: "object", properties: { name: { type: "string" } }, required: undefined as any }).parse({})
+  ).toEqual({});
+  expect(fromJSONSchema({ type: "object", properties: { name: { type: "string" } }, required: [] }).parse({})).toEqual(
+    {}
+  );
+  const dup = fromJSONSchema({ type: "object", properties: { name: { type: "string" } }, required: ["name", "name"] });
+  expect(dup.safeParse({}).success).toBe(false);
+  expect(dup.parse({ name: "ok" })).toEqual({ name: "ok" });
+});

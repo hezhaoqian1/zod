@@ -587,6 +587,13 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
     return resolveRefSchema(schema.$ref, ctx);
   }
 
+  if (
+    schema.required !== undefined &&
+    (!Array.isArray(schema.required) || !schema.required.every((k) => typeof k === "string"))
+  ) {
+    throw new Error("required must be an array of strings");
+  }
+
   // Handle unsupported features
   if (schema.not !== undefined) {
     // Special case: { not: {} } represents never
@@ -804,7 +811,7 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
     case "object": {
       const shape: Record<string, ZodType> = {};
       const properties = schema.properties || {};
-      const requiredSet = new Set(schema.required || []);
+      const requiredSet = new Set(schema.required);
 
       const additionalSchema =
         typeof schema.additionalProperties === "object"
