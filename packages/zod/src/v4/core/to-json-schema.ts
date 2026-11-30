@@ -105,6 +105,7 @@ export interface Seen {
   /** Cycle path */
   cycle?: (string | number)[] | undefined;
   isParent?: boolean | undefined;
+  isOverride?: boolean | undefined;
   /** Schema to inherit JSON Schema properties from (set by processor for wrappers) */
   ref?: schemas.$ZodType | null;
   /** Maps the flattened `ref` schema to what this schema inherits in its place */
@@ -248,6 +249,7 @@ export function processSchema<T extends schemas.$ZodType>(
   const overrideSchema = schema._zod.toJSONSchema?.();
   if (overrideSchema) {
     result.schema = overrideSchema as any;
+    result.isOverride = true;
   } else {
     const params = {
       ..._params,
@@ -582,10 +584,10 @@ export function finalize<T extends schemas.$ZodType>(
 
   // flatten refs - inherit properties from parent schemas
   const flattenRef = (zodSchema: schemas.$ZodType) => {
-    const seen = ctx.seen.get(zodSchema)!;
+    const seen = ctx.seen.get(zodSchema);
 
-    // already processed
-    if (seen.ref === null) return;
+    // already processed or skipped by a custom toJSONSchema override
+    if (!seen || seen.ref === null) return;
 
     const schema = seen.def ?? seen.schema;
     const _cached = { ...schema };
@@ -635,8 +637,8 @@ export function finalize<T extends schemas.$ZodType>(
     }
 
     // If parent was extracted (has $ref), propagate $ref to this schema. This handles cases like: readonly().meta({id}).describe() where processor sets ref to innerType but parent should be referenced
-    const parent = zodSchema._zod.parent;
-    if (parent && parent !== ref) {
+    const parent = seen.isOverride ? undefined : zodSchema._zod.parent;
+    if (parent && parent !== ref && ctx.seen.has(parent)) {
       // Ensure parent is processed first so its def has inherited properties
       flattenRef(parent);
       const parentSeen = ctx.seen.get(parent);

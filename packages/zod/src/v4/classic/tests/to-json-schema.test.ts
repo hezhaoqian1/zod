@@ -4190,6 +4190,43 @@ test("custom toJSONSchema", () => {
       "type": "string",
     }
   `);
+
+  // refined schema with _zod.toJSONSchema override does not crash on unprocessed parent
+  const refined = z.string().min(1);
+  refined._zod.toJSONSchema = () => ({ type: "string", title: "x" });
+  expect(z.toJSONSchema(refined)).toEqual({
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    type: "string",
+    title: "x",
+  });
+
+  // overridden refined child does not inherit sibling parent's $ref and still runs ctx.override
+  const reg = z.registry<z.core.GlobalMeta>();
+  const base = z.string().register(reg, { id: "BaseStr" });
+  const child = base.min(1);
+  child._zod.toJSONSchema = () => ({ type: "number", title: "custom" });
+  let overrideRan = false;
+  const combined = z.toJSONSchema(z.object({ a: base, b: child }), {
+    metadata: reg,
+    override: ({ zodSchema, jsonSchema }) => {
+      if (zodSchema === child) {
+        overrideRan = true;
+        jsonSchema.description = "touched";
+      }
+    },
+  });
+  expect(overrideRan).toBe(true);
+  expect((combined.properties as any).a).toEqual({ $ref: "#/$defs/BaseStr" });
+  expect((combined.properties as any).b).toEqual({ type: "number", title: "custom", description: "touched" });
+
+  // refinement built on top of an overridden refined parent does not crash
+  const overriddenParent = z.string().min(1);
+  overriddenParent._zod.toJSONSchema = () => ({ type: "string", title: "p" });
+  expect(z.toJSONSchema(overriddenParent.refine((s) => s.length < 5))).toEqual({
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    type: "string",
+    minLength: 1,
+  });
 });
 
 test("cycle detection - root", () => {
