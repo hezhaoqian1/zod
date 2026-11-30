@@ -31,11 +31,20 @@ function _ensureDefaultMemoizer(): void {
 ///////////////////////////////////////////
 
 export type ZodStandardSchemaWithJSON<T> = StandardSchemaWithJSONProps<core.input<T>, core.output<T>>;
-// short-circuit core.$replace when GlobalMeta only has primitive named fields while keeping declaration-merged $output/$input/object fields routed through $replace
+// short-circuit core.$replace when GlobalMeta only has primitive named fields and an unnarrowed string index
 type _GlobalMetaOwn = { [K in keyof core.GlobalMeta as string extends K ? never : K]: core.GlobalMeta[K] };
-type _ZodGlobalMeta<S extends core.$ZodType> = [_GlobalMetaOwn[keyof _GlobalMetaOwn]] extends [
-  string | number | boolean | bigint | null | undefined,
-]
+type _GlobalMetaFast = unknown extends core.GlobalMeta[string]
+  ? 0 extends 1 & core.GlobalMeta[string]
+    ? false
+    : 0 extends 1 & _GlobalMetaOwn[keyof _GlobalMetaOwn]
+      ? false
+      : [_GlobalMetaOwn[keyof _GlobalMetaOwn]] extends [string | number | boolean | bigint | null | undefined]
+        ? core.GlobalMeta extends (...args: any[]) => any
+          ? false
+          : true
+        : false
+  : false;
+type _ZodGlobalMeta<S extends core.$ZodType> = _GlobalMetaFast extends true
   ? core.GlobalMeta
   : core.$replace<core.GlobalMeta, S>;
 export interface ZodType<
@@ -112,7 +121,7 @@ export interface ZodType<
   refine<Ch extends (arg: core.output<this>) => unknown | Promise<unknown>>(
     check: Ch,
     params?: string | core.$ZodCustomParams
-  ): Ch extends (arg: any) => arg is infer R ? this & ZodType<R, unknown> : this;
+  ): Ch extends (arg: any) => arg is infer R ? this & ZodType<R, core.input<this>> : this;
   superRefine(
     refinement: (arg: core.output<this>, ctx: core.$RefinementCtx<core.output<this>>) => void | Promise<void>,
     params?: core.$ZodSuperRefineParams

@@ -12,9 +12,9 @@ export type Params<
 > = [IssueTypes] extends [never]
   ? Exclude<keyof T["_zod"]["def"], OmitKeys> extends never
     ? never
-    : util.Identity<{ [K in Exclude<keyof T["_zod"]["def"], OmitKeys>]?: T["_zod"]["def"][K] }>
+    : util.Identity<{ [K in keyof T["_zod"]["def"] as K extends OmitKeys ? never : K]?: T["_zod"]["def"][K] }>
   : util.Flatten<
-      { [K in Exclude<keyof T["_zod"]["def"], OmitKeys>]?: T["_zod"]["def"][K] } & {
+      { [K in keyof T["_zod"]["def"] as K extends OmitKeys ? never : K]?: T["_zod"]["def"][K] } & {
         error?: string | errors.$ZodErrorMap<IssueTypes> | undefined;
         /** @deprecated This parameter is deprecated. Use `error` instead. */
         message?: string | undefined; // supported in Zod 3

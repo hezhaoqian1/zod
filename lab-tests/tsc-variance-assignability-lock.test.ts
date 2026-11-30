@@ -961,24 +961,56 @@ function _checkInternalsAugmentationAndRecursiveGetters(): void {
 function _genericRefineGuard<O, I, R extends O>(s: z.ZodType<O, I>, g: (x: O) => x is R): z.ZodType<R, I> {
   return s.refine(g);
 }
+function _genericRefineZodType<T extends z.ZodType, R extends z.output<T>>(
+  s: T,
+  g: (x: z.output<T>) => x is R
+): z.ZodType<R, z.input<T>> {
+  return s.refine(g);
+}
+function _genericRefineCoreType<T extends z.ZodType, R extends z.output<T>>(
+  s: T,
+  g: (x: z.output<T>) => x is R
+): z.core.$ZodType<R, z.input<T>> {
+  return s.refine(g);
+}
 
 const _codecNarrowed = _flatCod.refine((n): n is 1 | 2 => n === 1 || n === 2);
 const _txNarrowed = z
   .string()
   .transform((s) => s.length)
   .refine((n): n is 0 | 1 => n === 0 || n === 1);
+const _brandInNarrowed = z
+  .string()
+  .brand<"B", "in">()
+  .refine((x): x is "a" => x === "a");
 
-function _checkRefineUnknownInputLocks(): void {
+interface _CustomReadonlyDef extends z.core.$ZodTypeDef {
+  type: "custom";
+  readonly roField: string;
+  mutField: number;
+}
+interface _CustomReadonlySchema extends z.core.$ZodType {
+  _zod: z.core.$ZodTypeInternals<string, string> & { def: _CustomReadonlyDef; isst: never };
+}
+type _CustomReadonlyParams = z.core.Params<_CustomReadonlySchema, z.core.$ZodIssueCustom, "type">;
+type _CustomReadonlyNoIssueParams = z.core.Params<_CustomReadonlySchema, never, "type">;
+
+function _checkRefineUnknownInputLocks(roP: _CustomReadonlyParams, roNoIssue: _CustomReadonlyNoIssueParams): void {
   const _a: z.ZodType<1 | 2, string> = _codecNarrowed;
   const _b: z.ZodType<0 | 1, string> = _txNarrowed;
   const _c: z.core.$ZodType<1 | 2, string> = _codecNarrowed;
+  const _d: z.ZodType<"a", string & z.core.$brand<"B">> = _brandInNarrowed;
   // @ts-expect-error narrowed codec must preserve string input, not widen to number or unknown
   const _bad1: z.ZodType<1 | 2, number> = _codecNarrowed;
   // @ts-expect-error narrowed transform must preserve string input
   const _bad2: z.ZodType<0 | 1, number> = _txNarrowed;
+  // @ts-expect-error homomorphic core.Params preserves readonly modifier on custom def fields
+  roP.roField = "x";
+  // @ts-expect-error homomorphic core.Params preserves readonly modifier on IssueTypes=never branch
+  roNoIssue.roField = "x";
   const _enc: string = _codecNarrowed.encode(1);
   const _dec: 1 | 2 = _codecNarrowed.decode("1");
-  void [_a, _b, _c, _bad1, _bad2, _enc, _dec, _genericRefineGuard];
+  void [_a, _b, _c, _d, _bad1, _bad2, _enc, _dec, _genericRefineGuard, _genericRefineZodType, _genericRefineCoreType];
 }
 
 type _RefineAndParamsLocks = [
@@ -988,6 +1020,13 @@ type _RefineAndParamsLocks = [
   Expect<Equal<(typeof _codecNarrowed)["_output"], 1 | 2>>,
   Expect<Equal<typeof _codecNarrowed extends z.ZodType<infer O, infer I> ? [O, I] : never, [1 | 2, string]>>,
   Expect<Equal<typeof _codecNarrowed extends z.core.$ZodType<infer O, infer I> ? [O, I] : never, [1 | 2, string]>>,
+  Expect<Equal<(typeof _brandInNarrowed)["_input"], string & z.core.$brand<"B">>>,
+  Expect<
+    Equal<
+      typeof _brandInNarrowed extends z.ZodType<infer O, infer I> ? [O, I] : never,
+      ["a", string & z.core.$brand<"B">]
+    >
+  >,
   Expect<Equal<z.input<typeof _txNarrowed>, string>>,
   Expect<Equal<z.output<typeof _txNarrowed>, 0 | 1>>,
   Expect<Equal<z.core.$ZodAnyParams, never>>,
