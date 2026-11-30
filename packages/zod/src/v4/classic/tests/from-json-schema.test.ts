@@ -1880,6 +1880,21 @@ test("const and enum compare objects and arrays structurally (#6746)", () => {
   expect(emptyConstObj.safeParse(new Map()).success).toBe(false);
   expect(emptyConstObj.safeParse([]).success).toBe(false);
   expect(emptyConstObj.safeParse(null).success).toBe(false);
+  // non-plain instances with own constructor property must not spoof plain objects
+  const dateWithCtor = Object.assign(new Date(), { constructor: "x" });
+  expect(fromJSONSchema({ const: { constructor: "x" } }).safeParse(dateWithCtor).success).toBe(false);
+  const dateUndefCtor = Object.defineProperty(new Date(), "constructor", { value: undefined, enumerable: false });
+  expect(emptyConstObj.safeParse(dateUndefCtor).success).toBe(false);
+  class BoxedCtor {}
+  expect(
+    fromJSONSchema({ const: { constructor: 1 } }).safeParse(Object.assign(new BoxedCtor(), { constructor: 1 })).success
+  ).toBe(false);
+
+  // mutating carried metadata in registry does not mutate runtime validator closure
+  const isolated = fromJSONSchema({ const: { a: 1 } });
+  (z.globalRegistry.get(isolated) as any).const.a = 999;
+  expect(isolated.safeParse({ a: 1 }).success).toBe(true);
+  expect(isolated.safeParse({ a: 999 }).success).toBe(false);
 
   const constArr = fromJSONSchema({ const: [1, [2, [3, null]]] });
   expect(constArr.parse([1, [2, [3, null]]])).toEqual([1, [2, [3, null]]]);
@@ -2014,6 +2029,40 @@ test("enum and const enforce sibling type and assertion constraints (#6746)", ()
   const oaNullOnly = fromJSONSchema({ type: "string", nullable: true, enum: [null] }, { defaultTarget: "openapi-3.0" });
   expect(oaNullOnly.parse(null)).toBe(null);
   expect(oaNullOnly.safeParse("a").success).toBe(false);
+
+  // OpenAPI 3.0 nullable with guarded/structural enum or const preserves nullability across toJSONSchema round-trips
+  const oaGuardedEnum = fromJSONSchema(
+    { type: "string", nullable: true, enum: ["a", "bb"], minLength: 2 },
+    { defaultTarget: "openapi-3.0" }
+  );
+  expect(fromJSONSchema(z.toJSONSchema(oaGuardedEnum)).safeParse(null).success).toBe(true);
+  expect(fromJSONSchema(z.toJSONSchema(oaGuardedEnum)).safeParse("bb").success).toBe(true);
+  expect(fromJSONSchema(z.toJSONSchema(oaGuardedEnum)).safeParse("a").success).toBe(false);
+  expect(z.toJSONSchema(oaGuardedEnum, { target: "openapi-3.0" })).toMatchObject({
+    nullable: true,
+    type: "string",
+    minLength: 2,
+    enum: ["a", "bb", null],
+  });
+
+  const oaConstObj = fromJSONSchema(
+    { type: "object", nullable: true, const: { a: 1 } },
+    { defaultTarget: "openapi-3.0" }
+  );
+  for (const io of ["output", "input"] as const) {
+    const rt = z.toJSONSchema(oaConstObj, { io });
+    expect(fromJSONSchema(rt).safeParse(null).success).toBe(true);
+    expect(fromJSONSchema(rt).safeParse({ a: 1 }).success).toBe(true);
+    expect(fromJSONSchema(rt).safeParse({ a: 2 }).success).toBe(false);
+  }
+
+  // contradictory enum + const still validates typeless sibling subschemas
+  expect(() => fromJSONSchema({ enum: ["a", "b"], const: "c", properties: { x: { type: "bogus" as any } } })).toThrow(
+    /Unsupported type/
+  );
+  expect(() => fromJSONSchema({ enum: ["a", "b"], const: "c", items: { type: "bogus" as any } })).toThrow(
+    /Unsupported type/
+  );
 
   // plain primitive typed enum keeps fast path without polluting globalRegistry, while guarded enum round-trips
   const plain = fromJSONSchema({ type: "string", enum: ["a", "b"] });

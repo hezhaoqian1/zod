@@ -544,7 +544,9 @@ function jsonEquals(a: unknown, b: unknown): boolean {
     }
     return true;
   }
-  if (Array.isArray(a) || !isPlainObject(a)) return false;
+  if (Array.isArray(a)) return false;
+  const proto = Object.getPrototypeOf(a);
+  if (proto !== null && Object.getPrototypeOf(proto) !== null) return false;
   const keysB = Object.keys(b);
   const keysA = Object.keys(a);
   if (keysA.length !== keysB.length) return false;
@@ -733,6 +735,8 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
           delete typed.enum;
           delete typed.const;
           convertBaseSchema(typed, ctx);
+        } else if (hasAssertionKeywords(schema)) {
+          applyTypelessAssertions(z.never(), schema, ctx);
         }
         return z.never();
       }
@@ -1150,8 +1154,33 @@ function convertSchema(schema: JSONSchema.JSONSchema | boolean, ctx: ConversionC
     }
   }
 
+  let carriedMeta: { const?: unknown; enum?: unknown[] } | undefined;
+  if (schema.$ref === undefined && !baseIsNever && !isOpenAPI30NullEnum(schema, ctx)) {
+    const hasExtra = hasAssertionKeywords(schema);
+    if (schema.const !== undefined) {
+      if (
+        !isJsonPrimitive(schema.const) ||
+        (schema.type !== undefined && (hasExtra || !allMatchJsonType([schema.const], schema.type)))
+      ) {
+        carriedMeta = { const: JSON.parse(JSON.stringify(schema.const)) };
+      }
+    } else if (schema.enum !== undefined) {
+      if (
+        schema.enum.some((v) => !isJsonPrimitive(v)) ||
+        (schema.type !== undefined && (hasExtra || !allMatchJsonType(schema.enum, schema.type)))
+      ) {
+        carriedMeta = { enum: JSON.parse(JSON.stringify(schema.enum)) };
+      }
+    }
+  }
+
   // Handle nullable (OpenAPI 3.0)
   if (schema.nullable === true && ctx.version === "openapi-3.0") {
+    // attach carried const/enum before nullable so nullableProcessor and openapiNullable keep null valid
+    if (carriedMeta) {
+      ctx.registry.add(baseSchema, carriedMeta);
+      carriedMeta = undefined;
+    }
     baseSchema = z.nullable(baseSchema);
   }
 
@@ -1205,19 +1234,8 @@ function convertSchema(schema: JSONSchema.JSONSchema | boolean, ctx: ConversionC
       if (schema[key] !== undefined) extraMeta[key] = schema[key];
     }
   }
-  if (schema.$ref === undefined && !baseIsNever && !isOpenAPI30NullEnum(schema, ctx)) {
-    const hasExtra = hasAssertionKeywords(schema);
-    if (schema.const !== undefined) {
-      const carried =
-        !isJsonPrimitive(schema.const) ||
-        (schema.type !== undefined && (hasExtra || !allMatchJsonType([schema.const], schema.type)));
-      if (carried) extraMeta.const = schema.const;
-    } else if (schema.enum !== undefined) {
-      const carried =
-        schema.enum.some((v) => !isJsonPrimitive(v)) ||
-        (schema.type !== undefined && (hasExtra || !allMatchJsonType(schema.enum, schema.type)));
-      if (carried) extraMeta.enum = schema.enum;
-    }
+  if (carriedMeta) {
+    Object.assign(extraMeta, carriedMeta);
   }
 
   for (const key of Object.keys(schema)) {
