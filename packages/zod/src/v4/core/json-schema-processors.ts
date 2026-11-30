@@ -729,6 +729,9 @@ export const recordProcessor: Processor<schemas.$ZodRecord> = (schema, ctx, _jso
     for (const pattern of patterns) {
       assignProp(json.patternProperties, exactPattern(pattern).source, valueSchema);
     }
+  } else if (def.mode === "loose" && aggregateChecks(keyType).patterns?.size) {
+    // key pattern was dropped across an overwrite; stay open rather than constraining passthrough keys
+    return;
   } else {
     // Default behavior: use propertyNames + additionalProperties
     if (ctx.target === "draft-07" || ctx.target === "draft-2020-12") {

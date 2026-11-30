@@ -4953,7 +4953,7 @@ describe("intersection folding declines", () => {
     expect(result.allOf[2]).toBeNull();
   });
 
-  test("unfolded allOf opens closed members and closes with unevaluatedProperties (#6777)", () => {
+  test("unfolded allOf opens closed members and closes with unevaluatedProperties (#6777)", async () => {
     const A = z.object({ a: z.string() });
     const B = z.object({ b: z.string() });
 
@@ -4971,7 +4971,7 @@ describe("intersection folding declines", () => {
     expect((z.toJSONSchema(titled, { target: "draft-2019-09" }) as any).unevaluatedProperties).toBe(false);
     for (const target of ["draft-07", "draft-04", "openapi-3.0"] as const) {
       const legacy = z.toJSONSchema(titled, { target }) as any;
-      if (target === "openapi-3.0") validateOpenAPI30Schema(legacy);
+      if (target === "openapi-3.0") await validateOpenAPI30Schema(legacy);
       expect(legacy.unevaluatedProperties).toBeUndefined();
       expect(legacy.allOf[0].additionalProperties).toBeUndefined();
       expect(legacy.allOf[1].additionalProperties).toBeUndefined();
@@ -5075,6 +5075,75 @@ describe("intersection folding declines", () => {
     expect(strictTitled.unevaluatedProperties).toBe(false);
     expect(strictTitled.allOf[0].additionalProperties).toBeUndefined();
     expect(strictTitled.allOf[1].additionalProperties).toBeUndefined();
+
+    // folded outer intersection opens synthesized nested property and catchall allOfs
+    const innerTitled = z.object({ x: z.string() }).meta({ title: "InnerA" });
+    const innerRef = z.object({ x: z.string() }).meta({ id: "InnerRef" });
+    const foldedNestedTitled = z.toJSONSchema(
+      z.object({ nested: innerTitled }).and(z.object({ nested: z.object({ y: z.string() }) }))
+    ) as any;
+    expect(foldedNestedTitled.properties.nested.unevaluatedProperties).toBe(false);
+    expect(foldedNestedTitled.properties.nested.allOf[0].additionalProperties).toBeUndefined();
+    expect(foldedNestedTitled.properties.nested.allOf[1].additionalProperties).toBeUndefined();
+
+    const foldedNestedRef = z.toJSONSchema(
+      z.object({ nested: innerRef }).and(z.object({ nested: z.object({ y: z.string() }) }))
+    ) as any;
+    expect(foldedNestedRef.properties.nested.unevaluatedProperties).toBe(false);
+    expect(foldedNestedRef.$defs.InnerRef.additionalProperties).toBeUndefined();
+    expect(foldedNestedRef.properties.nested.allOf[1].additionalProperties).toBeUndefined();
+
+    const foldedCatchall = z.toJSONSchema(
+      z
+        .object({ a: z.string() })
+        .catchall(innerTitled)
+        .and(z.object({ b: z.string() }).catchall(z.object({ y: z.string() })))
+    ) as any;
+    expect(foldedCatchall.additionalProperties.unevaluatedProperties).toBe(false);
+    expect(foldedCatchall.additionalProperties.allOf[0].additionalProperties).toBeUndefined();
+    expect(foldedCatchall.additionalProperties.allOf[1].additionalProperties).toBeUndefined();
+
+    // external registry top-level documents keep their own closedness
+    const extReg = z.registry<{ id: string }>();
+    const extA = z.strictObject({ a: z.string() });
+    extReg.add(extA, { id: "SA" });
+    extReg.add(extA.and(z.strictObject({ b: z.string() })), { id: "SAB" });
+    const extOut = z.toJSONSchema(extReg, { io: "input", uri: (id) => `https://ex.com/${id}.json` }) as any;
+    expect(extOut.schemas.SA.additionalProperties).toBe(false);
+
+    // id-less cyclic root promotes to $defs on draft-2020-12 so root stays closed while child intersection is satisfiable
+    const strictRoot: any = z.strictObject({
+      a: z.string(),
+      get child() {
+        return strictRoot.and(z.strictObject({ b: z.string() }));
+      },
+    });
+    const rootOut = z.toJSONSchema(strictRoot, { io: "input" }) as any;
+    expect(rootOut.$ref).toBe("#/$defs/__schema0");
+    expect(rootOut.unevaluatedProperties).toBe(false);
+    expect(rootOut.$defs.__schema0.additionalProperties).toBeUndefined();
+    expect(rootOut.$defs.__schema0.properties.child.allOf[0]).toEqual({ $ref: "#/$defs/__schema0" });
+    expect(rootOut.$defs.__schema0.properties.child.unevaluatedProperties).toBe(false);
+
+    // standalone mixed-union $ref keeps closedness on its closed branch
+    const strictMember = z.strictObject({ a: z.string() }).meta({ id: "StrictMember" });
+    const mixedUnion = z.union([strictMember, z.looseObject({ c: z.string() })]).meta({ id: "MixedUnion" });
+    const mixedOut = z.toJSONSchema(z.object({ x: mixedUnion.and(z.strictObject({ b: z.string() })), y: mixedUnion }), {
+      io: "input",
+    }) as any;
+    expect(mixedOut.properties.y).toEqual({ $ref: "#/$defs/MixedUnion" });
+    expect(mixedOut.$defs.MixedUnion.anyOf[0]).toEqual({ $ref: "#/$defs/StrictMember", unevaluatedProperties: false });
+    expect(mixedOut.properties.x.allOf[0].anyOf[0]).toEqual({ $ref: "#/$defs/StrictMember" });
+    expect(mixedOut.properties.x.allOf[1].additionalProperties).toBeUndefined();
+
+    // $ref diamond DAG stays linear instead of exponential
+    let diamond: z.ZodType = z.object({ leaf: z.string() }).meta({ id: "Diamond0" });
+    for (let i = 1; i <= 20; i++) diamond = z.union([diamond, diamond]).meta({ id: `Diamond${i}` });
+    const t0 = performance.now();
+    const diamondOut = z.toJSONSchema(diamond.and(z.object({ top: z.string() }))) as any;
+    expect(performance.now() - t0).toBeLessThan(200);
+    expect(diamondOut.unevaluatedProperties).toBe(false);
+    expect(diamondOut.$defs.Diamond0.additionalProperties).toBeUndefined();
   });
 });
 
@@ -5244,4 +5313,74 @@ test("toJSONSchema scopes checks around overwrite transforms by io direction (#6
     .check(customMin as any);
   expect(body(customAfter, "input")).toEqual({ type: "string", minLength: 2 });
   expect(body(customAfter, "output")).toEqual({ type: "string", minLength: 4 });
+
+  // pre-overwrite parent allOf, $ref, and unrepresentable divisor must not leak into io: "output"
+  expect(body(z.string().startsWith("FOO").endsWith("BAR").toLowerCase(), "output")).toEqual({ type: "string" });
+  expect(
+    body(
+      z
+        .string()
+        .regex(/^A/)
+        .regex(/B$/)
+        .trim()
+        .regex(/^[a-z]+$/),
+      "output"
+    )
+  ).toEqual({ type: "string", pattern: "^[a-z]+$" });
+  expect(
+    body(
+      z
+        .email()
+        .regex(/@ACME\.COM$/)
+        .toLowerCase(),
+      "output"
+    )
+  ).toEqual({ type: "string" });
+  expect(
+    body(
+      z
+        .number()
+        .multipleOf(2)
+        .multipleOf(3)
+        .overwrite((x) => x + 1),
+      "output"
+    )
+  ).toEqual({ type: "number" });
+  expect(
+    body(
+      z
+        .number()
+        .multipleOf(0)
+        .overwrite((x) => x),
+      "output"
+    )
+  ).toEqual({ type: "number" });
+
+  const preTrim = z.string().min(5).meta({ id: "PreTrim" });
+  expect(body(preTrim.trim(), "output")).toEqual({ type: "string" });
+  expect(body(preTrim.trim(), "input")).toEqual({
+    $ref: "#/$defs/PreTrim",
+    $defs: { PreTrim: { type: "string", minLength: 5 } },
+  });
+  const sharedPreTrim = body(z.object({ raw: preTrim, trimmed: preTrim.trim() }), "output") as any;
+  expect(sharedPreTrim.properties.raw).toEqual({ $ref: "#/$defs/PreTrim" });
+  expect(sharedPreTrim.properties.trimmed).toEqual({ type: "string" });
+
+  // post-overwrite id is still inherited by refinements after the overwrite
+  const postTrim = z.string().min(5).trim().meta({ id: "PostTrim" });
+  expect(body(postTrim.max(10), "output")).toEqual({
+    $ref: "#/$defs/PostTrim",
+    maxLength: 10,
+    $defs: { PostTrim: { type: "string" } },
+  });
+
+  // looseRecord whose regex key loses its pattern across overwrite stays open for passthrough keys
+  const looseKeyOverwrite = z.looseRecord(
+    z
+      .string()
+      .regex(/^LABEL:/)
+      .toLowerCase(),
+    z.number()
+  );
+  expect(body(looseKeyOverwrite, "output")).toEqual({ type: "object" });
 });

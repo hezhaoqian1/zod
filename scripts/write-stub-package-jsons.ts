@@ -94,7 +94,7 @@ function writeLazyCjsLocales(zodPackageRoot: string) {
   for (const raw of readFileSync(srcIndex, "utf8").split(/\r?\n/)) {
     const line = raw.trim();
     if (!line || line.startsWith("//")) continue;
-    const m = /^export\s*\{\s*default\s+as\s+([A-Za-z_$][\w$]*)\s*\}\s*from\s*"(\.\/[^"]+)\.js";$/.exec(line);
+    const m = /^export\s*\{\s*default\s+as\s+([A-Za-z_$][\w$]*)\s*\}\s*from\s*"(\.\/[A-Za-z0-9_.-]+)\.js";$/.exec(line);
     if (!m) throw new Error(`Unsupported export in ${srcIndex}: ${line}`);
     entries.push([m[1]!, m[2]!]);
   }
