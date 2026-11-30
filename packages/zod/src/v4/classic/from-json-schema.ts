@@ -779,9 +779,8 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
     return z.union(typeSchemas as [ZodType, ZodType, ...ZodType[]]);
   }
 
-  if (!type) {
-    // No type specified - empty schema (any)
-    return z.any();
+  if (type === undefined) {
+    return applyTypelessAssertions(z.any(), schema, ctx);
   }
 
   let zodSchema: ZodType;
@@ -1126,7 +1125,12 @@ function convertSchema(schema: JSONSchema.JSONSchema | boolean, ctx: ConversionC
     return baseSchema;
   }
   let hasConstraint = Boolean(
-    schema.type || schema.enum !== undefined || schema.const !== undefined || schema.$ref || schema.not !== undefined
+    schema.type !== undefined ||
+      schema.enum !== undefined ||
+      schema.const !== undefined ||
+      schema.$ref ||
+      schema.not !== undefined ||
+      hasAssertionKeywords(schema)
   );
   const combine = (next: ZodType) => {
     baseSchema = hasConstraint ? z.intersection(baseSchema, next) : next;

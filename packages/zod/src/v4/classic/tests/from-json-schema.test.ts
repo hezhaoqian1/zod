@@ -2076,3 +2076,116 @@ test("enum and const enforce sibling type and assertion constraints (#6746)", ()
   expect(() => fromJSONSchema({ enum: null as any })).toThrow(/enum/);
   expect(() => fromJSONSchema({ enum: "abc" as any })).toThrow(/enum/);
 });
+
+test("enforces typeless assertion keywords by JSON value domain (#6634)", () => {
+  const minLen = fromJSONSchema({ minLength: 2 });
+  expect(minLen.safeParse("a").success).toBe(false);
+  expect(minLen.parse("ab")).toBe("ab");
+  expect(minLen.parse(42)).toBe(42);
+  expect(minLen.parse(null)).toBe(null);
+
+  const fmtEmail = fromJSONSchema({ format: "email" });
+  expect(fmtEmail.safeParse("bad").success).toBe(false);
+  expect(fmtEmail.parse("a@b.com")).toBe("a@b.com");
+  expect(fmtEmail.parse(42)).toBe(42);
+
+  const numGuard = fromJSONSchema({ minimum: 10, multipleOf: 5 });
+  expect(numGuard.safeParse(5).success).toBe(false);
+  expect(numGuard.safeParse(12).success).toBe(false);
+  expect(numGuard.parse(15)).toBe(15);
+  expect(numGuard.parse("5")).toBe("5");
+
+  const objGuard = fromJSONSchema({ properties: { a: { type: "number" } }, required: ["a"] });
+  expect(objGuard.safeParse({}).success).toBe(false);
+  expect(objGuard.safeParse({ a: "bad" }).success).toBe(false);
+  expect(objGuard.parse({ a: 1 })).toEqual({ a: 1 });
+  expect(objGuard.parse(42)).toBe(42);
+
+  const closedObj = fromJSONSchema({ additionalProperties: false });
+  expect(closedObj.safeParse({ a: 1 }).success).toBe(false);
+  expect(closedObj.parse({})).toEqual({});
+  expect(closedObj.parse("ok")).toBe("ok");
+
+  const arrGuard = fromJSONSchema({ items: { type: "string" }, minItems: 1, uniqueItems: true });
+  expect(arrGuard.safeParse([]).success).toBe(false);
+  expect(arrGuard.safeParse([1]).success).toBe(false);
+  expect(arrGuard.safeParse(["a", "a"]).success).toBe(false);
+  expect(arrGuard.parse(["a", "b"])).toEqual(["a", "b"]);
+  expect(arrGuard.parse("hi")).toBe("hi");
+
+  // multi-domain typeless schema constrains each matching JSON type independently
+  const multi = fromJSONSchema({ minLength: 3, minimum: 10, required: ["a"], minItems: 2 });
+  expect(multi.safeParse("ab").success).toBe(false);
+  expect(multi.parse("abc")).toBe("abc");
+  expect(multi.safeParse(5).success).toBe(false);
+  expect(multi.parse(10)).toBe(10);
+  expect(multi.safeParse({}).success).toBe(false);
+  expect(multi.parse({ a: 1 })).toEqual({ a: 1 });
+  expect(multi.safeParse([1]).success).toBe(false);
+  expect(multi.parse([1, 2])).toEqual([1, 2]);
+  expect(multi.parse(true)).toBe(true);
+
+  // allOf and anyOf composing with typeless constraints keep both sides
+  const allOfReq = fromJSONSchema({
+    allOf: [{ type: "object", properties: { a: { type: "string" }, b: { type: "number" } } }, { required: ["a"] }],
+  });
+  expect(allOfReq.safeParse({}).success).toBe(false);
+  expect(allOfReq.safeParse(42).success).toBe(false);
+  expect(allOfReq.parse({ a: "ok", b: 1 })).toEqual({ a: "ok", b: 1 });
+
+  const basePropsAllOf = fromJSONSchema({
+    properties: { a: { type: "string" } },
+    allOf: [{ required: ["a"] }],
+  });
+  expect(basePropsAllOf.safeParse({}).success).toBe(false);
+  expect(basePropsAllOf.safeParse({ a: 123 }).success).toBe(false);
+  expect(basePropsAllOf.parse({ a: "ok" })).toEqual({ a: "ok" });
+  expect(basePropsAllOf.parse(42)).toBe(42);
+
+  const anyOfTypeless = fromJSONSchema({
+    minLength: 2,
+    anyOf: [{ type: "string" }, { type: "number" }],
+  });
+  expect(anyOfTypeless.safeParse("a").success).toBe(false);
+  expect(anyOfTypeless.safeParse(true).success).toBe(false);
+  expect(anyOfTypeless.parse("ab")).toBe("ab");
+  expect(anyOfTypeless.parse(42)).toBe(42);
+
+  // boolean subschemas and __proto__ required keys under typeless guards
+  const noKeys = fromJSONSchema({ propertyNames: false });
+  expect(noKeys.safeParse({ a: 1 }).success).toBe(false);
+  expect(noKeys.parse({})).toEqual({});
+  expect(noKeys.parse("ok")).toBe("ok");
+
+  const emptyArrOnly = fromJSONSchema({ items: false });
+  expect(emptyArrOnly.safeParse([1]).success).toBe(false);
+  expect(emptyArrOnly.parse([])).toEqual([]);
+  expect(emptyArrOnly.parse("ok")).toBe("ok");
+
+  const protoReq = fromJSONSchema({ required: ["__proto__"] });
+  expect(protoReq.safeParse({}).success).toBe(false);
+  expect(protoReq.safeParse(JSON.parse('{"__proto__":1}')).success).toBe(true);
+  expect(protoReq.parse(42)).toBe(42);
+
+  // $ref to typeless $defs entry and required property optin parity (runtime + z.compile)
+  const refTypeless = fromJSONSchema({
+    $defs: { NonEmpty: { minLength: 2 } },
+    type: "object",
+    properties: { x: { $ref: "#/$defs/NonEmpty" }, y: { minLength: 2 } },
+    required: ["x", "y"],
+  });
+  expect(refTypeless.safeParse({}).success).toBe(false);
+  expect(z.compile(refTypeless).validate({})).toBe(false);
+  expect(refTypeless.safeParse({ x: "a", y: "ok" }).success).toBe(false);
+  expect(refTypeless.parse({ x: 1, y: 2 })).toEqual({ x: 1, y: 2 });
+
+  // works across draft-07, rejects empty string type, and keeps {} as plain z.any()
+  const draft7 = fromJSONSchema({ $schema: "http://json-schema.org/draft-07/schema#", minLength: 2 });
+  expect(draft7.safeParse("a").success).toBe(false);
+  expect(draft7.parse("ab")).toBe("ab");
+  expect(() => fromJSONSchema({ type: "" as any })).toThrow(/Unsupported type/);
+  expect(fromJSONSchema({})._zod.def.type).toBe("any");
+  for (const io of ["output", "input"] as const) {
+    expect(z.toJSONSchema(minLen, { io })).toBeDefined();
+  }
+});
