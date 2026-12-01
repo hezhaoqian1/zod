@@ -66,3 +66,51 @@ test("emoji rejects a backtracking payload in linear time", () => {
   // The linear pattern matches in well under a millisecond, so this budget leaves three orders of magnitude of headroom for CPU contention while still catching the exponential regression.
   expect(best).toBeLessThan(500);
 });
+
+test("emoji rejects long non-emoji and component-only payloads without lookahead overhead (#6711)", () => {
+  const schema = z.emoji();
+  const chained = z.string().emoji();
+  const cloned = schema.describe("icon");
+  const compiled = z.compile(schema);
+  const longNonEmoji = "Ā".repeat(200_000);
+  const longComponentOnly = "\u200D".repeat(200_000);
+
+  for (const s of [schema, chained, cloned, compiled]) {
+    expect(s.safeParse(longNonEmoji).success).toBe(false);
+    expect(s.safeParse(longComponentOnly).success).toBe(false);
+    expect(s.safeParse("1️⃣").success).toBe(true);
+    expect(s.safeParse("🇺🇸").success).toBe(true);
+    expect(s.safeParse("👨‍👩‍👧‍👦").success).toBe(true);
+    expect(s.safeParse("🏴󠁧󠁢󠁥󠁮󠁧󠁿").success).toBe(true);
+    expect(s.safeParse("123").success).toBe(false);
+    expect(s.safeParse("").success).toBe(false);
+  }
+
+  const fail = schema.safeParse("123");
+  expect(fail.success).toBe(false);
+  if (!fail.success) {
+    expect(fail.error.issues[0]).toMatchObject({
+      origin: "string",
+      code: "invalid_format",
+      format: "emoji",
+      pattern: regexes.emoji().toString(),
+    });
+  }
+
+  // warm up then verify O(1) rejection on 200k non-emoji chars (avoids Safari O(n^2) lookahead freeze)
+  let best = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < 3; i++) {
+    const t0 = performance.now();
+    schema.safeParse(longNonEmoji);
+    best = Math.min(best, performance.now() - t0);
+  }
+  expect(best).toBeLessThan(10);
+
+  // custom pattern override on $ZodEmoji still runs its own pattern in runtime and compile
+  const custom = new z.core.$ZodEmoji({ type: "string", format: "emoji", check: "string_format", pattern: /^OK$/ });
+  expect(z.safeParse(custom, "OK").success).toBe(true);
+  expect(z.safeParse(custom, "😀").success).toBe(false);
+  const compiledCustom = z.compile(custom);
+  expect(z.safeParse(compiledCustom, "OK").success).toBe(true);
+  expect(z.safeParse(compiledCustom, "😀").success).toBe(false);
+});

@@ -4,10 +4,12 @@ import { Doc } from "./doc.js";
 import { isBackEdge, isRecursiveSchema } from "./memoizer.js";
 import * as regexes from "./regexes.js";
 import {
+  isDefaultEmojiPattern,
   isValidBase64,
   isValidBase64URL,
   isValidCIDRv6,
   isValidCreditCard,
+  isValidEmoji,
   isValidIBAN,
   isValidIPv6,
   isValidJWT,
@@ -1003,6 +1005,11 @@ function generateStringFormatCheck(
   }
   if (fmt === "iban") {
     const validator = addConstant(ctx, isValidIBAN);
+    doc.write(`if (!${validator}(${accessor})) return INVALID;`);
+    return accessor;
+  }
+  if (fmt === "emoji" && isDefaultEmojiPattern(def.pattern)) {
+    const validator = addConstant(ctx, isValidEmoji);
     doc.write(`if (!${validator}(${accessor})) return INVALID;`);
     return accessor;
   }

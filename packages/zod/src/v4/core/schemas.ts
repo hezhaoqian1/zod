@@ -663,6 +663,21 @@ export const $ZodURL: core.$constructor<$ZodURL> = /*@__PURE__*/ core.$construct
 
 //////////////////////////////   ZodEmoji   //////////////////////////////
 
+// split lookahead into two linear regexes to avoid Safari/JSC O(n^2) freeze (#6711)
+const emojiChars = /^[\p{Extended_Pictographic}\p{Emoji_Component}]+$/u;
+const emojiAnchor = /[\p{Extended_Pictographic}\p{Regional_Indicator}]|\u20E3/u;
+export function isValidEmoji(data: string): boolean {
+  return emojiChars.test(data) && emojiAnchor.test(data);
+}
+
+let defaultEmojiSource: string | undefined;
+/** @internal */
+export function isDefaultEmojiPattern(pattern: RegExp | undefined): boolean {
+  if (!pattern) return true;
+  if (!defaultEmojiSource) defaultEmojiSource = regexes.emoji().source;
+  return pattern.flags === "u" && pattern.source === defaultEmojiSource;
+}
+
 export interface $ZodEmojiDef extends $ZodStringFormatDef<"emoji"> {}
 export interface $ZodEmojiInternals extends $ZodStringFormatInternals<"emoji"> {}
 
@@ -673,8 +688,23 @@ export interface $ZodEmoji extends $ZodType {
 export const $ZodEmoji: core.$constructor<$ZodEmoji> = /*@__PURE__*/ core.$constructor(
   "$ZodEmoji",
   (inst, def): void => {
-    def.pattern ??= regexes.emoji();
+    const isDefault = isDefaultEmojiPattern(def.pattern);
+    if (!def.pattern) def.pattern = regexes.emoji();
     $ZodStringFormat.init(inst, def);
+    if (isDefault) {
+      inst._zod.check = (payload) => {
+        if (isValidEmoji(payload.value)) return;
+        payload.issues.push({
+          origin: "string",
+          code: "invalid_format",
+          format: "emoji",
+          input: payload.value,
+          pattern: def.pattern!.toString(),
+          inst,
+          continue: !def.abort,
+        });
+      };
+    }
   }
 );
 
