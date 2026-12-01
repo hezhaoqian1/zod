@@ -121,7 +121,7 @@ export /*@__NO_SIDE_EFFECTS__*/ function $constructor<T extends ZodTrait, D = T[
     const zod = inst._zod;
     if (!zod.run && zod.parse) zod.run = zod.parse;
     if (zod.deferred) {
-      for (const fn of zod.deferred) fn();
+      for (const fn of zod.deferred) fn(inst);
       // Released: initializers run once, and the list would otherwise be retained for the schema's lifetime.
       zod.deferred = undefined;
     }

@@ -657,3 +657,61 @@ test("Object.prototype descriptor keys do not break schema construction, cloning
     expect(snap.jsKeys).not.toContain("~standard");
   }
 });
+
+test("memoizer probe unwraps non-recursive containers and re-checks lazy non-recursive schemas before latching", () => {
+  const plain = z.object({ a: z.string() });
+  const probeFn = plain._zod.parse;
+  expect(plain._zod.parse({ value: { a: "ok" }, issues: [] }, { async: false })).toEqual({
+    value: { a: "ok" },
+    issues: [],
+  });
+  expect(plain._zod.parse).not.toBe(probeFn);
+
+  // unresolved lazy returns ASSUMED on first parse, resolves on that parse, and must unwrap on the second parse
+  const lazyNonRec = z.object({ x: z.lazy(() => z.string()) });
+  const lazyProbe = lazyNonRec._zod.parse;
+  expect(lazyNonRec._zod.parse({ value: { x: "a" }, issues: [] }, { async: false })).toEqual({
+    value: { x: "a" },
+    issues: [],
+  });
+  const memoWrap = lazyNonRec._zod.parse;
+  expect(memoWrap).not.toBe(lazyProbe);
+  expect(lazyNonRec._zod.parse({ value: { x: "b" }, issues: [] }, { async: false })).toEqual({
+    value: { x: "b" },
+    issues: [],
+  });
+  expect(lazyNonRec._zod.parse).not.toBe(memoWrap);
+
+  // recursive containers stay memoized and transform guard still rejects cycles closing through a transform
+  type Node = { next?: Node | undefined };
+  const Node: z.ZodType<Node> = z.object({ next: z.lazy(() => Node).optional() });
+  const cyc: Node = {};
+  cyc.next = cyc;
+  const parsed = Node.parse(cyc);
+  expect(parsed.next).toBe(parsed);
+
+  const Bad: z.ZodType<any> = z.object({
+    next: z
+      .lazy(() => Bad)
+      .transform((v) => v)
+      .optional(),
+  });
+  expect(() => Bad.parse(cyc)).toThrow(core.$ZodCyclicError);
+
+  // deferred callbacks receive the constructed instance while remaining compatible with 0-arg callbacks
+  let seenInst: unknown;
+  let zeroArgRan = false;
+  const DefCtor = core.$constructor<any>("DeferredCheck", (inst) => {
+    inst._zod.deferred = [
+      (x: unknown) => {
+        seenInst = x;
+      },
+      () => {
+        zeroArgRan = true;
+      },
+    ];
+  });
+  const d = new DefCtor({});
+  expect(seenInst).toBe(d);
+  expect(zeroArgRan).toBe(true);
+});
