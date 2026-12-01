@@ -348,3 +348,30 @@ test("~standard.validate forwards options.libraryOptions (#6775)", async () => {
     ["~standard"].validate({ a: 1, b: "x" }, { libraryOptions: { abortEarly: true } }) as { issues?: unknown[] };
   expect(multiRes.issues?.length).toBe(2);
 });
+
+test("~standard.jsonSchema throws for unsupported targets while z.toJSONSchema keeps custom targets (#6709)", () => {
+  const schema = z.object({ title: z.string() });
+  const jsonPayload = z.toJSONSchema(schema);
+
+  for (const target of ["draft-2020-12", "draft-07", "draft-04", "openapi-3.0", "draft-7", "draft-4"] as const) {
+    expect(schema["~standard"].jsonSchema.input({ target })).toHaveProperty("type", "object");
+    expect(schema["~standard"].jsonSchema.output({ target })).toHaveProperty("type", "object");
+    expect(jsonPayload["~standard"].jsonSchema.input({ target })).toHaveProperty("type", "object");
+    expect(jsonPayload["~standard"].jsonSchema.output({ target })).toHaveProperty("type", "object");
+  }
+  expect(schema["~standard"].jsonSchema.input({ target: "draft-2020-12" }).$schema).toBe(
+    "https://json-schema.org/draft/2020-12/schema"
+  );
+  expect(schema["~standard"].jsonSchema.input({ target: "openapi-3.0" }).$schema).toBeUndefined();
+
+  for (const bad of ["draft-03", "draft-06", "draft-2019-09", "openapi-3.1", "nonsense", "", "toString"]) {
+    expect(() => schema["~standard"].jsonSchema.input({ target: bad })).toThrow(/Unsupported target/);
+    expect(() => schema["~standard"].jsonSchema.output({ target: bad })).toThrow(/Unsupported target/);
+    expect(() => jsonPayload["~standard"].jsonSchema.input({ target: bad })).toThrow(/Unsupported target/);
+    expect(() => jsonPayload["~standard"].jsonSchema.output({ target: bad })).toThrow(/Unsupported target/);
+  }
+
+  // direct z.toJSONSchema() and schema.toJSONSchema() continue accepting arbitrary target strings
+  expect(z.toJSONSchema(schema, { target: "openapi-3.1" }).$schema).toBeUndefined();
+  expect(schema.toJSONSchema({ target: "openapi-3.1" }).$schema).toBeUndefined();
+});

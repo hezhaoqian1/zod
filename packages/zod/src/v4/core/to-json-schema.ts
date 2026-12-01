@@ -1163,6 +1163,14 @@ export const createStandardJSONSchemaMethod =
   (params?: StandardJSONSchemaMethodParams): JSONSchema.BaseSchema => {
     const { libraryOptions, target } = params ?? {};
     const ctx = initializeContext({ ...(libraryOptions ?? {}), target, io, processors });
+    if (
+      ctx.target !== "draft-2020-12" &&
+      ctx.target !== "draft-07" &&
+      ctx.target !== "draft-04" &&
+      ctx.target !== "openapi-3.0"
+    ) {
+      throw new Error(`Unsupported target: ${ctx.target}`);
+    }
     processSchema(schema, ctx);
     extractDefs(ctx, schema);
     return finalize(ctx, schema);
