@@ -481,7 +481,24 @@ test("z.toDotPath", () => {
   expect(z.core.toDotPath(["search", `foo\nbar`])).toMatchInlineSnapshot(`"search["foo\\nbar"]"`);
 
   // Test with empty strings
-  expect(z.core.toDotPath(["", "empty"])).toMatchInlineSnapshot(`".empty"`);
+  expect(z.core.toDotPath(["", "empty"])).toMatchInlineSnapshot(`"[""].empty"`);
+  expect(z.core.toDotPath([""])).toBe('[""]');
+  expect(z.core.toDotPath(["result", "", 0])).toBe('result[""][0]');
+  expect(z.core.toDotPath(["a", "", "b"])).toBe('a[""].b');
+
+  // prettifyError preserves empty-string record keys (#6682)
+  const emptyKeyErr = z
+    .object({ result: z.record(z.string(), z.array(z.number())) })
+    .safeParse({ result: { "": ["x"] } });
+  expect(emptyKeyErr.success).toBe(false);
+  if (!emptyKeyErr.success) {
+    expect(z.prettifyError(emptyKeyErr.error)).toContain('→ at result[""][0]');
+  }
+  const rootEmptyErr = z.record(z.string(), z.number()).safeParse({ "": "x" });
+  expect(rootEmptyErr.success).toBe(false);
+  if (!rootEmptyErr.success) {
+    expect(z.prettifyError(rootEmptyErr.error)).toContain('→ at [""]');
+  }
 
   // Test with array indices
   expect(z.core.toDotPath(["items", 0, 1, 2])).toMatchInlineSnapshot(`"items[0][1][2]"`);

@@ -1132,13 +1132,13 @@ test("en locale ignores prototype keys and parsedType guards non-string construc
   );
 });
 
-test("toDotPath preserves leading empty segments and error formatters stay prototype-safe on nested issues", () => {
+test("toDotPath brackets empty segments and error formatters stay prototype-safe on nested issues", () => {
   const sym = Symbol("k");
   expect(z.core.toDotPath([])).toBe("");
-  expect(z.core.toDotPath(["", "a"])).toBe(".a");
-  expect(z.core.toDotPath(["", "", "a"])).toBe("..a");
+  expect(z.core.toDotPath(["", "a"])).toBe('[""].a');
+  expect(z.core.toDotPath(["", "", "a"])).toBe('[""][""].a');
   expect(z.core.toDotPath([{ key: "" }, { key: "a" }, { key: 0 }, { key: sym }, { key: "x-y" }])).toBe(
-    '.a[0]["Symbol(k)"]["x-y"]'
+    '[""].a[0]["Symbol(k)"]["x-y"]'
   );
 
   // prototype-colliding keys across flattenError, formatError, and treeifyError (including nested invalid_key/invalid_union)

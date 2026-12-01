@@ -483,7 +483,7 @@ export function toDotPath(_path: readonly (string | number | symbol | StandardSc
     const seg: PropertyKey = typeof raw === "object" ? raw.key : raw;
     if (typeof seg === "number") out += `[${seg}]`;
     else if (typeof seg === "symbol") out += `[${JSON.stringify(String(seg))}]`;
-    else if (/[^\w$]/.test(seg)) out += `[${JSON.stringify(seg)}]`;
+    else if (!/^[\w$]+$/.test(seg)) out += `[${JSON.stringify(seg)}]`;
     else out += i > 0 ? `.${seg}` : seg;
   }
   return out;
