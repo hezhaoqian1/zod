@@ -79,15 +79,11 @@ export interface ZodType<
   clone(def?: Internals["def"], params?: core.util.CloneParams): this;
   register<R extends core.$ZodRegistry>(
     registry: R,
-    ...meta: core.$ZodType extends R["_schema"]
+    ...meta: this extends R["_schema"]
       ? undefined extends R["_meta"]
         ? [core.$replace<R["_meta"], this>?]
         : [core.$replace<R["_meta"], this>]
-      : this extends R["_schema"]
-        ? undefined extends R["_meta"]
-          ? [core.$replace<R["_meta"], this>?]
-          : [core.$replace<R["_meta"], this>]
-        : ["Incompatible schema"]
+      : ["Incompatible schema"]
   ): this;
 
   brand<T extends PropertyKey = PropertyKey, Dir extends "in" | "out" | "inout" = "out">(
@@ -102,7 +98,10 @@ export interface ZodType<
     data: unknown,
     params?: core.ParseContext<core.$ZodIssue>
   ): Promise<parse.ZodSafeParseResult<core.output<this>>>;
-  spa(data: unknown, params?: core.ParseContext<core.$ZodIssue>): Promise<parse.ZodSafeParseResult<core.output<this>>>;
+  spa: (
+    data: unknown,
+    params?: core.ParseContext<core.$ZodIssue>
+  ) => Promise<parse.ZodSafeParseResult<core.output<this>>>;
   validate(data: unknown, params?: core.ParseContext<core.$ZodIssue>): data is core.input<this>;
   validateAsync(data: unknown, params?: core.ParseContext<core.$ZodIssue>): Promise<boolean>;
 
@@ -1631,11 +1630,11 @@ export interface ZodObject<
   /** This is the default behavior. This method call is likely unnecessary. */
   strip(): ZodObject<Shape, core.$strip>;
 
-  extend<U extends core.$ZodLooseShape>(shape: U): ZodObject<util.WriteableExtend<Shape, U>, Config>;
+  extend<U extends core.$ZodLooseShape>(shape: U): ZodObject<util.Extend<Shape, util.Writeable<U>>, Config>;
 
   safeExtend<U extends core.$ZodLooseShape>(
     shape: SafeExtendShape<Shape, U> & Partial<Record<keyof Shape, core.SomeType>>
-  ): ZodObject<util.WriteableExtend<Shape, U>, Config>;
+  ): ZodObject<util.Extend<Shape, util.Writeable<U>>, Config>;
 
   /**
    * @deprecated Use [`A.extend(B.shape)`](https://zod.dev/api?id=extend) instead.

@@ -17,15 +17,11 @@ export interface ZodMiniType<
   clone(def?: Internals["def"], params?: core.util.CloneParams): this;
   register<R extends core.$ZodRegistry>(
     registry: R,
-    ...meta: core.$ZodType extends R["_schema"]
+    ...meta: this extends R["_schema"]
       ? undefined extends R["_meta"]
         ? [core.$replace<R["_meta"], this>?]
         : [core.$replace<R["_meta"], this>]
-      : this extends R["_schema"]
-        ? undefined extends R["_meta"]
-          ? [core.$replace<R["_meta"], this>?]
-          : [core.$replace<R["_meta"], this>]
-        : ["Incompatible schema"]
+      : ["Incompatible schema"]
   ): this;
   brand<T extends PropertyKey = PropertyKey, Dir extends "in" | "out" | "inout" = "out">(
     value?: T
@@ -959,7 +955,7 @@ export function looseObject<T extends core.$ZodLooseShape>(
 export function extend<T extends ZodMiniObject, U extends core.$ZodLooseShape>(
   schema: T,
   shape: U
-): ZodMiniObject<util.WriteableExtend<T["shape"], U>, T["_zod"]["config"]> {
+): ZodMiniObject<util.Extend<T["shape"], util.Writeable<U>>, T["_zod"]["config"]> {
   return util.extend(schema, shape);
 }
 
@@ -977,7 +973,7 @@ export type SafeExtendShape<Base extends core.$ZodShape, Ext extends core.$ZodLo
 export function safeExtend<T extends ZodMiniObject, U extends core.$ZodLooseShape>(
   schema: T,
   shape: SafeExtendShape<T["shape"], U>
-): ZodMiniObject<util.WriteableExtend<T["shape"], U>, T["_zod"]["config"]> {
+): ZodMiniObject<util.Extend<T["shape"], util.Writeable<U>>, T["_zod"]["config"]> {
   return util.safeExtend(schema, shape as any);
 }
 

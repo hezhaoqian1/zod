@@ -206,12 +206,14 @@ export type NoNeverKeys<T> = {
 export type NoNever<T> = Identity<{
   [k in NoNeverKeys<T>]: k extends keyof T ? T[k] : never;
 }>;
-export type Extend<A extends SomeObject, B extends SomeObject> = keyof A & keyof B extends never
-  ? Identity<{ [k in keyof (A & B)]: (A & B)[k] }>
-  : Flatten<{ [K in keyof A as K extends keyof B ? never : K]: A[K] } & B>;
-export type WriteableExtend<A extends SomeObject, B extends SomeObject> = keyof A & keyof B extends never
-  ? Identity<{ -readonly [k in keyof (A & B)]: (A & B)[k] }>
-  : Writeable<{ [K in keyof A as K extends keyof B ? never : K]: A[K] } & B>;
+export type Extend<A extends SomeObject, B extends SomeObject> = Flatten<
+  // fast path when there is no keys overlap
+  keyof A & keyof B extends never
+    ? A & B
+    : {
+        [K in keyof A as K extends keyof B ? never : K]: A[K];
+      } & B
+>;
 
 export type TupleItems = ReadonlyArray<schemas.SomeType>;
 export type AnyFunc = (...args: any[]) => any;

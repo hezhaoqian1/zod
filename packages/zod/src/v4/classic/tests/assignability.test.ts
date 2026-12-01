@@ -2,6 +2,7 @@ import { expectTypeOf, test } from "vitest";
 
 import * as z from "zod/v4";
 import * as core from "zod/v4/core";
+import * as zm from "zod/v4/mini";
 
 test("assignability", () => {
   // $ZodString
@@ -399,4 +400,72 @@ test("generic assignability in objects", () => {
 
   <T extends z.ZodType<string>>(sortKeySchema: T, defaultSortBy: SortItem<z.output<T>>[] = []) =>
     createSortItemSchema(sortKeySchema).array().default(defaultSortBy);
+});
+
+test("Extend union distribution, readonly shape preservation, register/spa assignability, and $replace empty types", () => {
+  // Finding 1: Extend preserves homomorphic union distribution in conditional .extend() and union operands
+  const cond = Math.random() > 0.5;
+  const ext = z.object({ a: z.string() }).extend(cond ? { b: z.number() } : { c: z.boolean() });
+  expectTypeOf<z.output<typeof ext>>().toEqualTypeOf<
+    { a: string; b: number; c?: unknown } | { a: string; c: boolean; b?: unknown }
+  >();
+  const miniExt = zm.extend(zm.object({ a: zm.string() }), cond ? { b: zm.number() } : { c: zm.boolean() });
+  expectTypeOf<zm.output<typeof miniExt>>().toEqualTypeOf<
+    { a: string; b: number; c?: unknown } | { a: string; c: boolean; b?: unknown }
+  >();
+  expectTypeOf<core.util.Extend<{ a: string } | { b: number }, { c: boolean }>>().toEqualTypeOf<
+    { a: string; c: boolean } | { b: number; c: boolean }
+  >();
+  expectTypeOf<core.util.Extend<{ a: string }, { b: number } | { c: boolean }>>().toEqualTypeOf<
+    { a: string; b: number } | { a: string; c: boolean }
+  >();
+  expectTypeOf<core.util.Extend<{ a: string; x: 1 } | { b: number; x: 2 }, { a: number }>>().toEqualTypeOf<
+    { a: never; x: 1 } | { b: number; x: 2; a: number }
+  >();
+
+  // Finding 2: extend/safeExtend preserve base readonly modifiers and generic Extend<A, Writeable<B>> return assignability
+  const roBase = z.object({ id: z.string() }) as unknown as z.ZodObject<{ readonly id: z.ZodString }>;
+  const roExt = roBase.extend({ name: z.string() });
+  expectTypeOf<typeof roExt.shape>().toEqualTypeOf<{ readonly id: z.ZodString; name: z.ZodString }>();
+  const roSafeExt = roBase.safeExtend({ name: z.string() });
+  expectTypeOf<typeof roSafeExt.shape>().toEqualTypeOf<{ readonly id: z.ZodString; name: z.ZodString }>();
+  const roMini = zm.object({ id: zm.string() }) as unknown as zm.ZodMiniObject<{
+    readonly id: zm.ZodMiniString<string>;
+  }>;
+  const roMiniExt = zm.extend(roMini, { name: zm.string() });
+  expectTypeOf<typeof roMiniExt.shape>().toEqualTypeOf<{
+    readonly id: zm.ZodMiniString<string>;
+    name: zm.ZodMiniString<string>;
+  }>();
+  const _wrapExtend = <A extends z.ZodRawShape, B extends z.ZodRawShape>(
+    obj: z.ZodObject<A>,
+    extra: B
+  ): z.ZodObject<core.util.Extend<A, core.util.Writeable<B>>> => obj.extend(extra);
+  expectTypeOf(_wrapExtend).toBeFunction();
+
+  // Finding 3: register preserves main structural interface assignability and spa preserves strictFunctionTypes contravariance
+  interface MainRegisterable {
+    register<R extends core.$ZodRegistry>(
+      registry: R,
+      ...meta: this extends R["_schema"]
+        ? undefined extends R["_meta"]
+          ? [core.$replace<R["_meta"], this>?]
+          : [core.$replace<R["_meta"], this>]
+        : ["Incompatible schema"]
+    ): this;
+  }
+  expectTypeOf<[z.ZodType] extends [MainRegisterable] ? true : false>().toEqualTypeOf<true>();
+  expectTypeOf<[z.ZodString] extends [MainRegisterable] ? true : false>().toEqualTypeOf<true>();
+  expectTypeOf<[zm.ZodMiniType] extends [MainRegisterable] ? true : false>().toEqualTypeOf<true>();
+  expectTypeOf<
+    [(data: string) => Promise<z.ZodSafeParseResult<string>>] extends [z.ZodString["spa"]] ? true : false
+  >().toEqualTypeOf<false>();
+
+  // Finding 8: $replace normalizes empty interfaces, empty classes, and Record<never, $output> to {} while keeping object
+  interface EmptyIface {}
+  class EmptyClass {}
+  expectTypeOf<core.$replace<EmptyIface, z.ZodString>>().toEqualTypeOf<{}>();
+  expectTypeOf<core.$replace<EmptyClass, z.ZodString>>().toEqualTypeOf<{}>();
+  expectTypeOf<core.$replace<Record<never, core.$output>, z.ZodString>>().toEqualTypeOf<{}>();
+  expectTypeOf<core.$replace<object, z.ZodString>>().toEqualTypeOf<object>();
 });
