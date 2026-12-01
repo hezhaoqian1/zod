@@ -2614,7 +2614,8 @@ function generateLazyCheck(
   accessor: string,
   buildsValue = true
 ): string | null {
-  // reuse cached _zod.innerType (already checked acyclic by compileFn) so getter runs once and inner refusals propagate
+  // lazy runs a user getter (non-definite); reuse cached _zod.innerType so getter runs once and inner refusals propagate
+  ctx.definite = false;
   return compileChild(doc, ctx, (schema._zod as unknown as { innerType: SomeType }).innerType, accessor, buildsValue);
 }
 
