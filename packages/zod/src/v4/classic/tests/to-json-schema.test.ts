@@ -5745,3 +5745,27 @@ test("toJSONSchema flattens bare nested anyOf unions while preserving metadata, 
     })
   ).toThrow("Error converting schema to JSON.");
 });
+
+test("toJSONSchema objectProcessor, isTransforming, and foldObjects ignore enumerable Object.prototype keys", () => {
+  (Object.prototype as any).__zodPollutedKey = "not-a-schema";
+  (Object.prototype as any).anyOf = [{ type: "boolean" }];
+  (Object.prototype as any).properties = { polluted: { type: "null" } };
+  let objOut: any;
+  let foldedOut: any;
+  let ioOut: any;
+  try {
+    const A = z.object({ a: z.string() });
+    const B = z.object({ b: z.number() });
+    objOut = z.toJSONSchema(A);
+    foldedOut = z.toJSONSchema(z.intersection(A, B));
+    ioOut = z.toJSONSchema(A, { io: "input" });
+  } finally {
+    delete (Object.prototype as any).__zodPollutedKey;
+    delete (Object.prototype as any).anyOf;
+    delete (Object.prototype as any).properties;
+  }
+  expect(Object.keys(objOut.properties)).toEqual(["a"]);
+  expect(foldedOut.type).toBe("object");
+  expect(Object.keys(foldedOut.properties)).toEqual(["a", "b"]);
+  expect(Object.keys(ioOut.properties)).toEqual(["a"]);
+});

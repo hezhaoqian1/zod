@@ -405,7 +405,7 @@ export function extractDefs<T extends schemas.$ZodType>(
     if (defId) seen.defId = defId;
     // wipe away all properties except $ref
     const schema = seen.schema;
-    for (const key in schema) {
+    for (const key of Object.keys(schema)) {
       delete schema[key];
     }
     schema.$ref = ref;
@@ -570,7 +570,7 @@ function foldObjects(members: JSONSchema._JSONSchema[], declined: DeclinedEntry[
   for (const member of members) {
     // A boolean subschema is legal JSON Schema and carries no keywords to fold.
     if (!member || typeof member !== "object" || member.type !== "object") return null;
-    for (const key in member) {
+    for (const key of Object.keys(member)) {
       if (!FOLDABLE_KEYS.has(key)) return null;
     }
     objects.push(member as JSONSchema.ObjectSchema);
@@ -580,34 +580,37 @@ function foldObjects(members: JSONSchema._JSONSchema[], declined: DeclinedEntry[
   const properties: Record<string, JSONSchema._JSONSchema> = {};
   const required = new Set<string>();
   for (const object of objects) {
-    for (const key in object.properties) {
-      // `in` would report a `__proto__` key as already present via the prototype chain and skip it.
-      if (hasOwn(properties, key)) continue;
-      // Every member constrains this key: the ones that declare it say how, and a `catchall` member constrains it too even though it does not name it. The key has to satisfy all of them, which is the same intersection one level down.
-      const parts: JSONSchema._JSONSchema[] = [];
-      for (const other of objects) {
-        const part =
-          (other.properties && hasOwn(other.properties, key) ? other.properties[key] : undefined) ??
-          undeclaredConstraint(other);
-        if (part === null || part === undefined) continue;
-        if (!parts.some((seen) => JSON.stringify(seen) === JSON.stringify(part))) parts.push(part);
-      }
-      let merged: JSONSchema._JSONSchema;
-      if (parts.length === 1) {
-        merged = parts[0]!;
-      } else {
-        const sub = foldObjects(parts, nested);
-        if (sub) {
-          merged = sub;
-        } else {
-          const fallback: JSONSchema.BaseSchema = { allOf: parts as JSONSchema.BaseSchema[] };
-          nested.push([parts as JSONSchema.BaseSchema[], [fallback]]);
-          merged = fallback;
+    if (hasOwn(object, "properties") && object.properties) {
+      for (const key of Object.keys(object.properties)) {
+        // `in` would report a `__proto__` key as already present via the prototype chain and skip it.
+        if (hasOwn(properties, key)) continue;
+        // Every member constrains this key: the ones that declare it say how, and a `catchall` member constrains it too even though it does not name it. The key has to satisfy all of them, which is the same intersection one level down.
+        const parts: JSONSchema._JSONSchema[] = [];
+        for (const other of objects) {
+          const part =
+            (hasOwn(other, "properties") && other.properties && hasOwn(other.properties, key)
+              ? other.properties[key]
+              : undefined) ?? undeclaredConstraint(other);
+          if (part === null || part === undefined) continue;
+          if (!parts.some((seen) => JSON.stringify(seen) === JSON.stringify(part))) parts.push(part);
         }
+        let merged: JSONSchema._JSONSchema;
+        if (parts.length === 1) {
+          merged = parts[0]!;
+        } else {
+          const sub = foldObjects(parts, nested);
+          if (sub) {
+            merged = sub;
+          } else {
+            const fallback: JSONSchema.BaseSchema = { allOf: parts as JSONSchema.BaseSchema[] };
+            nested.push([parts as JSONSchema.BaseSchema[], [fallback]]);
+            merged = fallback;
+          }
+        }
+        assignProp(properties, key, merged);
       }
-      assignProp(properties, key, merged);
     }
-    for (const key of object.required ?? []) required.add(key);
+    for (const key of (hasOwn(object, "required") ? object.required : undefined) ?? []) required.add(key);
   }
 
   const folded: JSONSchema.ObjectSchema = { type: "object", properties };
@@ -646,18 +649,20 @@ function foldIntersection(json: JSONSchema.BaseSchema, declined: DeclinedEntry[]
   const allOf = json.allOf;
   if (!Array.isArray(allOf) || allOf.length < 2) return true;
   // an override runs before this pass and may have written object keywords onto the intersection itself
-  for (const key of FOLDABLE_KEYS) if (key in json) return true;
-  if ("unevaluatedProperties" in json) return true;
+  for (const key of FOLDABLE_KEYS) if (hasOwn(json, key)) return true;
+  if (hasOwn(json, "unevaluatedProperties")) return true;
 
   // An intersection distributes over a union: `A & (X | Y)` is `(A & X) | (A & Y)`. Only the first union is distributed over; a second one stays among the members every branch folds against, where it fails the object check and declines the whole intersection rather than multiplying out.
-  const unions = allOf.filter((m) => m && typeof m === "object" && UNION_KEYS.some((k) => Array.isArray(m[k])));
+  const unions = allOf.filter(
+    (m) => m && typeof m === "object" && UNION_KEYS.some((k) => hasOwn(m, k) && Array.isArray(m[k]))
+  );
 
   let folded: JSONSchema.BaseSchema | null = null;
   if (!unions.length) {
     folded = foldObjects(allOf, declined);
   } else {
     const union = unions[0]!;
-    const keyword = UNION_KEYS.find((k) => Array.isArray(union[k]))!;
+    const keyword = UNION_KEYS.find((k) => hasOwn(union, k) && Array.isArray(union[k]))!;
     if (Object.keys(union).length !== 1) return false;
     const rest = allOf.filter((m) => m !== union);
     const branchDeclined: DeclinedEntry[] = [];
@@ -838,7 +843,7 @@ function openDeclinedIntersections(ctx: ToJSONSchemaContext, root: Seen, decline
             classifyCache.delete(target.def);
             const opened = openMember(target.def) as JSONSchema.BaseSchema;
             if (opened !== target.def) {
-              for (const k in target.def) delete target.def[k];
+              for (const k of Object.keys(target.def)) delete target.def[k];
               assignProps(target.def, opened);
             }
             intersectionRefs.add(clone());
@@ -968,7 +973,7 @@ export function finalize<T extends schemas.$ZodType>(
 
       // For parent chain, child is a refinement - remove parent-only properties
       if (isParentRef) {
-        for (const key in schema) {
+        for (const key of Object.keys(schema)) {
           if (key === "$ref" || key === "allOf") continue;
           if (!hasOwn(_cached, key)) {
             delete schema[key];
@@ -978,7 +983,7 @@ export function finalize<T extends schemas.$ZodType>(
 
       // When ref was extracted to $defs, remove properties that match the definition
       if (refSchema.$ref && refSeen.def) {
-        for (const key in schema) {
+        for (const key of Object.keys(schema)) {
           if (key === "$ref" || key === "allOf") continue;
           if (hasOwn(refSeen.def, key) && JSON.stringify(schema[key]) === JSON.stringify(refSeen.def[key])) {
             delete schema[key];
@@ -997,7 +1002,7 @@ export function finalize<T extends schemas.$ZodType>(
         schema.$ref = parentSeen.schema.$ref;
         // De-duplicate with parent's definition
         if (parentSeen.def) {
-          for (const key in schema) {
+          for (const key of Object.keys(schema)) {
             if (key === "$ref" || key === "allOf") continue;
             if (hasOwn(parentSeen.def, key) && JSON.stringify(schema[key]) === JSON.stringify(parentSeen.def[key])) {
               delete schema[key];
@@ -1181,7 +1186,7 @@ function isTransforming(
   }
 
   if (def.type === "object") {
-    for (const key in def.shape) {
+    for (const key of Object.keys(def.shape)) {
       if (isTransforming(def.shape[key]!, ctx)) return true;
     }
     if (def.catchall && isTransforming(def.catchall, ctx)) return true;

@@ -2243,7 +2243,7 @@ function outPropValuesOf(schema: $ZodType): util.PropValues | undefined {
   if (util.rawShape(schema._zod.def)) {
     const shape = (schema._zod.def as $ZodObjectDef).shape;
     const propValues: util.PropValues = {};
-    for (const key in shape) {
+    for (const key of Object.keys(shape)) {
       const field = shape[key]!;
       const values = outValuesOf(field);
       if (values) {
@@ -2280,7 +2280,7 @@ export const $ZodObject: core.$constructor<$ZodObject> = /*@__PURE__*/ core.$con
   util.defineLazyInternal(inst, "propValues", (zod) => {
     const shape = zod.def.shape;
     const propValues: util.PropValues = {};
-    for (const key in shape) {
+    for (const key of Object.keys(shape)) {
       const field = shape[key]!._zod;
       if (field.values) {
         if (!Object.prototype.hasOwnProperty.call(propValues, key)) {

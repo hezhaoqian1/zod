@@ -485,7 +485,8 @@ export const objectProcessor: Processor<schemas.$ZodObject> = (schema, ctx, _jso
   json.type = "object";
   json.properties = {};
 
-  for (const key in shape) {
+  const keys = Object.keys(shape);
+  for (const key of keys) {
     // assignProp so a __proto__ key becomes an own property instead of hitting the inherited setter on the plain {} we build into
     assignProp(
       json.properties,
@@ -499,8 +500,8 @@ export const objectProcessor: Processor<schemas.$ZodObject> = (schema, ctx, _jso
 
   // required keys
   const requiredKeys: string[] = [];
-  for (const key of Object.keys(shape)) {
-    const field = def.shape[key]!;
+  for (const key of keys) {
+    const field = shape[key]!;
     if (ctx.io === "input" ? inputOptin(field) === undefined : field._zod.optout === undefined) {
       requiredKeys.push(key);
     }

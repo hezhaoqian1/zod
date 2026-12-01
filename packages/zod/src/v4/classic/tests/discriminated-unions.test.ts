@@ -940,3 +940,21 @@ test("nested defaulted unions only advertise routable discriminator values", () 
   expect(fallback._zod.propValues.type.has(undefined)).toBe(true);
   expect(fallback.parse({ group: "inner" })).toEqual({ type: "a", group: "inner" });
 });
+
+test("propValues and outPropValues ignore enumerable Object.prototype keys", () => {
+  (Object.prototype as any).__zodPollutedShapeKey = "not-a-schema";
+  let parsed: unknown;
+  let encoded: unknown;
+  try {
+    const schema = z.discriminatedUnion("type", [
+      z.object({ type: z.literal("a"), v: z.string() }),
+      z.object({ type: z.literal("b"), n: z.number() }),
+    ]);
+    parsed = schema.parse({ type: "a", v: "ok" });
+    encoded = z.encode(schema, { type: "b", n: 1 });
+  } finally {
+    delete (Object.prototype as any).__zodPollutedShapeKey;
+  }
+  expect(parsed).toEqual({ type: "a", v: "ok" });
+  expect(encoded).toEqual({ type: "b", n: 1 });
+});
