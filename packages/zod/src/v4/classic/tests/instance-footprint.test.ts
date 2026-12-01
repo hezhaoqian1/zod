@@ -423,13 +423,26 @@ test("_zod.bag materializes lazily and ignores Object.prototype pollution", () =
   delete (s1._zod as any).bag;
   expect(s1._zod.bag).toEqual({});
 
-  // Object.prototype.bag pollution does not leak into schemas or toJSONSchema
+  // Object.prototype.bag and Object.prototype.def pollution do not leak or poison shared prototypes
   (Object.prototype as any).bag = { minimum: 999 };
+  (Object.prototype as any).def = {};
   try {
+    expect(zodProto.bag).toBeUndefined();
+    expect(baseProto.bag).toBeUndefined();
     const clean = z.string().min(1);
     expect(clean._zod.bag).toEqual({});
     expect(z.toJSONSchema(clean)).toMatchObject({ type: "string", minLength: 1 });
   } finally {
     delete (Object.prototype as any).bag;
+    delete (Object.prototype as any).def;
   }
+  const a = z.string();
+  const b = z.string();
+  a._zod.bag.tag = 1;
+  expect(b._zod.bag.tag).toBeUndefined();
+
+  // custom $constructor with falsy def still materializes an own bag
+  const FalsyDef = core.$constructor<any>("FalsyDef", () => {});
+  const falsyInst = new FalsyDef(undefined);
+  expect(falsyInst._zod.bag).toEqual({});
 });

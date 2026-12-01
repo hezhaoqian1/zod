@@ -47,11 +47,13 @@ function newError(Definition: new () => any): any {
   return new Definition();
 }
 
+const hasOwn = Object.prototype.hasOwnProperty;
+
 // shared base prototype for `_zod` internals so `bag` materializes only when read or written
 const baseZodProto = {
   version,
   get bag(): Record<string, unknown> {
-    return (this as any)?.def ? own(this, "bag", {}) : (undefined as any);
+    return this && hasOwn.call(this, "def") ? own(this, "bag", {}) : (undefined as any);
   },
   set bag(v: Record<string, unknown>) {
     own(this, "bag", v);
@@ -112,7 +114,7 @@ export /*@__NO_SIDE_EFFECTS__*/ function $constructor<T extends ZodTrait, D = T[
     // support prototype modifications; for-in avoids the array allocation of Object.keys on the (usually empty) prototype
     const p = _.prototype;
     for (const k in p) {
-      if (Object.prototype.hasOwnProperty.call(p, k) && !(k in inst)) {
+      if (hasOwn.call(p, k) && !(k in inst)) {
         (inst as any)[k] = p[k].bind(inst);
       }
     }
