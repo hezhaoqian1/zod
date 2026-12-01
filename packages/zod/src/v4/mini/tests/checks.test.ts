@@ -144,6 +144,9 @@ test("z.properties", () => {
   const a = z.instanceof(URL).check(...z.properties({ protocol: z.literal("https:"), hostname: z.string() }));
   expect(z.safeParse(a, new URL("https://example.com")).success).toEqual(true);
   expect(z.safeParse(a, new URL("http://example.com")).error!.issues.map((i) => i.path)).toEqual([["protocol"]]);
+  expect(a._zod.bag.Class).toBe(URL);
+  expect(a.clone()._zod.bag.Class).toBe(URL);
+  expect(a instanceof z.ZodMiniCustom).toBe(true);
 });
 
 test("abort early", () => {

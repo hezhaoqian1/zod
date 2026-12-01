@@ -1920,13 +1920,24 @@ export const meta = core.meta;
 abstract class Class {
   constructor(..._args: any[]) {}
 }
+const ZodMiniInstanceOf: core.$constructor<ZodMiniCustom> = /*@__PURE__*/ core.$constructor(
+  "ZodMiniInstanceOf",
+  (inst, def) => {
+    if (typeof def.fn === "function" && Object.prototype.hasOwnProperty.call(def.fn, util.INSTANCEOF_CLASS)) {
+      if (!inst._zod.bag) inst._zod.bag = {};
+      inst._zod.bag.Class = (def.fn as { [util.INSTANCEOF_CLASS]?: typeof util.Class })[util.INSTANCEOF_CLASS];
+    }
+    ZodMiniCustom.init(inst, def);
+  }
+);
 // @__NO_SIDE_EFFECTS__
 function _instanceof<T extends typeof Class>(
   cls: T,
   params: core.$ZodCustomParams = {}
 ): ZodMiniCustom<InstanceType<T>, InstanceType<T>> {
-  const inst = custom((data) => data instanceof cls, params);
-  inst._zod.bag.Class = cls;
+  const fn = (data: unknown) => data instanceof cls;
+  (fn as { [util.INSTANCEOF_CLASS]?: typeof util.Class })[util.INSTANCEOF_CLASS] = cls;
+  const inst = core._custom(ZodMiniInstanceOf, fn, params);
   // Override check to emit invalid_type instead of custom
   inst._zod.check = (payload) => {
     if (!(payload.value instanceof cls)) {

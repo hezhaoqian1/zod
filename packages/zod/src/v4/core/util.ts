@@ -1443,3 +1443,5 @@ export function constantCatch<T>(value: T): () => T {
 export const REGEX_FORMAT = "~regexFormat";
 // marks pure built-in string overwrites so `compile` keeps `definite = true`
 export const PURE_OVERWRITE = "~pureOverwrite";
+// marks the predicate `z.instanceof(cls)` synthesises so clones keep `_zod.bag.Class` (#6607)
+export const INSTANCEOF_CLASS = "~instanceofClass";

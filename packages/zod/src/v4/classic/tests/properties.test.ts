@@ -49,6 +49,33 @@ test("z.instanceof().properties()", () => {
   // nothing is written back, so the narrowing is over the shape's input side
   const W = z.instanceof(URL).properties({ search: z.string().transform((s) => s.length) });
   expectTypeOf<z.infer<typeof W>>().toEqualTypeOf<URL & { search: string }>();
+
+  // clones preserve _zod.bag.Class across properties/check/refine/describe/meta/compile (#6607)
+  expect(httpsUrl._zod.bag.Class).toBe(URL);
+  expect(chained._zod.bag.Class).toBe(URL);
+  expect(httpsUrl.describe("url")._zod.bag.Class).toBe(URL);
+  expect(httpsUrl.meta({ title: "url" })._zod.bag.Class).toBe(URL);
+  expect(httpsUrl.refine(() => true)._zod.bag.Class).toBe(URL);
+  expect(z.compile(httpsUrl)._zod.bag.Class).toBe(URL);
+  const replacedFn = httpsUrl.clone({ ...httpsUrl.def, fn: () => true });
+  expect(replacedFn._zod.bag.Class).toBeUndefined();
+
+  // onattach sees bag.Class and Object.prototype pollution cannot spoof it
+  let seenClass: unknown;
+  const probe = new z.core.$ZodCheck({ check: "custom" });
+  probe._zod.onattach.push((inst) => {
+    seenClass = inst._zod.bag.Class;
+  });
+  httpsUrl.check(probe);
+  expect(seenClass).toBe(URL);
+
+  (Object.prototype as any)[z.core.util.INSTANCEOF_CLASS] = URL;
+  try {
+    expect(z.custom(() => true)._zod.bag.Class).toBeUndefined();
+    expect(httpsUrl.clone({ ...httpsUrl.def, fn: () => true })._zod.bag.Class).toBeUndefined();
+  } finally {
+    delete (Object.prototype as any)[z.core.util.INSTANCEOF_CLASS];
+  }
 });
 
 test("z.instanceof().properties() constrains the shape to the instance type", () => {

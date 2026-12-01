@@ -2910,6 +2910,10 @@ export interface ZodInstanceOf<T = unknown> extends ZodCustom<T, T> {
 export const ZodInstanceOf: core.$constructor<ZodInstanceOf> = /*@__PURE__*/ core.$constructor(
   "ZodInstanceOf",
   (inst, def) => {
+    if (typeof def.fn === "function" && Object.prototype.hasOwnProperty.call(def.fn, util.INSTANCEOF_CLASS)) {
+      if (!inst._zod.bag) inst._zod.bag = {};
+      inst._zod.bag.Class = (def.fn as { [util.INSTANCEOF_CLASS]?: typeof util.Class })[util.INSTANCEOF_CLASS];
+    }
     ZodCustom.init(inst, def);
   },
   {
@@ -2924,14 +2928,15 @@ function _instanceof<T extends typeof util.Class>(
   cls: T,
   params: ZodInstanceOfParams = {}
 ): ZodInstanceOf<InstanceType<T>> {
+  const fn = (data: unknown) => data instanceof cls;
+  (fn as { [util.INSTANCEOF_CLASS]?: typeof util.Class })[util.INSTANCEOF_CLASS] = cls;
   const inst = new ZodInstanceOf({
     type: "custom",
     check: "custom",
-    fn: (data: unknown) => data instanceof cls,
+    fn,
     abort: true,
     ...(util.normalizeParams(params) as any),
   });
-  inst._zod.bag.Class = cls;
   // Override check to emit invalid_type instead of custom
   inst._zod.check = (payload) => {
     if (!(payload.value instanceof cls)) {
