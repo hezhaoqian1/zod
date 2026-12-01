@@ -1616,7 +1616,7 @@ export function keyof<T extends ZodObject>(schema: T): ZodEnum<util.KeysEnum<T["
 
 // ZodObject
 
-export type SafeExtendShape<Base extends core.$ZodShape, Ext extends core.$ZodLooseShape> = {
+export type SafeExtendShape<Base extends Readonly<{ [k: string]: core.SomeType }>, Ext extends core.$ZodLooseShape> = {
   [K in keyof Ext]: K extends keyof Base
     ? core.output<Ext[K]> extends core.output<Base[K]>
       ? core.input<Ext[K]> extends core.input<Base[K]>
@@ -1628,7 +1628,7 @@ export type SafeExtendShape<Base extends core.$ZodShape, Ext extends core.$ZodLo
 
 export interface ZodObject<
   /** @ts-ignore Cast variance */
-  out Shape extends core.$ZodShape = core.$ZodLooseShape,
+  out Shape extends Readonly<{ [k: string]: core.SomeType }> = core.$ZodLooseShape,
   out Config extends core.$ZodObjectConfig = core.$strip,
 > extends ZodType<any, any, core.$ZodObjectInternals<Shape, Config>>,
     core.$ZodObject<Shape, Config> {

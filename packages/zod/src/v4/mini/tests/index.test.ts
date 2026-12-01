@@ -1294,3 +1294,15 @@ test("sync parse throws $ZodAsyncError for async transform, codec, and promise; 
     process.off("unhandledRejection", onUnhandled);
   }
 });
+
+test("recursive ZodMiniObject schema unions do not trigger TS2589 (#6015)", () => {
+  type Direct = z.ZodMiniObject<{ [k: string]: Direct }>;
+  type Field = z.ZodMiniString | z.ZodMiniObject<{ [k: string]: Field }> | z.ZodMiniArray<Field>;
+  const walk = (s: Field): string => (s.type === "object" ? Object.keys(s.shape).join(",") : s.type);
+  const built = z.object({ a: z.string(), b: z.array(z.string()) });
+  const sample: Field = built;
+  const direct: Direct = z.object({});
+  expect(walk(sample)).toBe("a,b");
+  expect(walk(z.array(z.string()))).toBe("array");
+  expect(z.parse(direct, {})).toEqual({});
+});

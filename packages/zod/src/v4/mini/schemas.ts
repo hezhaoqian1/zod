@@ -895,7 +895,7 @@ export function keyof<T extends ZodMiniObject>(schema: T): ZodMiniEnum<util.Keys
 // ZodMiniObject
 export interface ZodMiniObject<
   /** @ts-ignore Cast variance */
-  out Shape extends core.$ZodShape = core.$ZodShape,
+  out Shape extends Readonly<{ [k: string]: core.SomeType }> = core.$ZodShape,
   out Config extends core.$ZodObjectConfig = core.$strip,
 > extends ZodMiniType<any, any, core.$ZodObjectInternals<Shape, Config>>,
     core.$ZodObject<Shape, Config> {
@@ -959,7 +959,7 @@ export function extend<T extends ZodMiniObject, U extends core.$ZodLooseShape>(
   return util.extend(schema, shape);
 }
 
-export type SafeExtendShape<Base extends core.$ZodShape, Ext extends core.$ZodLooseShape> = {
+export type SafeExtendShape<Base extends Readonly<{ [k: string]: core.SomeType }>, Ext extends core.$ZodLooseShape> = {
   [K in keyof Ext]: K extends keyof Base
     ? core.output<Ext[K]> extends core.output<Base[K]>
       ? core.input<Ext[K]> extends core.input<Base[K]>

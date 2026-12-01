@@ -1085,3 +1085,20 @@ test("Object.prototype member names behave like ordinary keys when absent on pla
   expect(du.parse({})).toEqual({});
   expect(z.compile(du).parse({})).toEqual({});
 });
+
+test("recursive ZodObject schema unions do not trigger TS2589 (#6015)", () => {
+  type Direct = z.ZodObject<{ [k: string]: Direct }>;
+  type WithContainers =
+    | z.ZodString
+    | z.ZodNumber
+    | z.ZodObject<{ [k: string]: WithContainers }>
+    | z.ZodArray<WithContainers>
+    | z.ZodTuple<[WithContainers, ...WithContainers[]]>
+    | z.ZodRecord<z.ZodString, WithContainers>;
+  const walk = (s: WithContainers): string => (s.type === "object" ? Object.keys(s.shape).join(",") : s.type);
+  const sample: WithContainers = z.object({ a: z.string(), b: z.array(z.number()) });
+  const direct: Direct = z.object({});
+  expect(walk(sample)).toBe("a,b");
+  expect(walk(z.array(z.string()))).toBe("array");
+  expect(direct.parse({})).toEqual({});
+});

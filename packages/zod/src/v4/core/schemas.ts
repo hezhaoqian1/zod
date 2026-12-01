@@ -2115,7 +2115,7 @@ export type $catchall<T extends SomeType> = {
 
 export type $ZodShape = Readonly<{ [k: string]: $ZodType }>;
 
-export interface $ZodObjectDef<out Shape extends $ZodShape = $ZodShape> extends $ZodTypeDef {
+export interface $ZodObjectDef<out Shape extends Readonly<{ [k: string]: SomeType }> = $ZodShape> extends $ZodTypeDef {
   type: "object";
   shape: Shape;
   catchall?: $ZodType | undefined;
@@ -2123,7 +2123,7 @@ export interface $ZodObjectDef<out Shape extends $ZodShape = $ZodShape> extends 
 
 export interface $ZodObjectInternals<
   /** @ts-ignore Cast variance */
-  out Shape extends $ZodShape = $ZodShape,
+  out Shape extends Readonly<{ [k: string]: SomeType }> = $ZodShape,
   out Config extends $ZodObjectConfig = $ZodObjectConfig,
 > extends _$ZodTypeInternals {
   def: $ZodObjectDef<Shape>;
@@ -2139,7 +2139,7 @@ export type $ZodLooseShape = Record<string, any>;
 
 export interface $ZodObject<
   /** @ts-ignore Cast variance */
-  out Shape extends Readonly<$ZodShape> = Readonly<$ZodShape>,
+  out Shape extends Readonly<{ [k: string]: SomeType }> = Readonly<$ZodShape>,
   out Params extends $ZodObjectConfig = $ZodObjectConfig,
 > extends $ZodType<any, any, $ZodObjectInternals<Shape, Params>> {}
 
