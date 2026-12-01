@@ -2010,25 +2010,27 @@ export type $InferObjectInput<T extends $ZodLooseShape, Extra extends Record<str
         } & Extra
       >;
 
+// ignores values inherited directly from Object.prototype (e.g. constructor/toString on plain objects)
+function isPropPresent(input: any, key: PropertyKey, val: unknown): boolean {
+  return val === undefined
+    ? key in input
+    : val !== (Object.prototype as any)[key] || Object.prototype.hasOwnProperty.call(input, key);
+}
+
 function handlePropertyResult(
   result: ParsePayload,
   final: ParsePayload,
   key: PropertyKey,
-  input: any,
+  isPresent: boolean,
   optin: "optional" | "defaulted" | undefined,
   optout: "optional" | undefined
 ) {
-  const isPresent = key in input;
   const isOptionalOut = optout === "optional";
   // The middle rung means "absence permitted, nothing supplied in its place", so an absent key contributes nothing — whatever the schema made of `undefined` is invented, not substituted. Only `optional` reaches this with a value: `defaulted` substitutes, and a schema that isn't optional-out has to keep the key.
-  if (!isPresent && isOptionalOut && optin === "optional") {
+  if (!isPresent && isOptionalOut && (optin === "optional" || (optin !== undefined && result.issues.length))) {
     return;
   }
   if (result.issues.length) {
-    // For optional-in/out schemas, ignore errors on absent keys.
-    if (optin !== undefined && isOptionalOut && !isPresent) {
-      return;
-    }
     util.pushPrefixed(final.issues, key, result.issues);
   }
 
@@ -2153,26 +2155,20 @@ function handleCatchall(
       }
       // Must precede the __proto__ branch: a declared key is not unrecognized, even though the shape loop deliberately strips __proto__ from the parsed output.
       if (keySet.has(key)) continue;
-      // Don't copy an undeclared __proto__ into the result; assignment to a plain {} would replace the result prototype. But in strict mode it is still an unknown key, so report it before skipping.
-      if (key === "__proto__") {
-        if (t === "never") {
-          unrecognized ??= [];
-          unrecognized.push(key);
-        }
-        continue;
-      }
+      // In strict mode even an undeclared __proto__ is reported as unrecognized; otherwise skip it so assigning to `{}` cannot mutate the result prototype.
       if (t === "never") {
         unrecognized ??= [];
         unrecognized.push(key);
         continue;
       }
+      if (key === "__proto__") continue;
       const r = _catchall.run({ value: input[key], issues: [] }, ctx);
 
       if (r instanceof Promise) {
         proms ??= [];
-        proms.push(r.then((r) => handlePropertyResult(r, payload, key, input, optin, optout)));
+        proms.push(r.then((r) => handlePropertyResult(r, payload, key, true, optin, optout)));
       } else {
-        handlePropertyResult(r, payload, key, input, optin, optout);
+        handlePropertyResult(r, payload, key, true, optin, optout);
       }
     }
   } catch (err) {
@@ -2260,7 +2256,6 @@ export const $ZodObject: core.$constructor<$ZodObject> = /*@__PURE__*/ core.$con
     return propValues;
   });
 
-  const isObject = util.isObject;
   const catchall = def.catchall;
 
   let value!: ReturnType<typeof normalizeDef>;
@@ -2270,7 +2265,7 @@ export const $ZodObject: core.$constructor<$ZodObject> = /*@__PURE__*/ core.$con
   inst._zod.parse = (payload, ctx) => {
     value ??= normalizeDef(def);
     const input = payload.value;
-    if (!isObject(input)) {
+    if (!util.isObject(input)) {
       payload.issues.push({
         expected: "object",
         code: "invalid_type",
@@ -2295,22 +2290,24 @@ export const $ZodObject: core.$constructor<$ZodObject> = /*@__PURE__*/ core.$con
           seen = payload.issues.length;
         }
         if (key === "__proto__") continue;
-        const el = (shape as any)[key]!;
+        const ez = (shape as any)[key]!._zod;
         const optin = backward
-          ? el._zod.optout === "optional"
-            ? el._zod.optin === "optional"
+          ? ez.optout === "optional"
+            ? ez.optin === "optional"
               ? "optional"
               : "defaulted"
             : undefined
-          : el._zod.optin;
-        const optout = backward ? (el._zod.optin !== undefined ? "optional" : undefined) : el._zod.optout;
+          : ez.optin;
+        const optout = backward ? (ez.optin !== undefined ? "optional" : undefined) : ez.optout;
 
-        const r = el._zod.run({ value: input[key], issues: [] }, ctx);
+        const raw = input[key];
+        const isPresent = isPropPresent(input, key, raw);
+        const r = ez.run({ value: isPresent ? raw : undefined, issues: [] }, ctx);
         if (r instanceof Promise) {
           proms ??= [];
-          proms.push(r.then((r) => handlePropertyResult(r, payload, key, input, optin, optout)));
+          proms.push(r.then((r) => handlePropertyResult(r, payload, key, isPresent, optin, optout)));
         } else {
-          handlePropertyResult(r, payload, key, input, optin, optout);
+          handlePropertyResult(r, payload, key, isPresent, optin, optout);
         }
       }
     } catch (err) {
@@ -2407,7 +2404,7 @@ export const $ZodObjectJIT: core.$constructor<$ZodObject> = /*@__PURE__*/ core.$
       return doc.compile() as (payload: any, ctx: any) => any;
     };
 
-    let fastpass!: ReturnType<typeof generateFastpass>;
+    let fastpass: ReturnType<typeof generateFastpass> | false | undefined;
 
     const isObject = util.isObject;
     const jit = !core.globalConfig.jitless;
@@ -2430,12 +2427,19 @@ export const $ZodObjectJIT: core.$constructor<$ZodObject> = /*@__PURE__*/ core.$
       }
 
       if (jit && fastEnabled && ctx?.async === false && ctx.jitless !== true && ctx.direction !== "backward") {
-        // always synchronous
-        if (!fastpass) fastpass = generateFastpass(def.shape, !!(memo && inst._zod.parse !== ownParse));
-        payload = fastpass(payload, ctx);
+        // delegate Object.prototype shape keys to superParse so the JIT fastpath pays nothing for normal objects
+        if (fastpass === undefined) {
+          fastpass = value.allKeys.some((k) => k !== "__proto__" && typeof k === "string" && k in Object.prototype)
+            ? false
+            : generateFastpass(def.shape, !!(memo && inst._zod.parse !== ownParse));
+        }
+        if (fastpass) {
+          // always synchronous
+          payload = fastpass(payload, ctx);
 
-        if (!catchall) return payload;
-        return handleCatchall(undefined, input, payload, ctx, value, inst, ctx?.abortEarly === true);
+          if (!catchall) return payload;
+          return handleCatchall(undefined, input, payload, ctx, value, inst, ctx?.abortEarly === true);
+        }
       }
 
       return superParse(payload, ctx);
@@ -2956,7 +2960,8 @@ export const $ZodDiscriminatedUnion: core.$constructor<$ZodDiscriminatedUnion> =
       }
 
       const map = disc.value;
-      const value = input?.[def.discriminator];
+      const raw = input?.[def.discriminator];
+      const value = isPropPresent(input, def.discriminator, raw) ? raw : undefined;
       if (ctx.direction === "backward") {
         const opt = backDisc.value?.get(value as util.Primitive);
         if (opt) return opt._zod.run(payload, ctx) as any;

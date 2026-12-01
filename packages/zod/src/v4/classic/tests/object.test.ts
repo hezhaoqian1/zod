@@ -1013,3 +1013,75 @@ describe("symbol keys in object shape", () => {
     expect(() => z.object({ [SYM]: 123 as any }).parse({})).toThrow(/Invalid element at key "Symbol\(sym\)"/);
   });
 });
+
+test("Object.prototype member names behave like ordinary keys when absent on plain objects (#6666)", async () => {
+  for (const ctor of [z.object, z.looseObject, z.strictObject]) {
+    const optCtor = ctor({ constructor: z.string().optional() });
+    const exactToStr = ctor({ toString: z.string().exactOptional() });
+    const defValOf = ctor({ valueOf: z.string().default("d") });
+    const reqUnk = ctor({ constructor: z.unknown() });
+    const reqStr = ctor({ hasOwnProperty: z.string() });
+
+    for (const run of [
+      (s: z.ZodType, v: unknown) => s.safeParse(v),
+      (s: z.ZodType, v: unknown) => s.safeParse(v, { jitless: true }),
+      (s: z.ZodType, v: unknown) => z.compile(s).safeParse(v),
+    ]) {
+      expect(run(optCtor, {})).toEqual({ success: true, data: {} });
+      expect(run(optCtor, { constructor: "x" })).toEqual({ success: true, data: { constructor: "x" } });
+      expect(run(optCtor, { constructor: undefined })).toEqual({ success: true, data: { constructor: undefined } });
+      expect(run(exactToStr, JSON.parse("{}"))).toEqual({ success: true, data: {} });
+      expect(run(exactToStr, { toString: undefined }).success).toBe(false);
+      expect(run(defValOf, {})).toEqual({ success: true, data: { valueOf: "d" } });
+      const unkRes = run(reqUnk, {});
+      expect(unkRes.success).toBe(false);
+      if (!unkRes.success)
+        expect(unkRes.error.issues[0]).toMatchObject({ expected: "nonoptional", path: ["constructor"] });
+      expect(run(reqUnk, { constructor: Object })).toEqual({ success: true, data: { constructor: Object } });
+      const strRes = run(reqStr, {});
+      expect(strRes.success).toBe(false);
+      if (!strRes.success) expect(strRes.error.issues[0]!.message).toContain("received undefined");
+    }
+
+    expect(z.compile(reqUnk).validate({})).toBe(false);
+    expect(z.compile(optCtor).validate({})).toBe(true);
+    expect(await optCtor.safeParseAsync({})).toEqual({ success: true, data: {} });
+    expect((await reqUnk.safeParseAsync({})).success).toBe(false);
+    expect(await defValOf.safeParseAsync({})).toEqual({ success: true, data: { valueOf: "d" } });
+  }
+
+  // null-prototype objects, own getters (read once), and class prototypes
+  const nullProto = Object.create(null);
+  expect(z.object({ toString: z.string().optional() }).parse(nullProto)).toEqual({});
+  expect(z.object({ toString: z.string() }).parse(Object.assign(Object.create(null), { toString: "ok" }))).toEqual({
+    toString: "ok",
+  });
+
+  let getterReads = 0;
+  const withGetter = {
+    get toString() {
+      getterReads++;
+      return "hi";
+    },
+  };
+  expect(z.object({ toString: z.string() }).parse(withGetter)).toEqual({ toString: "hi" });
+  expect(getterReads).toBe(1);
+
+  class Custom {
+    toString() {
+      return "custom";
+    }
+  }
+  class Plain {}
+  expect(z.object({ toString: z.function() }).safeParse(new Custom()).success).toBe(true);
+  expect(z.object({ toString: z.string().optional() }).parse(new Plain())).toEqual({});
+
+  // backward encode and discriminatedUnion parity
+  expect(z.encode(z.object({ toString: z.string().optional() }), {} as { toString?: string })).toEqual({});
+  const du = z.discriminatedUnion("toString", [
+    z.object({ toString: z.literal("a") }),
+    z.object({ toString: z.literal("b").optional() }),
+  ]);
+  expect(du.parse({})).toEqual({});
+  expect(z.compile(du).parse({})).toEqual({});
+});

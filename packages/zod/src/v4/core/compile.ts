@@ -1342,14 +1342,32 @@ function generateObjectCheck(
 
   // Map from key to output accessor for that property
   const propOutputs = new Map<string | symbol, string>();
+  const presentExprs = new Map<string | symbol, string>();
 
   // Validate each property and collect output accessors
   for (const key of allKeys) {
     const propSchema = propShape[key]!;
     const kx = keyExpr(key);
+    const isProto = typeof key === "string" && Object.prototype.hasOwnProperty.call(Object.prototype, key);
     // Always cache the property read: the runtime reads input[key] exactly once, so a getter must not be re-read by checks or output assembly.
-    const inputVar = newVar(ctx);
-    doc.write(`const ${inputVar} = ${accessor}[${kx}];`);
+    let inputVar: string;
+    let presentExpr: string;
+    if (isProto) {
+      const rawVar = newVar(ctx);
+      const presentVar = newVar(ctx);
+      inputVar = newVar(ctx);
+      doc.write(`const ${rawVar} = ${accessor}[${kx}];`);
+      doc.write(
+        `const ${presentVar} = ${rawVar} === undefined ? ${kx} in ${accessor} : ${rawVar} !== Object.prototype[${kx}] || Object.prototype.hasOwnProperty.call(${accessor}, ${kx});`
+      );
+      doc.write(`const ${inputVar} = ${presentVar} ? ${rawVar} : undefined;`);
+      presentExpr = presentVar;
+    } else {
+      inputVar = newVar(ctx);
+      doc.write(`const ${inputVar} = ${accessor}[${kx}];`);
+      presentExpr = `${kx} in ${accessor}`;
+    }
+    presentExprs.set(key, presentExpr);
 
     if (propSchema._zod.optin !== undefined && needsAbsentFallback(propSchema)) {
       // Any optin rung means the key may be omitted. The runtime runs the property anyway and ignores issues only when the key is genuinely absent, which is what makes exactOptional compositional.
@@ -1367,7 +1385,7 @@ function generateObjectCheck(
       if (!bails) {
         doc.write(`if (${outputVar} === INVALID) {`);
         doc.indented((d) => {
-          d.write(`if (${kx} in ${accessor}) return INVALID;`);
+          d.write(`if (${presentExpr}) return INVALID;`);
           d.write(`${outputVar} = undefined;`);
         });
         doc.write(`}`);
@@ -1377,7 +1395,7 @@ function generateObjectCheck(
       propOutputs.set(key, outputVar);
     } else {
       if (requiresPresenceCheck(propSchema)) {
-        doc.write(`if (!(${kx} in ${accessor})) return INVALID;`);
+        doc.write(`if (!(${presentExpr})) return INVALID;`);
       }
 
       // Generate check and get output accessor
@@ -1440,10 +1458,11 @@ function generateObjectCheck(
     const k = allKeys[i]!;
     const kx = keyExpr(k);
     const out = propOutputs.get(k);
+    const presentExpr = presentExprs.get(k)!;
     if (dropsWhenAbsent(propShape[k]!)) {
-      doc.write(`if (${kx} in ${accessor}) ${outputVar}[${kx}] = ${out};`);
+      doc.write(`if (${presentExpr}) ${outputVar}[${kx}] = ${out};`);
     } else if (mayOmitUndefined(propShape[k]!)) {
-      doc.write(`if (${out} !== undefined || ${kx} in ${accessor}) ${outputVar}[${kx}] = ${out};`);
+      doc.write(`if (${out} !== undefined || ${presentExpr}) ${outputVar}[${kx}] = ${out};`);
     } else {
       doc.write(`${outputVar}[${kx}] = ${out};`);
     }
@@ -2144,7 +2163,16 @@ function generateDiscriminatedUnionCheck(
 
   const discVar = newVar(ctx);
   const outputVar = buildsValue ? newVar(ctx) : null;
-  doc.write(`const ${discVar} = ${accessor}?.[${util.esc(def.discriminator)}];`);
+  const dk = util.esc(def.discriminator);
+  if (Object.prototype.hasOwnProperty.call(Object.prototype, def.discriminator)) {
+    const rawVar = newVar(ctx);
+    doc.write(`const ${rawVar} = ${accessor}?.[${dk}];`);
+    doc.write(
+      `const ${discVar} = ${rawVar} === undefined || (${rawVar} === Object.prototype[${dk}] && !Object.prototype.hasOwnProperty.call(${accessor}, ${dk})) ? undefined : ${rawVar};`
+    );
+  } else {
+    doc.write(`const ${discVar} = ${accessor}?.[${dk}];`);
+  }
   if (outputVar) doc.write(`let ${outputVar};`);
 
   let firstBranch = true;
