@@ -293,8 +293,9 @@ function parseNfaEscape(
   pos: number,
   inClass: boolean,
   captures: number,
-  hasNamed: boolean
-): { next: number; ch?: number; ranges?: number[]; assert?: number } | null {
+  hasNamed: boolean,
+  relaxBackrefs = false
+): { next: number; ch?: number; ranges?: number[]; assert?: number; backref?: true } | null {
   if (pos >= src.length) return null;
   let i = pos;
   const c = src.charCodeAt(i++);
@@ -314,7 +315,7 @@ function parseNfaEscape(
         if (dec <= captures) dec = dec * 10 + (d - 48);
         j++;
       }
-      if (dec <= captures) return null;
+      if (dec <= captures) return relaxBackrefs ? { next: j, backref: true } : null;
     }
     if (c >= 56) return { next: i, ch: c };
     return readOctal(src, i, c);
@@ -336,7 +337,12 @@ function parseNfaEscape(
     }
     return { next: i - 1, ch: 92 };
   }
-  if (c === 107) return inClass || !hasNamed ? { next: i, ch: 107 } : null;
+  if (c === 107) {
+    if (inClass || !hasNamed) return { next: i, ch: 107 };
+    if (!relaxBackrefs || i >= src.length || src.charCodeAt(i) !== 60) return null;
+    const end = skipNamedCapture(src, i);
+    return end < 0 ? null : { next: end, backref: true };
+  }
   if (c === 100) return { next: i, ranges: NFA_D };
   if (c === 68) return { next: i, ranges: invertSortedRanges(NFA_D) };
   if (c === 119) return { next: i, ranges: NFA_W };
@@ -1005,11 +1011,12 @@ function factorAlt(branches: NfaNode[]): NfaNode {
   return factorAltSlices(flat, 0, 0);
 }
 
-function parseTemplateNFA(src: string): NfaNode | null {
+function parseTemplateNFA(src: string, relaxBackrefs = false): NfaNode | null {
   const len = src.length;
   const { captures, hasNamed } = scanCaptureInfo(src);
   let i = 0;
   let flags = 0;
+  let negDepth = 0;
 
   function charNode(c: number): NfaNode {
     if (flags & 1 && c >= 65) {
@@ -1156,6 +1163,7 @@ function parseTemplateNFA(src: string): NfaNode | null {
       i++;
       stack.pop();
       flags = cur.savedFlags;
+      if (cur.laMode < 0) negDepth--;
       if (cur.laMode === 0 && !cur.branches && !hasQuantAt(i)) continue;
       const lastSeq = popSeq(items, cur.itemStart);
       let inner: NfaNode;
@@ -1214,6 +1222,7 @@ function parseTemplateNFA(src: string): NfaNode | null {
           i = mod.next;
         }
       }
+      if (laMode < 0) negDepth++;
       stack.push({ branches: null, itemStart: items.length, savedFlags, laMode });
       continue;
     }
@@ -1232,10 +1241,14 @@ function parseTemplateNFA(src: string): NfaNode | null {
       i++;
       atom = parseClass();
     } else if (c === 92) {
-      const esc = parseNfaEscape(src, i + 1, false, captures, hasNamed);
+      const esc = parseNfaEscape(src, i + 1, false, captures, hasNamed, relaxBackrefs);
       if (!esc) return null;
       i = esc.next;
-      if (esc.assert !== undefined) atom = { k: 3, o: esc.assert };
+      if (esc.backref) {
+        // over-approximating inside a negative lookaround would under-approximate the negation
+        if (negDepth > 0) return null;
+        atom = { k: 6, x: { k: 2, r: new Uint16Array([0, 0xffff]) }, lo: 0, hi: -1 };
+      } else if (esc.assert !== undefined) atom = { k: 3, o: esc.assert };
       else if (esc.ch !== undefined) atom = charNode(esc.ch);
       else atom = { k: 2, r: new Uint16Array(esc.ranges!) };
     } else if (c === 42 || c === 43 || c === 63) {
@@ -2488,6 +2501,241 @@ function runTemplateNFA(nfa: TemplateNFA, input: string): boolean | null {
   }
 }
 
+interface BackrefSplit {
+  prefixNfa: TemplateNFA | null;
+  revSuffixNfa: TemplateNFA | null;
+  tailRe: RegExp | null;
+  midRe: RegExp | null;
+}
+
+// split top-level ^...$ sequence into atomic regex units when there is no top-level alternation
+function splitTopLevelUnits(src: string): string[] | null {
+  const len = src.length;
+  if (len < 2 || src.charCodeAt(0) !== 94 || src.charCodeAt(len - 1) !== 36) return null;
+  const units: string[] = [];
+  let i = 1;
+  const end = len - 1;
+  while (i < end) {
+    const start = i;
+    const c = src.charCodeAt(i);
+    if (c === 124 || c === 41) return null;
+    if (c === 92) {
+      i += 2;
+      if (i > end) return null;
+    } else if (c === 91) {
+      i++;
+      while (i < end && src.charCodeAt(i) !== 93) i += src.charCodeAt(i) === 92 ? 2 : 1;
+      if (i >= end) return null;
+      i++;
+    } else if (c === 40) {
+      let depth = 1;
+      i++;
+      while (i < end && depth > 0) {
+        const ch = src.charCodeAt(i);
+        if (ch === 92) i += 2;
+        else if (ch === 91) {
+          i++;
+          while (i < end && src.charCodeAt(i) !== 93) i += src.charCodeAt(i) === 92 ? 2 : 1;
+          i++;
+        } else {
+          if (ch === 40) depth++;
+          else if (ch === 41) depth--;
+          i++;
+        }
+      }
+      if (depth !== 0) return null;
+    } else {
+      i++;
+    }
+    if (i < end) {
+      const q = src.charCodeAt(i);
+      if (q === 42 || q === 43 || q === 63) {
+        i++;
+        if (i < end && src.charCodeAt(i) === 63) i++;
+      } else if (q === 123) {
+        const bq = tryParseBraceQuant(src, i);
+        if (bq && bq.next <= end) {
+          i = bq.next;
+          if (i < end && src.charCodeAt(i) === 63) i++;
+        }
+      }
+    }
+    units.push(src.slice(start, i));
+  }
+  return units.length >= 2 ? units : null;
+}
+
+// returns -1 if a named backreference is present, >0 for the highest numeric backreference, or 0 if none
+function scanUnitBackref(seg: string, captures: number, hasNamed: boolean): number {
+  const len = seg.length;
+  let max = 0;
+  for (let i = 0; i < len; ) {
+    const c = seg.charCodeAt(i);
+    if (c === 91) {
+      i++;
+      while (i < len && seg.charCodeAt(i) !== 93) i += seg.charCodeAt(i) === 92 ? 2 : 1;
+      i++;
+      continue;
+    }
+    if (c === 92 && i + 1 < len) {
+      const n = seg.charCodeAt(i + 1);
+      if (n >= 49 && n <= 57 && captures > 0) {
+        let dec = n - 48;
+        let j = i + 2;
+        while (j < len) {
+          const d = seg.charCodeAt(j);
+          if (d < 48 || d > 57) break;
+          if (dec <= captures) dec = dec * 10 + (d - 48);
+          j++;
+        }
+        if (dec <= captures && dec > max) max = dec;
+        i = j;
+        continue;
+      }
+      if (n === 107 && hasNamed) return -1;
+      i += 2;
+      continue;
+    }
+    i++;
+  }
+  return max;
+}
+
+function hasBoundaryAssert(seg: string): boolean {
+  const len = seg.length;
+  for (let i = 0; i < len; ) {
+    const c = seg.charCodeAt(i);
+    if (c === 91) {
+      i++;
+      while (i < len && seg.charCodeAt(i) !== 93) i += seg.charCodeAt(i) === 92 ? 2 : 1;
+      i++;
+      continue;
+    }
+    if (c === 94 || c === 36) return true;
+    if (c === 92 && i + 1 < len) {
+      const n = seg.charCodeAt(i + 1);
+      if (n === 98 || n === 66) return true;
+      i += 2;
+      continue;
+    }
+    if (c === 40 && i + 2 < len && seg.charCodeAt(i + 1) === 63) {
+      const n = seg.charCodeAt(i + 2);
+      if (n === 61 || n === 33) return true;
+      if (n === 60 && i + 3 < len && (seg.charCodeAt(i + 3) === 61 || seg.charCodeAt(i + 3) === 33)) return true;
+    }
+    i++;
+  }
+  return false;
+}
+
+// isolate backreference-bearing top-level units so safe prefix and suffix parts still execute in linear NFA time
+function buildBackrefSplit(src: string): BackrefSplit | null {
+  const units = splitTopLevelUnits(src);
+  if (!units) return null;
+  const { captures, hasNamed } = scanCaptureInfo(src);
+  let firstUnsafe = -1;
+  let lastUnsafe = -1;
+  let firstCap = units.length;
+  for (let idx = 0; idx < units.length; idx++) {
+    const u = units[idx]!;
+    if (firstCap === units.length && scanCaptureInfo(u).captures > 0) firstCap = idx;
+    if (scanUnitBackref(u, captures, hasNamed) !== 0 || parseTemplateNFA(u) === null) {
+      if (firstUnsafe < 0) firstUnsafe = idx;
+      lastUnsafe = idx;
+    }
+  }
+  if (firstUnsafe < 0) return null;
+  // keep any preceding capture group inside midSrc so backreference indices stay unchanged
+  if (firstCap < firstUnsafe) firstUnsafe = firstCap;
+
+  let prefixNfa: TemplateNFA | null = null;
+  if (firstUnsafe > 0) {
+    const prefixSrc = `^${units.slice(0, firstUnsafe).join("")}`;
+    const prefixAst = parseTemplateNFA(prefixSrc);
+    const compiled = prefixAst ? compileNfaNode(prefixAst, [], { used: 0 }, true, true, -1, new Map()) : null;
+    if (compiled?.anchoredStart) prefixNfa = compiled;
+    else firstUnsafe = 0;
+  }
+
+  let revSuffixNfa: TemplateNFA | null = null;
+  const midSrc = units.slice(firstUnsafe, lastUnsafe + 1).join("");
+  if (lastUnsafe < units.length - 1 && !hasBoundaryAssert(midSrc)) {
+    const suffixSrc = `${units.slice(lastUnsafe + 1).join("")}$`;
+    const midInfo = scanCaptureInfo(midSrc);
+    const sufInfo = scanCaptureInfo(suffixSrc);
+    const midRef = scanUnitBackref(midSrc, captures, hasNamed);
+    // keep any forward-referenced numeric or named capture group inside midSrc
+    if (sufInfo.captures === 0 || (!sufInfo.hasNamed && midRef >= 0 && midRef <= midInfo.captures)) {
+      const suffixAst = parseTemplateNFA(suffixSrc);
+      const revAst = suffixAst ? reverseNfaNode(suffixAst) : null;
+      if (revAst) {
+        revSuffixNfa = compileNfaNode(revAst, [], { used: 0 }, false, false, -1, new Map());
+      }
+    }
+  }
+
+  if (!prefixNfa && !revSuffixNfa) return null;
+  try {
+    if (prefixNfa && !revSuffixNfa) {
+      return {
+        prefixNfa,
+        revSuffixNfa: null,
+        tailRe: new RegExp(`${units.slice(firstUnsafe).join("")}$`, "y"),
+        midRe: null,
+      };
+    }
+    return { prefixNfa, revSuffixNfa, tailRe: null, midRe: new RegExp(`^${midSrc}$`) };
+  } catch {
+    return null;
+  }
+}
+
+function runBackrefSplit(split: BackrefSplit, input: string): boolean | null {
+  const len = input.length;
+  grpWords = 0;
+  try {
+    if (split.prefixNfa && split.tailRe) {
+      const pNfa = split.prefixNfa;
+      const pCtx = pNfa.lookaheads.length > 0 ? new Array<LaState | undefined>(pNfa.lookaheads.length) : null;
+      const pTable = runNfaTable(pNfa, input, len, true, 0, pCtx, true);
+      const tailRe = split.tailRe;
+      for (let p = 0; p <= len; p++) {
+        if (pTable[p] === 1) {
+          tailRe.lastIndex = p;
+          if (tailRe.test(input)) return true;
+        }
+      }
+      return false;
+    }
+    const sNfa = split.revSuffixNfa!;
+    const sCtx = sNfa.lookaheads.length > 0 ? new Array<LaState | undefined>(sNfa.lookaheads.length) : null;
+    const sTable = runNfaTable(sNfa, input, len, false, 0, sCtx, true);
+    const midRe = split.midRe!;
+    if (!split.prefixNfa) {
+      for (let q = 0; q <= len; q++) {
+        if (sTable[q] === 1 && midRe.test(input.slice(0, q))) return true;
+      }
+      return false;
+    }
+    const pNfa = split.prefixNfa;
+    const pCtx = pNfa.lookaheads.length > 0 ? new Array<LaState | undefined>(pNfa.lookaheads.length) : null;
+    const pTable = runNfaTable(pNfa, input, len, true, 0, pCtx, true);
+    let checks = 0;
+    for (let p = 0; p <= len; p++) {
+      if (pTable[p] !== 1) continue;
+      for (let q = p; q <= len; q++) {
+        if (sTable[q] !== 1) continue;
+        if (++checks > 50_000) return null;
+        if (midRe.test(input.slice(p, q))) return true;
+      }
+    }
+    return false;
+  } catch (e) {
+    if (e === NFA_GRP_OVERFLOW) return null;
+    throw e;
+  }
+}
+
 export function makeTemplateMatcher(pattern: RegExp, source: string, fast: string): { test(input: string): boolean } {
   if (pattern.flags) return pattern;
   const src = pattern.source;
@@ -2500,6 +2748,7 @@ export function makeTemplateMatcher(pattern: RegExp, source: string, fast: strin
   let failedBound = Number.POSITIVE_INFINITY;
   let relaxedNfa: TemplateNFA | null | undefined;
   let prefixSplit: { prefixNfa: TemplateNFA; tailRe: RegExp } | null | undefined;
+  let backrefSplit: BackrefSplit | null | undefined;
   const getFallback = (): RegExp => {
     if (!fallback) fallback = fast === source ? pattern : new RegExp(`^${fast}$`);
     return fallback;
@@ -2531,6 +2780,18 @@ export function makeTemplateMatcher(pattern: RegExp, source: string, fast: strin
           if (e !== NFA_GRP_OVERFLOW) throw e;
         }
       }
+    } else {
+      if (relaxedNfa === undefined) {
+        const rAst = parseTemplateNFA(src, true);
+        const relaxed = rAst ? relaxNfaNode(rAst) : null;
+        relaxedNfa = relaxed ? compileNfaNode(relaxed, [], { used: 0 }, true, true, -1, new Map()) : null;
+      }
+      if (relaxedNfa && runTemplateNFA(relaxedNfa, input) === false) return false;
+      if (backrefSplit === undefined) backrefSplit = buildBackrefSplit(src);
+      if (backrefSplit) {
+        const res = runBackrefSplit(backrefSplit, input);
+        if (res !== null) return res;
+      }
     }
     return getFallback().test(input);
   };
@@ -2546,8 +2807,7 @@ export function makeTemplateMatcher(pattern: RegExp, source: string, fast: strin
       if (ast === undefined) {
         ast = parseTemplateNFA(src);
         if (!ast) {
-          compiled = getFallback();
-          return compiled.test(input);
+          return runFallback(input);
         }
         const nfa = compileNfaNode(ast, [], { used: 0 }, true, true, -1, new Map());
         if (nfa) {
@@ -2556,6 +2816,7 @@ export function makeTemplateMatcher(pattern: RegExp, source: string, fast: strin
           return runOrFallback(nfa, input);
         }
       }
+      if (!ast) return runFallback(input);
       // unbounded unroll hit state cap; clamp group repeats to a power-of-2 input bound
       const len = input.length;
       if (boundedNfa && len <= boundedBound) return runOrFallback(boundedNfa, input);

@@ -1345,3 +1345,58 @@ test("grouped zero-width assertions, huge single-atom bounds, exact single-atom 
   expect(deepAlt.safeParse("z!").success).toBe(true);
   expect(deepAlt.safeParse("ba!").success).toBe(true);
 });
+
+test("backreference parts do not poison unrelated template literal parts into backtracking ReDoS", () => {
+  const sExp = z.templateLiteral([z.string().regex(/(a)\1/), z.string().regex(/(?:b+)+/), "!"]);
+  const sCub = z.templateLiteral([
+    z.string().regex(/(a)\1/),
+    z.string().regex(/[a-z]+/),
+    z.string().regex(/[a-z]+/),
+    z.string().regex(/[a-z]+/),
+    "!",
+  ]);
+  const sNamed = z.templateLiteral([z.string().regex(/(?<g>a)\k<g>/), z.string().regex(/(?:b+)+/), "!"]);
+  const sRev = z.templateLiteral([z.string().regex(/(?:b+)+/), z.string().regex(/(a)\1/), "!"]);
+  const sDiff = z.templateLiteral([z.string().regex(/([ab])\1/), z.string().regex(/(?:b+)+/), "!"]);
+
+  const hostile: [z.ZodTemplateLiteral<string>, string][] = [
+    [sExp, `aa${"b".repeat(25)}?`],
+    [sCub, `aa${"b".repeat(800)}?`],
+    [sNamed, `aa${"b".repeat(25)}?`],
+    [sRev, `${"b".repeat(25)}ab!`],
+    [sDiff, `ab${"b".repeat(25)}!`],
+  ];
+  for (const [schema, payload] of hostile) {
+    for (const target of [schema, z.compile(schema, { strict: true })]) {
+      const t0 = performance.now();
+      expect(target.safeParse(payload).success).toBe(false);
+      expect(performance.now() - t0).toBeLessThan(50);
+    }
+  }
+
+  // semantic parity: valid matches, greedy backreference splits, and negative lookahead with backreference
+  expect(sExp.safeParse(`aa${"b".repeat(25)}!`).success).toBe(true);
+  expect(sCub.safeParse(`aa${"b".repeat(800)}!`).success).toBe(true);
+  expect(sNamed.safeParse(`aa${"b".repeat(25)}!`).success).toBe(true);
+  expect(sRev.safeParse(`${"b".repeat(25)}aa!`).success).toBe(true);
+  expect(sDiff.safeParse(`aa${"b".repeat(25)}!`).success).toBe(true);
+  expect(sDiff.safeParse(`bb${"b".repeat(25)}!`).success).toBe(true);
+
+  const greedySplit = z.templateLiteral([z.string().regex(/(a+)\1/), "aa"]);
+  expect(greedySplit.safeParse("aaaa").success).toBe(true);
+  expect(greedySplit.safeParse("aaaaaa").success).toBe(true);
+  expect(greedySplit.safeParse("aaa").success).toBe(false);
+
+  const negLaBackref = z.templateLiteral([z.string().regex(/(?!(a)\1)../), "!"]);
+  expect(negLaBackref.safeParse("ab!").success).toBe(true);
+  expect(negLaBackref.safeParse("aa!").success).toBe(false);
+
+  const ref1 = "\\1";
+  const crossRef = z.templateLiteral([
+    z.string().regex(/(a)/),
+    z.string().regex(/b/),
+    z.string().regex(new RegExp(ref1)),
+  ]);
+  expect(crossRef.safeParse("aba").success).toBe(true);
+  expect(crossRef.safeParse("abb").success).toBe(false);
+});
