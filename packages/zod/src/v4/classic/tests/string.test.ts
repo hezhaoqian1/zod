@@ -426,6 +426,37 @@ test("jwt token", () => {
   expect(z.compile(jwt).safeParse(mod2Token)).toEqual({ success: true, data: mod2Token });
   expect(es256jwt.safeParse(jkuToken).success).toBe(false);
   expect(jwt.safeParse("aaaaa.b.c").success).toBe(false);
+
+  // reject malformed partial padding, non-base64url chars (+, /, =), and whitespace
+  for (const bad of [
+    "eyJhbGciOiJBQkMifQ=.p.s",
+    "eyJhbGciOiJBQkMifQ==.p.s",
+    "eyJhbGciOiJSUzI1NiIsImtpZCI6Ij8+In0.p.s",
+    "eyJhbGciOiJSUzI1NiIsImtpZCI6Ij8/In0.p.s",
+    "    eyJhbGciOiJFUzI1NiJ9.p.s",
+    "eyJhbGci\t\n  OiJFUzI1NiJ9.p.s",
+  ]) {
+    expect(jwt.safeParse(bad).success).toBe(false);
+    expect(z.compile(jwt).validate(bad)).toBe(false);
+  }
+
+  // ignore Object.prototype.alg / typ pollution on decoded headers
+  let emptyObjRes: boolean;
+  let arrRes: boolean;
+  let validOmitTypRes: boolean;
+  (Object.prototype as any).alg = "HS256";
+  (Object.prototype as any).typ = "POLLUTED";
+  try {
+    emptyObjRes = jwt.safeParse("e30.p.s").success;
+    arrRes = jwt.safeParse("W10.p.s").success;
+    validOmitTypRes = jwt.safeParse(d4).success;
+  } finally {
+    delete (Object.prototype as any).alg;
+    delete (Object.prototype as any).typ;
+  }
+  expect(emptyObjRes).toBe(false);
+  expect(arrRes).toBe(false);
+  expect(validOmitTypRes).toBe(true);
 });
 
 test("url validations", () => {

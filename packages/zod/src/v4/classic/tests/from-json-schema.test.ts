@@ -2382,12 +2382,19 @@ test("Unicode patterns, legacy fallback, and idn-email round-trip (#6751)", () =
   expect(typelessIdn.safeParse(42).success).toBe(true);
 
   const idnZod = z.email({ pattern: z.regexes.idnEmail });
+  // classic .format getter stays "email"; only JSON Schema output maps idnEmail/unicodeEmail to "idn-email"
+  expect(idnZod.format).toBe("email");
+  expect(z.email({ pattern: z.regexes.unicodeEmail }).format).toBe("email");
   const idnJson = z.toJSONSchema(idnZod);
   expect(idnJson.format).toBe("idn-email");
   const idnRoundTrip = fromJSONSchema(idnJson as any);
   expect(idnRoundTrip.safeParse("josé@example.com").success).toBe(true);
   expect(idnRoundTrip.safeParse("not an email").success).toBe(false);
   expect(z.toJSONSchema(z.email({ pattern: z.regexes.unicodeEmail })).format).toBe("idn-email");
+  expect(z.toJSONSchema(idnZod.includes("@")).format).toBe("idn-email");
+  expect(z.toJSONSchema(idnZod.check(z.email())).format).toBe("email");
+  expect(z.toJSONSchema(idnZod.toLowerCase(), { io: "input" }).format).toBe("idn-email");
+  expect(z.toJSONSchema(idnZod.toLowerCase(), { io: "output" }).format).toBeUndefined();
   // default ASCII email stays format: "email"
   expect(z.toJSONSchema(z.email()).format).toBe("email");
 });
@@ -2450,4 +2457,24 @@ test("rejects $dynamicRef in draft-2020-12 while preserving data objects and old
   );
   expect(draft7.parse("ok")).toBe("ok");
   expect(reg.get(draft7)?.$dynamicRef).toBe("#legacy");
+
+  // Object.prototype.$dynamicRef pollution neither triggers rejection nor leaks into metadata
+  const regPolluted = z.registry<Record<string, unknown>>();
+  let polluted2020: z.ZodType;
+  let pollutedDraft7: z.ZodType;
+  let leakedMeta: Record<string, unknown> | undefined;
+  (Object.prototype as any).$dynamicRef = "#polluted";
+  try {
+    polluted2020 = fromJSONSchema({ type: "string" });
+    pollutedDraft7 = fromJSONSchema(
+      { $schema: "http://json-schema.org/draft-07/schema#", type: "string" },
+      { registry: regPolluted }
+    );
+    leakedMeta = regPolluted.get(pollutedDraft7);
+  } finally {
+    delete (Object.prototype as any).$dynamicRef;
+  }
+  expect(polluted2020.parse("ok")).toBe("ok");
+  expect(pollutedDraft7.parse("ok")).toBe("ok");
+  expect(leakedMeta).toBeUndefined();
 });

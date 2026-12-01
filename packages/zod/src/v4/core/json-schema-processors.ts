@@ -32,6 +32,7 @@ interface CheckAggregate<N extends Bound = Bound> {
   exclusiveMaximum?: N;
   multipleOf?: number[];
   format?: string;
+  formatPattern?: RegExp | undefined;
   // ORed across formats: any integer format keeps the conjunction integer, whatever format lands last
   isInt?: boolean;
   patterns?: Set<RegExp>;
@@ -63,8 +64,9 @@ const intersectMime = (agg: CheckAggregate, mime: string[]): void => {
   agg.mime = agg.mime ? agg.mime.filter((m) => mime.includes(m)) : [...mime];
 };
 // last-wins, matching the bag's historical write order; the flag keeps an integer format from being lost to a later float one
-const setFormat = (agg: CheckAggregate, format: string): void => {
+const setFormat = (agg: CheckAggregate, format: string, pattern?: RegExp): void => {
   agg.format = format;
+  agg.formatPattern = pattern;
   if (format.includes("int")) agg.isInt = true;
 };
 
@@ -94,9 +96,7 @@ const contributors: Record<string, Contributor> = {
   size_equals: (agg, def) => narrowBoth(agg, def.size),
   string_format: (agg, def, ch) => {
     // includes/starts_with/ends_with carry only a pattern
-    if ((ch._zod as any).traits.has("$ZodCheckStringFormat")) {
-      setFormat(agg, def.format === "email" && def.pattern === regexes.idnEmail ? "idn-email" : def.format);
-    }
+    if ((ch._zod as any).traits.has("$ZodCheckStringFormat")) setFormat(agg, def.format, def.pattern);
     if (def.pattern) addPattern(agg, def.pattern);
     if (def.format === "base64" || def.format === "base64url") agg.contentEncoding = def.format;
     if (def.local || def.precision === -1) agg.laxFormat = true;
@@ -183,12 +183,18 @@ const exactPattern = (p: RegExp): RegExp => exactPatterns.get(p) ?? p;
 export const stringProcessor: Processor<schemas.$ZodString> = (schema, ctx, _json, _params) => {
   const json = _json as JSONSchema.StringSchema;
   json.type = "string";
-  const { minimum, maximum, format, patterns, contentEncoding, laxFormat } = aggregateChecks(schema, ctx.io);
+  const { minimum, maximum, format, formatPattern, patterns, contentEncoding, laxFormat } = aggregateChecks(
+    schema,
+    ctx.io
+  );
   if (typeof minimum === "number") json.minLength = minimum;
   if (typeof maximum === "number") json.maxLength = maximum;
   // custom pattern overrides format
   if (format) {
-    json.format = formatMap[format as checks.$ZodStringFormats] ?? format;
+    json.format =
+      format === "email" && formatPattern === regexes.idnEmail
+        ? "idn-email"
+        : (formatMap[format as checks.$ZodStringFormats] ?? format);
     if (json.format === "") delete json.format; // empty format is not valid
 
     // `z.iso.time()` is never full-time, and `laxFormat` carries the datetime shapes that also accept what their keyword forbids

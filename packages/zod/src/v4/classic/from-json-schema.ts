@@ -765,7 +765,11 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
   }
 
   // Handle unsupported features
-  if (ctx.version === "draft-2020-12" && schema.$dynamicRef !== undefined) {
+  if (
+    ctx.version === "draft-2020-12" &&
+    Object.prototype.hasOwnProperty.call(schema, "$dynamicRef") &&
+    schema.$dynamicRef !== undefined
+  ) {
     throw new Error("$dynamicRef is not supported");
   }
   if (schema.not !== undefined) {
@@ -1290,7 +1294,7 @@ function convertSchema(schema: JSONSchema.JSONSchema | boolean, ctx: ConversionC
 
   const coreMetadataKeys = ["$id", "id", "$comment", "$anchor", "$vocabulary", "$dynamicRef", "$dynamicAnchor"];
   for (const key of coreMetadataKeys) {
-    if (key in schema) {
+    if (Object.prototype.hasOwnProperty.call(schema, key)) {
       extraMeta[key] = schema[key];
     }
   }
