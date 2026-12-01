@@ -409,6 +409,23 @@ test("jwt token", () => {
   // type isn't JWT
   const d5 = makeJwt({ typ: "SUP", alg: "HS256" }, { foo: "bar" });
   expect(() => jwt.parse(d5)).toThrow();
+
+  // base64url header containing '-' and '_' across unpadded remainders (#6629)
+  const jkuToken = makeJwt({ alg: "RS256", jku: "https://idp.example.com/jwks?tenant=abc" }, { sub: "1" });
+  const bothCharsToken = makeJwt({ typ: "JWT", alg: "ES256", kid: "a?b>c?d>" }, { sub: "2" });
+  const mod2Token = makeJwt({ alg: "HS256", kid: "?>!!" }, { sub: "3" });
+  expect(jkuToken.split(".")[0]).toMatch(/[-_]/);
+  expect(bothCharsToken.split(".")[0]).toMatch(/-/);
+  expect(bothCharsToken.split(".")[0]).toMatch(/_/);
+  expect(mod2Token.split(".")[0]!.length % 4).toBe(2);
+  expect(jwt.parse(jkuToken)).toBe(jkuToken);
+  expect(es256jwt.parse(bothCharsToken)).toBe(bothCharsToken);
+  expect(jwt.parse(mod2Token)).toBe(mod2Token);
+  expect(z.compile(jwt).safeParse(jkuToken)).toEqual({ success: true, data: jkuToken });
+  expect(z.compile(es256jwt).safeParse(bothCharsToken)).toEqual({ success: true, data: bothCharsToken });
+  expect(z.compile(jwt).safeParse(mod2Token)).toEqual({ success: true, data: mod2Token });
+  expect(es256jwt.safeParse(jkuToken).success).toBe(false);
+  expect(jwt.safeParse("aaaaa.b.c").success).toBe(false);
 });
 
 test("url validations", () => {
