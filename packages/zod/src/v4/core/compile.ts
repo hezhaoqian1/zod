@@ -1937,19 +1937,11 @@ function generateLiteralCheck(doc: Doc, ctx: CompileContext, schema: SomeType, a
     doc.write(`if (!${literalSet}.has(${accessor})) return INVALID;`);
     return accessor;
   }
-  if (typeof value === "string") {
-    doc.write(`if (${accessor} !== ${util.esc(value)}) return INVALID;`);
-  } else if (typeof value === "number" || typeof value === "boolean") {
-    doc.write(`if (${accessor} !== ${value}) return INVALID;`);
-  } else if (value === null) {
-    doc.write(`if (${accessor} !== null) return INVALID;`);
-  } else if (value === undefined) {
-    doc.write(`if (${accessor} !== undefined) return INVALID;`);
-  } else if (typeof value === "bigint") {
-    doc.write(`if (${accessor} !== ${value}n) return INVALID;`);
-  } else {
+  const expr = primitiveExpr(value);
+  if (expr === null) {
     throw new ZodCompileUnsupportedError(`literal type ${typeof value}`);
   }
+  doc.write(`if (${accessor} !== ${expr}) return INVALID;`);
   return accessor;
 }
 
@@ -1975,7 +1967,7 @@ function generateWrapperCheck(
   return generateCheck(doc, ctx, def.innerType, accessor, buildsValue);
 }
 
-function staticLiteralExpr(ctx: CompileContext, val: unknown): string {
+function primitiveExpr(val: unknown): string | null {
   if (typeof val === "string") return util.esc(val);
   if (typeof val === "number") {
     if (Number.isNaN(val)) return "NaN";
@@ -1984,7 +1976,7 @@ function staticLiteralExpr(ctx: CompileContext, val: unknown): string {
   }
   if (typeof val === "boolean" || val === null || val === undefined) return String(val);
   if (typeof val === "bigint") return `${val}n`;
-  return addConstant(ctx, val);
+  return null;
 }
 
 function generateDefaultCheck(
@@ -2002,7 +1994,7 @@ function generateDefaultCheck(
   const defaultExpr = descriptor
     ? isGetter
       ? `${addUserConstant(ctx, () => (schema._zod.def as unknown as { defaultValue: unknown }).defaultValue)}()`
-      : staticLiteralExpr(ctx, descriptor.value)
+      : (primitiveExpr(descriptor.value) ?? addConstant(ctx, descriptor.value))
     : undefined;
 
   // prefault differs from default: undefined-input is first replaced with the prefault value, then run through the inner schema.
@@ -2358,12 +2350,8 @@ function generateDiscriminatedUnionCheck(
 }
 
 function discriminatorLiteral(ctx: CompileContext, value: unknown): string {
-  if (typeof value === "string") return util.esc(value);
-  if (typeof value === "number") return String(value);
-  if (typeof value === "boolean") return String(value);
-  if (value === null) return "null";
-  if (value === undefined) return "undefined";
-  if (typeof value === "bigint") return `${value}n`;
+  const expr = primitiveExpr(value);
+  if (expr !== null) return expr;
   if (typeof value === "symbol") return addConstant(ctx, value);
   throw new ZodCompileUnsupportedError(`literal discriminator value ${String(value)}`);
 }
@@ -2425,7 +2413,8 @@ function generateIntersectionCheck(
     collectDisjointObjectShape(def.left, mergedShape, seen) &&
     collectDisjointObjectShape(def.right, mergedShape, seen)
   ) {
-    const wasDefinite = ctx.definite;
+    const prevDefinite = ctx.definite;
+    ctx.definite = true;
     const out = generateObjectCheck(
       doc,
       ctx,
@@ -2433,8 +2422,9 @@ function generateIntersectionCheck(
       accessor,
       buildsValue
     );
-    // if any field carries user code that could throw on the right after a left failure, bail to runtime inside enclosing unions
-    if (wasDefinite && !ctx.definite) ctx.bails = true;
+    // if any field carries user code that could throw on the right after a left failure, bail to runtime inside enclosing unions even when an earlier sibling already cleared ctx.definite
+    if (!ctx.definite) ctx.bails = true;
+    ctx.definite = prevDefinite && ctx.definite;
     return out;
   }
 
@@ -2467,7 +2457,6 @@ function generateRecordCheck(
 
   const outputVar = buildsValue ? newVar(ctx) : null;
   const kVar = newVar(ctx);
-  const valVar = newVar(ctx);
 
   if (outputVar) doc.write(`const ${outputVar} = {};`);
 
@@ -2568,6 +2557,28 @@ function generateRecordCheck(
     keyDef.type === "string" && keyDef.format === undefined && !keyDef.coerce && (keyDef.checks?.length ?? 0) === 0;
   const keyIsStrictString = !isLoose && keyDef.type === "string" && !keyDef.coerce;
   const keyIsStrictNumber = !isLoose && keyDef.type === "number" && !keyDef.coerce;
+  const emitStore = (d: Doc, targetKey: string) => {
+    // read once so an accessor cannot return an unvalidated second value
+    const valueVar = newVar(ctx);
+    d.write(`const ${valueVar} = ${accessor}[${kVar}];`);
+    const valOutput = compileChild(d, ctx, def.valueType, valueVar, buildsValue);
+    if (outputVar && valOutput !== null) d.write(`${outputVar}[${targetKey}] = ${valOutput};`);
+  };
+  const emitNormalizeKey = (d: Doc, targetVar: string) => {
+    d.write(
+      `if (typeof ${targetVar} === "object" || typeof ${targetVar} === "function") ${targetVar} = ${addConstant(ctx, util.toPropertyKey)}(${targetVar});`
+    );
+    // never write an input __proto__, even renamed, nor a key normalized into __proto__
+    d.write(`if (${kVar} === "__proto__" || ${targetVar} === "__proto__") continue;`);
+  };
+  const loosePassThrough = outputVar ? `${outputVar}[${kVar}] = ${accessor}[${kVar}];` : null;
+  const emitLooseSkip = (d: Doc, cond: string) => {
+    d.write(
+      outputVar
+        ? `if (${cond}) { if (${kVar} !== "__proto__") ${loosePassThrough} continue; }`
+        : `if (${cond}) continue;`
+    );
+  };
 
   if (keyIsBareString) {
     // plain z.string() keys: strict rejects own enumerable symbols, loose passes them through unchanged
@@ -2578,17 +2589,15 @@ function generateRecordCheck(
       kVar,
       (d) => {
         d.write(`if (${kVar} === "__proto__") continue;`);
-        d.write(`const ${valVar} = ${accessor}[${kVar}];`);
-        const valOutput = compileChild(d, ctx, def.valueType, valVar, buildsValue);
-        if (outputVar && valOutput !== null) d.write(`${outputVar}[${kVar}] = ${valOutput};`);
+        emitStore(d, kVar);
       },
-      isLoose ? (outputVar ? `${outputVar}[${kVar}] = ${accessor}[${kVar}];` : null) : `return INVALID;`
+      isLoose ? loosePassThrough : `return INVALID;`
     );
     return outputVar;
   }
 
   if (keyIsStrictString || keyIsStrictNumber) {
-    // inline strict string/number key checks directly into the Object.keys loop instead of calling a nested compiled keyFn per key
+    // inline strict string/number key checks directly into emitOwnKeys instead of calling a nested compiled keyFn per key
     const numericConst = keyIsStrictNumber ? addConstant(ctx, regexes.number) : "";
     emitOwnKeys(
       doc,
@@ -2602,22 +2611,16 @@ function generateRecordCheck(
           keyIn = newVar(ctx);
           d.write(`const ${keyIn} = Number(${kVar});`);
         }
-        const outKey = generateCheck(d, ctx, def.keyType, keyIn, true);
+        const outKey = generateCheck(d, ctx, def.keyType, keyIn);
         let targetKey = outKey;
         if (outKey !== keyIn) {
           targetKey = newVar(ctx);
           d.write(`let ${targetKey} = ${outKey};`);
-          d.write(
-            `if (typeof ${targetKey} === "object" || typeof ${targetKey} === "function") ${targetKey} = ${addConstant(ctx, util.toPropertyKey)}(${targetKey});`
-          );
-          d.write(`if (${kVar} === "__proto__" || ${targetKey} === "__proto__") continue;`);
+          emitNormalizeKey(d, targetKey);
         } else if (keyIsStrictString) {
           d.write(`if (${kVar} === "__proto__") continue;`);
         }
-        const valueVar = newVar(ctx);
-        d.write(`const ${valueVar} = ${accessor}[${kVar}];`);
-        const valOutput = compileChild(d, ctx, def.valueType, valueVar, buildsValue);
-        if (outputVar && valOutput !== null) d.write(`${outputVar}[${targetKey}] = ${valOutput};`);
+        emitStore(d, targetKey);
       },
       `return INVALID;`
     );
@@ -2631,9 +2634,8 @@ function generateRecordCheck(
   const keyFast = addConstant(ctx, keyFn);
   const keyIsLooseString = isLoose && keyDef.type === "string" && !keyDef.coerce;
   const keyIsLooseNumber = isLoose && keyDef.type === "number" && !keyDef.coerce;
-  const numericConst = !keyIsLooseString && (!keyFn.bails || keyIsLooseNumber) ? addConstant(ctx, regexes.number) : "";
+  const numericConst = !keyIsLooseString && !keyFn.bails ? addConstant(ctx, regexes.number) : "";
   const outKeyVar = newVar(ctx);
-  const loosePassThrough = outputVar ? `${outputVar}[${kVar}] = ${accessor}[${kVar}];` : null;
 
   // body runs for string keys (and symbol keys unless string/number shortcut handles symbols directly)
   emitOwnKeys(
@@ -2643,11 +2645,7 @@ function generateRecordCheck(
     kVar,
     (d) => {
       if (keyIsLooseNumber && !keyFn.bails) {
-        d.write(
-          outputVar
-            ? `if (!${numericConst}.test(${kVar})) { if (${kVar} !== "__proto__") ${outputVar}[${kVar}] = ${accessor}[${kVar}]; continue; }`
-            : `if (!${numericConst}.test(${kVar})) continue;`
-        );
+        emitLooseSkip(d, `!${numericConst}.test(${kVar})`);
         d.write(`let ${outKeyVar} = ${keyFast}(Number(${kVar}));`);
       } else {
         d.write(`let ${outKeyVar} = ${keyFast}(${kVar});`);
@@ -2661,24 +2659,12 @@ function generateRecordCheck(
       }
       if (isLoose && !keyFn.bails) {
         // loose record keeps non-matching keys unchanged except __proto__
-        d.write(
-          outputVar
-            ? `if (${outKeyVar} === INVALID) { if (${kVar} !== "__proto__") ${outputVar}[${kVar}] = ${accessor}[${kVar}]; continue; }`
-            : `if (${outKeyVar} === INVALID) continue;`
-        );
+        emitLooseSkip(d, `${outKeyVar} === INVALID`);
       } else {
         d.write(`if (${outKeyVar} === INVALID) return INVALID;`);
       }
-      d.write(
-        `if (typeof ${outKeyVar} === "object" || typeof ${outKeyVar} === "function") ${outKeyVar} = ${addConstant(ctx, util.toPropertyKey)}(${outKeyVar});`
-      );
-      // never write an input __proto__, even renamed, nor a key normalized into __proto__
-      d.write(`if (${kVar} === "__proto__" || ${outKeyVar} === "__proto__") continue;`);
-      // read once so an accessor cannot return an unvalidated second value
-      const valueVar = newVar(ctx);
-      d.write(`const ${valueVar} = ${accessor}[${kVar}];`);
-      const valOutput = compileChild(d, ctx, def.valueType, valueVar, buildsValue);
-      if (outputVar && valOutput !== null) d.write(`${outputVar}[${outKeyVar}] = ${valOutput};`);
+      emitNormalizeKey(d, outKeyVar);
+      emitStore(d, outKeyVar);
     },
     (keyIsLooseString || keyIsLooseNumber) && !keyFn.bails ? loosePassThrough : undefined
   );

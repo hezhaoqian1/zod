@@ -3048,6 +3048,10 @@ test("compiled intersections flatten disjoint strip objects, strict/loose adapt 
   expect(overlap.safeParse({ a: "x" }).success).toBe(false);
   const throwInUnion = compile(
     z.union([
+      // prior branch with user refine clears ctx.definite before entering the disjoint intersection
+      z
+        .number()
+        .refine((n) => n > 0),
       z.intersection(
         z.object({ a: z.string() }),
         z.object({
