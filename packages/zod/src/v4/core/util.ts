@@ -1187,6 +1187,12 @@ export function parsedType(data: unknown): errors.$ZodInvalidTypeExpected {
   return t;
 }
 
+/** @internal */
+export function parsedTypeForMessage(data: unknown): errors.$ZodInvalidTypeExpected {
+  if (typeof data === "number" && !Number.isFinite(data)) return Number.isNaN(data) ? "nan" : String(data);
+  return parsedType(data);
+}
+
 //////////    REFINES     //////////
 export function issue(_iss: string, input: any, inst: any): errors.$ZodRawIssue;
 export function issue(_iss: errors.$ZodRawIssue): errors.$ZodRawIssue;

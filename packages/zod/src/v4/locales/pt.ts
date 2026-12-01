@@ -98,7 +98,7 @@ const error: () => errors.$ZodErrorMap = () => {
     switch (issue.code) {
       case "invalid_type": {
         const expected = translateOriginWithArticle(issue.expected, "indefinite");
-        const receivedType = util.parsedType(issue.input);
+        const receivedType = util.parsedTypeForMessage(issue.input);
         const received = translateOriginWithArticle(receivedType, "indefinite");
         return `Entrada inválida: esperava ${expected}, recebeu ${received}`;
       }

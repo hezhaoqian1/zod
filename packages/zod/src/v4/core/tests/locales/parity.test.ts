@@ -65,3 +65,25 @@ test("no locale leaks undefined into a size message for an unsized origin", () =
 
   expect(leaks).toEqual([]);
 });
+
+test("every locale preserves Infinity and -Infinity in invalid_type messages (#6621)", () => {
+  // util.parsedType stays "number" for non-finite non-NaN numbers so existing callers are unaffected
+  expect(z.core.util.parsedType(Number.POSITIVE_INFINITY)).toBe("number");
+  expect(z.core.util.parsedType(Number.NEGATIVE_INFINITY)).toBe("number");
+
+  const misses = names.flatMap((n) => {
+    const map = locales[n]!().localeError as (iss: unknown) => string | undefined;
+    const out: string[] = [];
+    for (const expected of ["string", "number"] as const) {
+      const pos = String(map({ code: "invalid_type", expected, input: Number.POSITIVE_INFINITY, path: [] }));
+      const neg = String(map({ code: "invalid_type", expected, input: Number.NEGATIVE_INFINITY, path: [] }));
+      const nan = String(map({ code: "invalid_type", expected, input: Number.NaN, path: [] }));
+      if (!pos.includes("Infinity") || pos.includes("-Infinity")) out.push(`${n}.${expected}.Infinity:${pos}`);
+      if (!neg.includes("-Infinity")) out.push(`${n}.${expected}.-Infinity:${neg}`);
+      if (!nan.includes("NaN")) out.push(`${n}.${expected}.NaN:${nan}`);
+    }
+    return out;
+  });
+
+  expect(misses).toEqual([]);
+});

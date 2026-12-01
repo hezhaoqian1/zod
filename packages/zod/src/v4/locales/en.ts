@@ -54,19 +54,12 @@ const error: () => errors.$ZodErrorMap = () => {
   };
   const formatDictionary: Record<string, string | undefined> = Object.assign(Object.create(null), FormatDictionary);
 
-  function getTypeName(type: errors.$ZodInvalidTypeExpected, input?: unknown): string {
-    if (type === "number" && typeof input === "number" && !Number.isFinite(input)) {
-      return String(input);
-    }
-    return type === "nan" ? "NaN" : type;
-  }
-
   return (issue) => {
     switch (issue.code) {
       case "invalid_type": {
-        const expected = getTypeName(issue.expected);
-        const receivedType = util.parsedType(issue.input);
-        const received = getTypeName(receivedType, issue.input);
+        const expected = issue.expected === "nan" ? "NaN" : issue.expected;
+        const receivedType = util.parsedTypeForMessage(issue.input);
+        const received = receivedType === "nan" ? "NaN" : receivedType;
         return `Invalid input: expected ${expected}, received ${received}`;
       }
 
