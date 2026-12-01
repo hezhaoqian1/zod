@@ -367,6 +367,52 @@ test("big base64 and base64url", () => {
   expect(z.templateLiteral(["id-", z.base64url()]).safeParse(`id-${bigbase64url}`).success).toBe(true);
 });
 
+test("base64 and base64url validate without calling atob() (#6624)", () => {
+  const origAtob = globalThis.atob;
+  let b64Valid = false;
+  let b64Pad1 = false;
+  let b64Pad2 = false;
+  let b64Underscore = true;
+  let b64MiddlePad = true;
+  let b64ThreePad = true;
+  let b64Space = true;
+  let b64UrlValid = false;
+  let b64UrlMod1 = true;
+  let b64Compiled = false;
+  let b64UrlCompiled = false;
+  const compiledB64 = z.compile(z.base64());
+  const compiledB64Url = z.compile(z.base64url());
+  (globalThis as any).atob = () => {
+    throw new Error("atob should not be called");
+  };
+  try {
+    b64Valid = z.base64().safeParse("UGF0aWVuY2UgaXMgdGhlIGtleSB0byBzdWNjZXNz").success;
+    b64Pad1 = z.base64().safeParse("SGVsbG8gV29ybGQ=").success;
+    b64Pad2 = z.base64().safeParse("MTIzNDU2Nzg5MA==").success;
+    b64Underscore = z.base64().safeParse("AA_A").success;
+    b64MiddlePad = z.base64().safeParse("A=AA").success;
+    b64ThreePad = z.base64().safeParse("A===").success;
+    b64Space = z.base64().safeParse("AA== ").success;
+    b64UrlValid = z.base64url().safeParse("w7_Dv8O-w74K").success;
+    b64UrlMod1 = z.base64url().safeParse("ABCDE").success;
+    b64Compiled = compiledB64.validate("SGVsbG8gV29ybGQ=");
+    b64UrlCompiled = compiledB64Url.validate("w7_Dv8O-w74K");
+  } finally {
+    globalThis.atob = origAtob;
+  }
+  expect(b64Valid).toBe(true);
+  expect(b64Pad1).toBe(true);
+  expect(b64Pad2).toBe(true);
+  expect(b64Underscore).toBe(false);
+  expect(b64MiddlePad).toBe(false);
+  expect(b64ThreePad).toBe(false);
+  expect(b64Space).toBe(false);
+  expect(b64UrlValid).toBe(true);
+  expect(b64UrlMod1).toBe(false);
+  expect(b64Compiled).toBe(true);
+  expect(b64UrlCompiled).toBe(true);
+});
+
 test("template literal composes base64 without alternation leaks", () => {
   // the ^$| alternation in regexes.base64 used to leak: "AAAA" matched with the prefix dropped and "id-AAAA" was rejected
   const tl = z.templateLiteral(["id-", z.base64()]);
