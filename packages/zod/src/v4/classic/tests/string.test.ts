@@ -600,6 +600,49 @@ test("httpurl", () => {
   expect(() => httpUrl.parse("http:/example.com")).toThrow();
 });
 
+test("custom http(s) protocol keeps :// authority guard when normalize is off (#6766)", () => {
+  for (const schema of [
+    z.url({ protocol: /^https$/, normalize: false }),
+    z.url({ protocol: /^https$/ }),
+    z.url({ protocol: /^(https?|wss?)$/, normalize: false }),
+  ]) {
+    for (const run of [(v: string) => schema.safeParse(v), (v: string) => z.compile(schema).safeParse(v)]) {
+      for (const bad of [
+        "https:example.com",
+        "https:/example.com",
+        "https:\\example.com",
+        "https:\\\\example.com",
+        "ht\ntps:example.com",
+        "\x01https:example.com",
+        "https:\n//example.com",
+      ]) {
+        const r = run(bad);
+        expect(r.success).toBe(false);
+        if (!r.success) {
+          expect(r.error.issues[0]).toMatchObject({
+            code: "invalid_format",
+            format: "url",
+            note: "Invalid URL format",
+          });
+        }
+      }
+      expect(run("https://example.com")).toEqual({ success: true, data: "https://example.com" });
+      expect(run("HTTPS://example.com/a")).toEqual({ success: true, data: "HTTPS://example.com/a" });
+      expect(run("https://exa\nmple.com")).toEqual({ success: true, data: "https://example.com" });
+    }
+  }
+  const httpsOnly = z.url({ protocol: /^https$/, normalize: false });
+  const wrongProto = httpsOnly.safeParse("http://example.com");
+  expect(wrongProto.success).toBe(false);
+  if (!wrongProto.success) expect(wrongProto.error.issues[0]).toMatchObject({ note: "Invalid protocol" });
+  const ftpWrong = httpsOnly.safeParse("ftp://example.com");
+  expect(ftpWrong.success).toBe(false);
+  if (!ftpWrong.success) expect(ftpWrong.error.issues[0]).toMatchObject({ note: "Invalid protocol" });
+
+  expect(z.url({ protocol: /^mailto$/, normalize: false }).parse("mailto:a@b.com")).toBe("mailto:a@b.com");
+  expect(z.url({ protocol: /^https$/, normalize: true }).parse("https:example.com")).toBe("https://example.com/");
+});
+
 test("url error overrides", () => {
   try {
     z.string().url().parse("https");

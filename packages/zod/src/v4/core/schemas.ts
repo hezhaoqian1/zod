@@ -535,26 +535,42 @@ export function validateURL(
   return parseURLObject(trimmed, def);
 }
 
+const httpAuthority = /^https?:\/\//i;
+
 /** Parses a URL while preserving the non-normalizing HTTP guard. */
 export function parseURLObject(
   trimmed: string,
   def: Pick<$ZodURLDef, "protocol" | "normalize">
 ): URL | typeof URL_BAD_FORMAT | typeof URL_UNPARSEABLE {
-  // When normalize is off, require :// for http/https URLs. This prevents strings like "http:example.com" or "https:/path" from being silently accepted
-  if (!def.normalize && def.protocol?.source === regexes.httpProtocol.source && !/^https?:\/\//i.test(trimmed)) {
+  const guardProtocol = !def.normalize ? def.protocol : undefined;
+  const isHttpProtocol = guardProtocol?.source === regexes.httpProtocol.source;
+  // require :// for http/https URLs when normalize is off so "http:example.com" or "https:/path" are rejected
+  if (isHttpProtocol && !httpAuthority.test(trimmed)) {
     return URL_BAD_FORMAT;
   }
 
+  let url: URL | null;
   try {
     if (typeof URL !== "undefined") {
       const URLStatic = URL as typeof URL & { parse?: (input: string) => URL | null };
-      if (typeof URLStatic.parse === "function") return URLStatic.parse(trimmed) ?? URL_UNPARSEABLE;
+      url = typeof URLStatic.parse === "function" ? URLStatic.parse(trimmed) : new URL(trimmed);
+    } else {
+      // @ts-ignore
+      url = new URL(trimmed);
     }
-    // @ts-ignore
-    return new URL(trimmed);
   } catch {
     return URL_UNPARSEABLE;
   }
+  if (!url) return URL_UNPARSEABLE;
+  if (
+    guardProtocol &&
+    !isHttpProtocol &&
+    (url.protocol === "http:" || url.protocol === "https:") &&
+    !httpAuthority.test(trimmed)
+  ) {
+    return URL_BAD_FORMAT;
+  }
+  return url;
 }
 
 const asciiTabOrNewline = /[\t\n\r]/g;
