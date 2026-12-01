@@ -2433,8 +2433,9 @@ function deepPartialify(schema: ZodTypeAny): any {
   if (schema instanceof ZodObject) {
     const newShape: any = {};
 
-    for (const key of Object.keys(schema.shape)) {
-      const fieldSchema = schema.shape[key];
+    const shape = schema.shape;
+    for (const key of Object.keys(shape)) {
+      const fieldSchema = shape[key];
       newShape[key] = ZodOptional.create(deepPartialify(fieldSchema));
     }
     return new ZodObject({

@@ -149,6 +149,10 @@ const RECOGNIZED_KEYS = /*@__PURE__*/ new Set([
   "readOnly",
 ]);
 
+function isSchemaObject(value: unknown): value is JSONSchema.JSONSchema {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 // shallow copy with a null prototype so keyword reads ignore Object.prototype pollution
 function nullCopy<T extends object>(obj: T): T {
   const out = Object.create(null);
@@ -781,12 +785,7 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
   }
   if (schema.not !== undefined) {
     // Special case: { not: {} } represents never
-    if (
-      typeof schema.not === "object" &&
-      schema.not !== null &&
-      !Array.isArray(schema.not) &&
-      Object.keys(schema.not).length === 0
-    ) {
+    if (isSchemaObject(schema.not) && Object.keys(schema.not).length === 0) {
       return z.never();
     }
     throw new Error("not is not supported in Zod (except { not: {} } for never)");
@@ -1003,10 +1002,9 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
       const properties = schema.properties || {};
       const requiredSet = new Set(schema.required);
 
-      const additionalSchema =
-        typeof schema.additionalProperties === "object" && schema.additionalProperties !== null
-          ? convertSchema(schema.additionalProperties as JSONSchema.JSONSchema, ctx)
-          : undefined;
+      const additionalSchema = isSchemaObject(schema.additionalProperties)
+        ? convertSchema(schema.additionalProperties, ctx)
+        : undefined;
 
       // Convert properties - mark optional ones
       for (const [key, propSchema] of Object.entries(properties)) {
@@ -1100,7 +1098,8 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
       }
 
       // propertyNames constrains key *names* only, and says nothing about which keys are required or how their values validate. Layering it on top of the result keeps properties/patternProperties/additionalProperties composing underneath. `true` allows every name, so it needs no guard.
-      const hasKeyGuard = schema.propertyNames !== undefined && schema.propertyNames !== true;
+      const propertyNamesObj = isSchemaObject(schema.propertyNames) ? schema.propertyNames : undefined;
+      const hasKeyGuard = schema.propertyNames === false || propertyNamesObj !== undefined;
       const minProperties = typeof schema.minProperties === "number" ? schema.minProperties : undefined;
       const maxProperties = typeof schema.maxProperties === "number" ? schema.maxProperties : undefined;
       const extraRequired = [...requiredSet].filter((k) => !Object.prototype.hasOwnProperty.call(properties, k));
@@ -1115,10 +1114,8 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
         if (hasKeyGuard) {
           // Keys are always strings, so a propertyNames subschema that omits `type` still constrains them — without this it would convert to z.any().
           const keyJSONSchema =
-            typeof schema.propertyNames === "object" &&
-            schema.propertyNames !== null &&
-            !Object.prototype.hasOwnProperty.call(schema.propertyNames, "type")
-              ? { type: "string", ...schema.propertyNames }
+            propertyNamesObj && !Object.prototype.hasOwnProperty.call(propertyNamesObj, "type")
+              ? { type: "string", ...propertyNamesObj }
               : schema.propertyNames;
           keySchema = convertSchema(keyJSONSchema as JSONSchema.JSONSchema, ctx);
         }
@@ -1210,6 +1207,9 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
 function convertSchema(rawSchema: JSONSchema.JSONSchema | boolean, ctx: ConversionContext): ZodType {
   if (typeof rawSchema === "boolean") {
     return rawSchema ? z.any() : z.never();
+  }
+  if (!isSchemaObject(rawSchema)) {
+    throw new Error("Invalid JSON Schema: expected a boolean or object");
   }
   const schema = nullCopy(rawSchema);
 
@@ -1323,7 +1323,10 @@ function convertSchema(rawSchema: JSONSchema.JSONSchema | boolean, ctx: Conversi
 
   // `propertyNames` and `contains` are enforced by a guard, which `toJSONSchema` cannot infer, so the original keyword is carried as metadata to keep the round-trip lossless. Only where it was actually applied: on any other type it is inert, and on a `$ref` the metadata would land on the target every reference shares. A carried subschema is copied verbatim while the root `$defs` stay behind, so one holding a `$ref` is dropped rather than emitted as a dangling reference.
   if (schema.type === "object" && schema.$ref === undefined) {
-    if (schema.propertyNames !== undefined && !containsRef(schema.propertyNames)) {
+    if (
+      (typeof schema.propertyNames === "boolean" || isSchemaObject(schema.propertyNames)) &&
+      !containsRef(schema.propertyNames)
+    ) {
       extraMeta.propertyNames = schema.propertyNames;
     }
     for (const key of ["minProperties", "maxProperties"] as const) {
@@ -1380,6 +1383,10 @@ export function fromJSONSchema(schema: JSONSchema.JSONSchema | boolean, params?:
     normalized = JSON.parse(JSON.stringify(schema));
   } catch {
     throw new Error("fromJSONSchema input is not valid JSON (possibly cyclic); use $defs/$ref for recursive schemas");
+  }
+
+  if (!isSchemaObject(normalized)) {
+    throw new Error("Invalid JSON Schema: expected a boolean or object");
   }
 
   const version = detectVersion(nullCopy(normalized), params?.defaultTarget);

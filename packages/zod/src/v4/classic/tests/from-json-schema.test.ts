@@ -2482,7 +2482,27 @@ test("rejects $dynamicRef in draft-2020-12 while preserving data objects and old
 test("fromJSONSchema ignores Object.prototype keyword pollution and handles non-object not/additionalProperties", () => {
   expect(() => fromJSONSchema({ not: null } as any)).toThrow("not is not supported");
   expect(() => fromJSONSchema({ not: [] } as any)).toThrow("not is not supported");
+  expect(() => fromJSONSchema(null as any)).toThrow("Invalid JSON Schema: expected a boolean or object");
+  expect(() => fromJSONSchema("abc" as any)).toThrow("Invalid JSON Schema: expected a boolean or object");
+  expect(() => fromJSONSchema([] as any)).toThrow("Invalid JSON Schema: expected a boolean or object");
+  expect(() => fromJSONSchema({ anyOf: [null] } as any)).toThrow("Invalid JSON Schema: expected a boolean or object");
+  expect(() => fromJSONSchema({ type: "array", items: null } as any)).toThrow(
+    "Invalid JSON Schema: expected a boolean or object"
+  );
+  expect(() => fromJSONSchema({ type: "object", properties: { a: null } } as any)).toThrow(
+    "Invalid JSON Schema: expected a boolean or object"
+  );
   expect(fromJSONSchema({ type: "object", additionalProperties: null } as any).parse({ a: 1 })).toEqual({ a: 1 });
+  const badMetaReg = z.registry<Record<string, unknown>>();
+  const badAddl = fromJSONSchema({ type: "object", additionalProperties: ["x"] } as any, { registry: badMetaReg });
+  expect(badAddl.parse({ a: 1 })).toEqual({ a: 1 });
+  expect(badMetaReg.get(badAddl)).toBeUndefined();
+  const badPropNull = fromJSONSchema({ type: "object", propertyNames: null } as any, { registry: badMetaReg });
+  expect(badPropNull.parse({ a: 1 })).toEqual({ a: 1 });
+  expect(badMetaReg.get(badPropNull)).toBeUndefined();
+  const badPropArr = fromJSONSchema({ type: "object", propertyNames: ["x"] } as any, { registry: badMetaReg });
+  expect(badPropArr.parse({ a: 1 })).toEqual({ a: 1 });
+  expect(badMetaReg.get(badPropArr)).toBeUndefined();
 
   const reg = z.registry<Record<string, unknown>>();
   const keys = {
