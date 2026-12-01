@@ -72,6 +72,7 @@ export interface $ZodIssueInvalidStringFormat extends $ZodIssueBase {
   readonly format: $ZodStringFormats | (string & {});
   readonly pattern?: string;
   readonly input?: string;
+  readonly origin?: "string";
 }
 
 export interface $ZodIssueNotMultipleOf<Input extends number | bigint = number | bigint> extends $ZodIssueBase {

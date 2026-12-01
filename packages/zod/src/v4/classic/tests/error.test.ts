@@ -1187,3 +1187,33 @@ test("ZodError.addIssues handles 150k issues without stack overflow", () => {
   expect(err.issues.length).toBe(150_000);
   expect(err.issues[149_999]!.path).toEqual([149_999]);
 });
+
+test("$ZodIssueInvalidStringFormat types optional origin: 'string' (#6677)", () => {
+  const actual = z.uuid().safeParse("not-a-uuid").error!;
+  const expected = new z.ZodError([
+    {
+      origin: "string",
+      code: "invalid_format",
+      format: "uuid",
+      pattern: z.regexes.uuid().toString(),
+      path: [],
+      message: "Invalid UUID",
+    },
+  ]);
+  expect(actual.issues).toEqual(expected.issues);
+
+  // omitting origin stays valid for formats like jwt/ipv6 that do not emit origin
+  const withoutOrigin = new z.ZodError([
+    {
+      code: "invalid_format",
+      format: "jwt",
+      path: [],
+      message: "Invalid JWT",
+    },
+  ]);
+  expect(withoutOrigin.issues[0]!.code).toBe("invalid_format");
+  const issue = actual.issues[0]!;
+  if (issue.code === "invalid_format") {
+    expect(issue.origin).toBe("string");
+  }
+});
