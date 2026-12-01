@@ -2284,7 +2284,7 @@ export const ZodLiteral: core.$constructor<ZodLiteral> = /*@__PURE__*/ core.$con
     },
     {
       get value() {
-        const vals = this?._zod.def.values;
+        const vals = this?._zod?.def.values;
         if (!vals) return undefined as any;
         if (vals.length > 1) {
           throw new Error("This schema contains multiple valid literal values. Use `.values` instead.");

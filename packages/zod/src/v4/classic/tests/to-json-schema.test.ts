@@ -5747,25 +5747,53 @@ test("toJSONSchema flattens bare nested anyOf unions while preserving metadata, 
 });
 
 test("toJSONSchema objectProcessor, isTransforming, and foldObjects ignore enumerable Object.prototype keys", () => {
+  const A = z.object({ a: z.string() });
+  const B = z.object({ b: z.number() });
+  const expectedAnyInter = z.toJSONSchema(z.any().and(A));
+  const expectedDeclined = z.toJSONSchema(z.object({ a: z.string() }).describe("A").and(B));
+  const expectedLoose = z.toJSONSchema(z.looseObject({ a: z.string() }).and(z.looseObject({ b: z.number() })));
+
   (Object.prototype as any).__zodPollutedKey = "not-a-schema";
   (Object.prototype as any).anyOf = [{ type: "boolean" }];
   (Object.prototype as any).properties = { polluted: { type: "null" } };
+  (Object.prototype as any).allOf = [{ type: "boolean" }];
+  (Object.prototype as any).additionalProperties = false;
+  (Object.prototype as any)._prefault = "polluted";
   let objOut: any;
   let foldedOut: any;
   let ioOut: any;
+  let strNumInter: any;
+  let looseInter: any;
+  let declinedInter: any;
+  let strInputOut: any;
+  let anyInter: any;
   try {
-    const A = z.object({ a: z.string() });
-    const B = z.object({ b: z.number() });
     objOut = z.toJSONSchema(A);
     foldedOut = z.toJSONSchema(z.intersection(A, B));
     ioOut = z.toJSONSchema(A, { io: "input" });
+    strNumInter = z.toJSONSchema(z.intersection(z.string(), z.number()));
+    looseInter = z.toJSONSchema(z.looseObject({ a: z.string() }).and(z.looseObject({ b: z.number() })));
+    declinedInter = z.toJSONSchema(z.object({ a: z.string() }).describe("A").and(B));
+    strInputOut = z.toJSONSchema(z.string(), { io: "input" });
+    (Object.prototype as any).type = "object";
+    anyInter = z.toJSONSchema(z.any().and(A));
   } finally {
     delete (Object.prototype as any).__zodPollutedKey;
     delete (Object.prototype as any).anyOf;
     delete (Object.prototype as any).properties;
+    delete (Object.prototype as any).allOf;
+    delete (Object.prototype as any).additionalProperties;
+    delete (Object.prototype as any)._prefault;
+    delete (Object.prototype as any).type;
   }
   expect(Object.keys(objOut.properties)).toEqual(["a"]);
   expect(foldedOut.type).toBe("object");
   expect(Object.keys(foldedOut.properties)).toEqual(["a", "b"]);
   expect(Object.keys(ioOut.properties)).toEqual(["a"]);
+  expect(strNumInter.allOf).toEqual([{ type: "string" }, { type: "number" }]);
+  expect(looseInter).toEqual(expectedLoose);
+  expect(Object.prototype.hasOwnProperty.call(looseInter, "additionalProperties")).toBe(false);
+  expect(declinedInter).toEqual(expectedDeclined);
+  expect(strInputOut.default).toBeUndefined();
+  expect(anyInter).toEqual(expectedAnyInter);
 });

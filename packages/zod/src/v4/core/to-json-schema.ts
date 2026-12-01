@@ -9,6 +9,10 @@ function hasOwn(obj: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(obj, key);
 }
 
+function own(obj: object, key: PropertyKey): any {
+  return hasOwn(obj, key) ? (obj as Record<PropertyKey, any>)[key] : undefined;
+}
+
 function assignProps<T extends object>(target: T, ...sources: object[]): T {
   for (const source of sources) {
     for (const key of Reflect.ownKeys(source)) {
@@ -312,7 +316,7 @@ export function processSchema<T extends schemas.$ZodType>(
   }
 
   // set prefault as default
-  if (ctx.io === "input" && "_prefault" in result.schema) result.schema.default ??= result.schema._prefault;
+  if (ctx.io === "input" && hasOwn(result.schema, "_prefault")) result.schema.default ??= result.schema._prefault;
   delete result.schema._prefault;
 
   // pulling fresh from ctx.seen in case it was overwritten
@@ -394,7 +398,7 @@ export function extractDefs<T extends schemas.$ZodType>(
   // stored cached version in `def` property remove all properties, set $ref
   const extractToDef = (entry: [schemas.$ZodType<unknown, unknown>, Seen]): void => {
     // if the schema is already a reference, do not extract it
-    if (entry[1].schema.$ref) {
+    if (own(entry[1].schema, "$ref")) {
       return;
     }
     const seen = entry[1];
@@ -557,7 +561,7 @@ const UNION_KEYS = ["oneOf", "anyOf"] as const;
 
 /** A member's constraint on a key it does not declare itself. A `catchall` states one; `false`, an absent `additionalProperties`, and the empty schema a loose object emits state nothing. */
 function undeclaredConstraint(member: JSONSchema.ObjectSchema): JSONSchema.BaseSchema | null {
-  const extra = member.additionalProperties;
+  const extra = own(member, "additionalProperties");
   if (extra === undefined || extra === false || typeof extra !== "object" || extra === null) return null;
   return Object.keys(extra).length ? (extra as JSONSchema.BaseSchema) : null;
 }
@@ -569,7 +573,7 @@ function foldObjects(members: JSONSchema._JSONSchema[], declined: DeclinedEntry[
   const objects: JSONSchema.ObjectSchema[] = [];
   for (const member of members) {
     // A boolean subschema is legal JSON Schema and carries no keywords to fold.
-    if (!member || typeof member !== "object" || member.type !== "object") return null;
+    if (!member || typeof member !== "object" || own(member, "type") !== "object") return null;
     for (const key of Object.keys(member)) {
       if (!FOLDABLE_KEYS.has(key)) return null;
     }
@@ -580,17 +584,16 @@ function foldObjects(members: JSONSchema._JSONSchema[], declined: DeclinedEntry[
   const properties: Record<string, JSONSchema._JSONSchema> = {};
   const required = new Set<string>();
   for (const object of objects) {
-    if (hasOwn(object, "properties") && object.properties) {
-      for (const key of Object.keys(object.properties)) {
+    const objProps = own(object, "properties");
+    if (objProps) {
+      for (const key of Object.keys(objProps)) {
         // `in` would report a `__proto__` key as already present via the prototype chain and skip it.
         if (hasOwn(properties, key)) continue;
         // Every member constrains this key: the ones that declare it say how, and a `catchall` member constrains it too even though it does not name it. The key has to satisfy all of them, which is the same intersection one level down.
         const parts: JSONSchema._JSONSchema[] = [];
         for (const other of objects) {
-          const part =
-            (hasOwn(other, "properties") && other.properties && hasOwn(other.properties, key)
-              ? other.properties[key]
-              : undefined) ?? undeclaredConstraint(other);
+          const otherProps = own(other, "properties");
+          const part = (otherProps && own(otherProps, key)) ?? undeclaredConstraint(other);
           if (part === null || part === undefined) continue;
           if (!parts.some((seen) => JSON.stringify(seen) === JSON.stringify(part))) parts.push(part);
         }
@@ -610,13 +613,13 @@ function foldObjects(members: JSONSchema._JSONSchema[], declined: DeclinedEntry[
         assignProp(properties, key, merged);
       }
     }
-    for (const key of (hasOwn(object, "required") ? object.required : undefined) ?? []) required.add(key);
+    for (const key of own(object, "required") ?? []) required.add(key);
   }
 
   const folded: JSONSchema.ObjectSchema = { type: "object", properties };
   if (required.size) folded.required = [...required];
   // A key no member declares is rejected only when every member rejects it, so the fold is closed only when every member is. Otherwise it carries whatever the `catchall` members demand of such a key.
-  if (objects.every((object) => object.additionalProperties === false)) {
+  if (objects.every((object) => own(object, "additionalProperties") === false)) {
     folded.additionalProperties = false;
   } else {
     const constraints: JSONSchema.BaseSchema[] = [];
@@ -646,23 +649,21 @@ function foldObjects(members: JSONSchema._JSONSchema[], declined: DeclinedEntry[
  * machinery: a member extracted into `$defs` is already a `$ref` by now and declines to fold, so it
  * keeps its reference and its own closedness rather than being inlined as a stale copy. */
 function foldIntersection(json: JSONSchema.BaseSchema, declined: DeclinedEntry[]): boolean {
-  const allOf = json.allOf;
+  const allOf = own(json, "allOf");
   if (!Array.isArray(allOf) || allOf.length < 2) return true;
   // an override runs before this pass and may have written object keywords onto the intersection itself
   for (const key of FOLDABLE_KEYS) if (hasOwn(json, key)) return true;
   if (hasOwn(json, "unevaluatedProperties")) return true;
 
   // An intersection distributes over a union: `A & (X | Y)` is `(A & X) | (A & Y)`. Only the first union is distributed over; a second one stays among the members every branch folds against, where it fails the object check and declines the whole intersection rather than multiplying out.
-  const unions = allOf.filter(
-    (m) => m && typeof m === "object" && UNION_KEYS.some((k) => hasOwn(m, k) && Array.isArray(m[k]))
-  );
+  const unions = allOf.filter((m) => m && typeof m === "object" && UNION_KEYS.some((k) => Array.isArray(own(m, k))));
 
   let folded: JSONSchema.BaseSchema | null = null;
   if (!unions.length) {
     folded = foldObjects(allOf, declined);
   } else {
     const union = unions[0]!;
-    const keyword = UNION_KEYS.find((k) => hasOwn(union, k) && Array.isArray(union[k]))!;
+    const keyword = UNION_KEYS.find((k) => Array.isArray(own(union, k)))!;
     if (Object.keys(union).length !== 1) return false;
     const rest = allOf.filter((m) => m !== union);
     const branchDeclined: DeclinedEntry[] = [];
@@ -683,8 +684,9 @@ function foldIntersection(json: JSONSchema.BaseSchema, declined: DeclinedEntry[]
 function openDeclinedIntersections(ctx: ToJSONSchemaContext, root: Seen, declined: DeclinedEntry[]): void {
   const byRef = new Map<string, Seen>();
   for (const seen of ctx.seen.values()) {
-    if (seen.def && typeof seen.schema.$ref === "string" && !byRef.has(seen.schema.$ref)) {
-      byRef.set(seen.schema.$ref, seen);
+    const ref = own(seen.schema, "$ref");
+    if (seen.def && typeof ref === "string" && !byRef.has(ref)) {
+      byRef.set(ref, seen);
     }
   }
   const supportsUnevaluated = ctx.target === "draft-2020-12" || ctx.target === "draft-2019-09";
@@ -725,7 +727,7 @@ function openDeclinedIntersections(ctx: ToJSONSchemaContext, root: Seen, decline
     byRef.delete("#");
     byRef.set(newRef, root);
     const rewrite = (obj: JSONSchema.BaseSchema | undefined) => {
-      if (obj && obj.$ref === "#") obj.$ref = newRef;
+      if (obj && own(obj, "$ref") === "#") obj.$ref = newRef;
     };
     for (const s of ctx.seen.values()) {
       rewrite(s.schema);
@@ -743,13 +745,15 @@ function openDeclinedIntersections(ctx: ToJSONSchemaContext, root: Seen, decline
       classifyCycle = true;
       return 0;
     }
+    const notVal = own(node, "not");
+    const typeVal = own(node, "type");
+    const constVal = own(node, "const");
+    const enumVal = own(node, "enum");
     if (
-      (node.not && typeof node.not === "object" && !Object.keys(node.not).length) ||
-      (node.type !== undefined &&
-        !(Array.isArray(node.type) ? node.type.includes("object") : node.type === "object")) ||
-      (node.const !== undefined &&
-        !(typeof node.const === "object" && node.const !== null && !Array.isArray(node.const))) ||
-      (Array.isArray(node.enum) && !node.enum.some((v) => v && typeof v === "object" && !Array.isArray(v)))
+      (notVal && typeof notVal === "object" && !Object.keys(notVal).length) ||
+      (typeVal !== undefined && !(Array.isArray(typeVal) ? typeVal.includes("object") : typeVal === "object")) ||
+      (constVal !== undefined && !(typeof constVal === "object" && constVal !== null && !Array.isArray(constVal))) ||
+      (Array.isArray(enumVal) && !enumVal.some((v) => v && typeof v === "object" && !Array.isArray(v)))
     ) {
       classifyCache.set(node, -1);
       return -1;
@@ -757,9 +761,10 @@ function openDeclinedIntersections(ctx: ToJSONSchemaContext, root: Seen, decline
     const prevCycle = classifyCycle;
     classifyCycle = false;
     seenClassify.add(node);
-    let bits = node.additionalProperties === false || node.unevaluatedProperties === false ? 3 : 0;
-    if (typeof node.$ref === "string") {
-      const target = byRef.get(node.$ref);
+    let bits = own(node, "additionalProperties") === false || own(node, "unevaluatedProperties") === false ? 3 : 0;
+    const ref = own(node, "$ref");
+    if (typeof ref === "string") {
+      const target = byRef.get(ref);
       if (target) {
         if (openedDefs.has(target)) bits |= 3;
         else if (target.def) {
@@ -769,8 +774,9 @@ function openDeclinedIntersections(ctx: ToJSONSchemaContext, root: Seen, decline
         }
       }
     }
-    if (bits >= 0 && Array.isArray(node.allOf)) {
-      for (const m of node.allOf) {
+    const allOf = own(node, "allOf");
+    if (bits >= 0 && Array.isArray(allOf)) {
+      for (const m of allOf) {
         const sub = classify(m);
         if (sub < 0) {
           bits = -1;
@@ -781,7 +787,7 @@ function openDeclinedIntersections(ctx: ToJSONSchemaContext, root: Seen, decline
     }
     if (bits >= 0) {
       for (const k of UNION_KEYS) {
-        const bs = node[k];
+        const bs = own(node, k);
         if (!Array.isArray(bs)) continue;
         let anyObj = false;
         let allClosed = true;
@@ -808,7 +814,8 @@ function openDeclinedIntersections(ctx: ToJSONSchemaContext, root: Seen, decline
 
   const openMember = (node: JSONSchema._JSONSchema): JSONSchema._JSONSchema => {
     if (typeof node !== "object" || !node) return node;
-    if (typeof node.$ref !== "string") {
+    const ref = own(node, "$ref");
+    if (typeof ref !== "string") {
       const cached = openCache.get(node);
       if (cached !== undefined) return cached;
     }
@@ -824,10 +831,10 @@ function openDeclinedIntersections(ctx: ToJSONSchemaContext, root: Seen, decline
       copy ??= { ...node };
       return copy;
     };
-    if (node.additionalProperties === false) delete clone().additionalProperties;
-    if (node.unevaluatedProperties === false) delete clone().unevaluatedProperties;
-    if (typeof node.$ref === "string") {
-      const target = byRef.get(node.$ref);
+    if (own(node, "additionalProperties") === false) delete clone().additionalProperties;
+    if (own(node, "unevaluatedProperties") === false) delete clone().unevaluatedProperties;
+    if (typeof ref === "string") {
+      const target = byRef.get(ref);
       // external top-level registered documents are standalone contracts and must keep their own closedness
       if (target?.def && !(ctx.external && !target.defId)) {
         if (openedDefs.has(target)) {
@@ -837,7 +844,8 @@ function openDeclinedIntersections(ctx: ToJSONSchemaContext, root: Seen, decline
           if (bits === 3) {
             if (target === root && !target.defId) {
               promoteRoot();
-              if (copy && copy.$ref === "#" && typeof root.schema.$ref === "string") copy.$ref = root.schema.$ref;
+              const rootRef = own(root.schema, "$ref");
+              if (copy && own(copy, "$ref") === "#" && typeof rootRef === "string") copy.$ref = rootRef;
             }
             openedDefs.add(target);
             classifyCache.delete(target.def);
@@ -859,19 +867,20 @@ function openDeclinedIntersections(ctx: ToJSONSchemaContext, root: Seen, decline
               ctx.extraDefs.set(defId, openDef);
               const opened = openMember(target.def) as JSONSchema.BaseSchema;
               assignProps(openDef, opened);
-              if (target.defId && openDef.id === target.defId) delete openDef.id;
+              if (target.defId && own(openDef, "id") === target.defId) delete openDef.id;
             }
             clone().$ref = openRef;
           }
         }
       }
     }
-    if (Array.isArray(node.allOf)) {
-      const mapped = node.allOf.map(openMember);
-      if (mapped.some((m, i) => m !== node.allOf![i])) clone().allOf = mapped as JSONSchema.BaseSchema[];
+    const allOf = own(node, "allOf");
+    if (Array.isArray(allOf)) {
+      const mapped = allOf.map(openMember);
+      if (mapped.some((m, i) => m !== allOf[i])) clone().allOf = mapped as JSONSchema.BaseSchema[];
     }
     for (const k of UNION_KEYS) {
-      const bs = node[k];
+      const bs = own(node, k);
       if (!Array.isArray(bs)) continue;
       const mapped = bs.map((b) => (classify(b) >= 0 ? openMember(b) : b));
       if (mapped.some((b, i) => b !== bs[i])) clone()[k] = mapped as JSONSchema.BaseSchema[];
@@ -880,7 +889,7 @@ function openDeclinedIntersections(ctx: ToJSONSchemaContext, root: Seen, decline
     const res = copy ?? node;
     const hadCycle = openCycle;
     openCycle = prevCycle || hadCycle;
-    if (!hadCycle && typeof node.$ref !== "string") openCache.set(node, res);
+    if (!hadCycle && typeof ref !== "string") openCache.set(node, res);
     return res;
   };
 
@@ -908,17 +917,19 @@ function openDeclinedIntersections(ctx: ToJSONSchemaContext, root: Seen, decline
   if (supportsUnevaluated && openedDefs.size) {
     const closedRefs = new Set<string>();
     for (const seen of openedDefs) {
-      if (typeof seen.schema.$ref === "string") closedRefs.add(seen.schema.$ref);
+      const ref = own(seen.schema, "$ref");
+      if (typeof ref === "string") closedRefs.add(ref);
     }
     if (closedRefs.size) {
       const closeRef = (node: JSONSchema.BaseSchema | undefined) => {
+        const ref = node && own(node, "$ref");
         if (
           node &&
-          typeof node.$ref === "string" &&
-          closedRefs.has(node.$ref) &&
+          typeof ref === "string" &&
+          closedRefs.has(ref) &&
           !intersectionRefs.has(node) &&
-          node.unevaluatedProperties === undefined &&
-          node.additionalProperties === undefined
+          own(node, "unevaluatedProperties") === undefined &&
+          own(node, "additionalProperties") === undefined
         ) {
           node.unevaluatedProperties = false;
         }
@@ -982,7 +993,7 @@ export function finalize<T extends schemas.$ZodType>(
       }
 
       // When ref was extracted to $defs, remove properties that match the definition
-      if (refSchema.$ref && refSeen.def) {
+      if (own(refSchema, "$ref") && refSeen.def) {
         for (const key of Object.keys(schema)) {
           if (key === "$ref" || key === "allOf") continue;
           if (hasOwn(refSeen.def, key) && JSON.stringify(schema[key]) === JSON.stringify(refSeen.def[key])) {
@@ -998,8 +1009,9 @@ export function finalize<T extends schemas.$ZodType>(
       // Ensure parent is processed first so its def has inherited properties
       flattenRef(parent);
       const parentSeen = ctx.seen.get(parent);
-      if (parentSeen?.schema.$ref) {
-        schema.$ref = parentSeen.schema.$ref;
+      const parentRef = parentSeen && own(parentSeen.schema, "$ref");
+      if (parentRef) {
+        schema.$ref = parentRef;
         // De-duplicate with parent's definition
         if (parentSeen.def) {
           for (const key of Object.keys(schema)) {

@@ -554,7 +554,8 @@ export const intersectionProcessor: Processor<schemas.$ZodIntersection> = (schem
     path: [...params.path, "allOf", 1],
   });
 
-  const isSimpleIntersection = (val: any) => "allOf" in val && Object.keys(val).length === 1;
+  const isSimpleIntersection = (val: any) =>
+    Object.prototype.hasOwnProperty.call(val, "allOf") && Array.isArray(val.allOf) && Object.keys(val).length === 1;
   const allOf = [
     ...(isSimpleIntersection(a) ? (a.allOf as any[]) : [a]),
     ...(isSimpleIntersection(b) ? (b.allOf as any[]) : [b]),

@@ -985,9 +985,14 @@ export const $ZodCheckEndsWith: core.$constructor<$ZodCheckEndsWith> = /*@__PURE
 ///////////////////////////////////
 /////    $ZodCheckProperty    /////
 ///////////////////////////////////
-// property checks always assert forward without dropping caller ctx, memoizer state, or fallback flags
+// property checks always assert forward without dropping caller ctx or leaking backward memoizer state across direction flips
 function forwardCtx(ctx?: schemas.ParseContextInternal): schemas.ParseContextInternal {
-  return ctx ? (ctx.direction === "backward" ? { ...ctx, direction: "forward" } : ctx) : {};
+  if (!ctx) return {};
+  if (ctx.direction !== "backward") return ctx;
+  const copy: any = { ...ctx, direction: "forward" };
+  delete copy["~memo"];
+  delete copy["~link"];
+  return copy;
 }
 
 function handleCheckPropertyResult(

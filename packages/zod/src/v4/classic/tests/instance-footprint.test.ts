@@ -349,6 +349,7 @@ test("remaining classic builders and wrappers keep stateless members on prototyp
   const valDesc = Object.getOwnPropertyDescriptor(litProto, "value")!;
   expect(valDesc.enumerable).toBe(false);
   expect(valDesc.get!.call(undefined)).toBeUndefined();
+  expect(litProto.value).toBeUndefined();
   expect(() => {
     (lit as any).value = "b";
   }).toThrow(TypeError);

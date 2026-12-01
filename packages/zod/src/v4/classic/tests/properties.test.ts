@@ -254,3 +254,27 @@ test("z.property and z.properties forward parse ctx (error, reportInput, FALLBAC
   expect(z.validate(multi, { a: 1, b: "ok" })).toBe(false);
   expect(secondRan).toBe(0);
 });
+
+test("z.encode and z.encodeAsync isolate memoizer state across forward property assertions", async () => {
+  const Shift = z.codec(z.number(), z.number(), {
+    decode: (n) => n + 1,
+    encode: (n) => n - 1,
+  });
+  const Rec: z.ZodType = z.object({
+    n: Shift,
+    get next() {
+      return z.optional(Rec);
+    },
+  });
+  for (const chk of [z.property("item", Rec), z.properties({ item: Rec })]) {
+    const Inner = z.object({ item: Rec }).check(chk);
+    const Outer: z.ZodType = z.object({
+      inner: Inner,
+      get self() {
+        return z.optional(Outer);
+      },
+    });
+    expect(z.encode(Outer, { inner: { item: { n: 10 } } })).toEqual({ inner: { item: { n: 9 } } });
+    expect(await z.encodeAsync(Outer, { inner: { item: { n: 10 } } })).toEqual({ inner: { item: { n: 9 } } });
+  }
+});
