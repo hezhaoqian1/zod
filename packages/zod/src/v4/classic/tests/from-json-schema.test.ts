@@ -2391,3 +2391,63 @@ test("Unicode patterns, legacy fallback, and idn-email round-trip (#6751)", () =
   // default ASCII email stays format: "email"
   expect(z.toJSONSchema(z.email()).format).toBe("email");
 });
+
+test("rejects $dynamicRef in draft-2020-12 while preserving data objects and older drafts (#6678)", () => {
+  // recursive $dynamicRef inside $defs property (#6678 repro)
+  expect(() =>
+    fromJSONSchema({
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      $ref: "#/$defs/node",
+      $defs: {
+        node: {
+          $dynamicAnchor: "node",
+          type: "object",
+          required: ["value"],
+          properties: {
+            value: { type: "number" },
+            child: { $dynamicRef: "#node" },
+          },
+        },
+      },
+    })
+  ).toThrow("$dynamicRef is not supported");
+
+  // root, sibling to $ref, composition, typeless/nested slots (contains, propertyNames, items, additionalProperties, patternProperties, not: {})
+  const rejected: any[] = [
+    { $dynamicRef: "#node" },
+    { $dynamicRef: "" },
+    { $ref: "#/$defs/a", $dynamicRef: "#node", $defs: { a: { type: "string" } } },
+    { type: "array", contains: { $dynamicRef: "#node" } },
+    { contains: { $dynamicRef: "#node" } },
+    { type: "object", propertyNames: { $dynamicRef: "#node" } },
+    { type: "array", items: { $dynamicRef: "#node" } },
+    { type: "object", additionalProperties: { $dynamicRef: "#node" } },
+    { type: "object", patternProperties: { "^x": { $dynamicRef: "#node" } } },
+    { allOf: [{ type: "string" }, { $dynamicRef: "#node" }] },
+    { not: {}, $dynamicRef: "#node" },
+  ];
+  for (const s of rejected) {
+    expect(() => fromJSONSchema(s)).toThrow("$dynamicRef is not supported");
+  }
+
+  // data objects under default, examples, const, enum and standalone $dynamicAnchor are unaffected
+  const withData = fromJSONSchema({
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    $dynamicAnchor: "root",
+    type: "object",
+    default: { $dynamicRef: "#data" },
+    examples: [{ $dynamicRef: "#data" }],
+  });
+  expect(withData.parse(undefined)).toEqual({ $dynamicRef: "#data" });
+  expect(fromJSONSchema({ const: { $dynamicRef: "#data" } }).safeParse({ $dynamicRef: "#data" }).success).toBe(true);
+  expect(fromJSONSchema({ enum: [{ $dynamicRef: "#data" }] }).safeParse({ $dynamicRef: "#data" }).success).toBe(true);
+
+  // pre-2020-12 drafts treat $dynamicRef as an unknown annotation
+  const reg = z.registry<Record<string, unknown>>();
+  const draft7 = fromJSONSchema(
+    { $schema: "http://json-schema.org/draft-07/schema#", type: "string", $dynamicRef: "#legacy" },
+    { registry: reg }
+  );
+  expect(draft7.parse("ok")).toBe("ok");
+  expect(reg.get(draft7)?.$dynamicRef).toBe("#legacy");
+});

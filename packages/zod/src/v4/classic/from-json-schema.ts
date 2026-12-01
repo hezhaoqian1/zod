@@ -765,6 +765,9 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
   }
 
   // Handle unsupported features
+  if (ctx.version === "draft-2020-12" && schema.$dynamicRef !== undefined) {
+    throw new Error("$dynamicRef is not supported");
+  }
   if (schema.not !== undefined) {
     // Special case: { not: {} } represents never
     if (typeof schema.not === "object" && Object.keys(schema.not).length === 0) {
