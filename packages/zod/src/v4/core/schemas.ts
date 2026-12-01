@@ -2349,7 +2349,13 @@ function finishObjectAsync(
   let seen = payload.issues.length;
   const firstKey = keys[startIdx]!;
   const firstEz = (shape as any)[firstKey]!._zod;
-  const firstIsPresent = isPropPresent(input, firstKey, firstIn);
+  let firstIsPresent: boolean;
+  try {
+    firstIsPresent = isPropPresent(input, firstKey, firstIn);
+  } catch (err) {
+    firstProm.catch(() => {});
+    throw err;
+  }
   const proms: Promise<any>[] = [
     firstProm.then((res) =>
       handlePropertyResult(res, payload, firstKey, firstIsPresent, firstEz.optin, firstEz.optout)
@@ -2394,7 +2400,7 @@ export const $ZodObjectJIT: core.$constructor<$ZodObject> = /*@__PURE__*/ core.$
 
     const generateFastpass = (shape: any, useMemo: boolean) => {
       const syms = value.symbolKeys;
-      const keys = value.allKeys.filter((k) => k !== "__proto__");
+      const keys = value.allKeys.includes("__proto__") ? value.allKeys.filter((k) => k !== "__proto__") : value.allKeys;
       // non-memoized all-required shapes allocate a single full object literal with exact in-object V8 shape
       const allReq = !useMemo && keys.every((k) => (shape as any)[k]?._zod?.optin === undefined);
       // a symbol has no source literal, so it is read as `syms[i]` off the closed-over scope

@@ -388,8 +388,77 @@ function compileChild(
     ctx.varCounter = varCounter;
     // an island answers exactly, so the abandoned attempt's bail-out no longer applies
     ctx.bails = bails;
+    // refuse to island subtrees with promises or async callbacks so ~standard.validate never runs them twice
+    if (hasAsyncInSubtree(schema)) {
+      throw new ZodCompileAsyncError(
+        "z.compile: async refinements, transforms, checks, or promises inside runtime islands are not supported"
+      );
+    }
     return emitRuntimeIsland(doc, ctx, schema, accessor);
   }
+}
+
+function hasAsyncInSubtree(schema: SomeType, visited: Set<object> = new Set()): boolean {
+  if (!schema || typeof schema !== "object" || visited.has(schema)) return false;
+  visited.add(schema);
+  const zod = schema._zod as any;
+  const def = zod?.def;
+  if (!def) return false;
+  if (def.type === "promise") return true;
+  if (
+    isAsyncFunction(def.fn) ||
+    isAsyncFunction(def.transform) ||
+    isAsyncFunction(def.tx) ||
+    isAsyncFunction(zod.check)
+  ) {
+    return true;
+  }
+  if (def.checks) {
+    for (const ch of def.checks) {
+      const cdef = ch?._zod?.def;
+      if (!cdef) continue;
+      if (isAsyncFunction(cdef.fn) || isAsyncFunction(cdef.tx) || isAsyncFunction(ch._zod.check)) return true;
+      if (cdef.schema && hasAsyncInSubtree(cdef.schema, visited)) return true;
+      if (cdef.shape) {
+        for (const key of Reflect.ownKeys(cdef.shape)) {
+          const desc = Object.getOwnPropertyDescriptor(cdef.shape, key);
+          if (!desc || desc.get) continue;
+          if (desc.value?._zod && hasAsyncInSubtree(desc.value, visited)) return true;
+        }
+      }
+    }
+  }
+  if (def.type === "lazy") {
+    const inner = def._cachedInner ?? zod.innerType;
+    if (inner && hasAsyncInSubtree(inner, visited)) return true;
+  }
+  if (def.innerType && hasAsyncInSubtree(def.innerType, visited)) return true;
+  if (def.element && hasAsyncInSubtree(def.element, visited)) return true;
+  if (def.rest && hasAsyncInSubtree(def.rest, visited)) return true;
+  if (def.keyType && hasAsyncInSubtree(def.keyType, visited)) return true;
+  if (def.valueType && hasAsyncInSubtree(def.valueType, visited)) return true;
+  if (def.left && hasAsyncInSubtree(def.left, visited)) return true;
+  if (def.right && hasAsyncInSubtree(def.right, visited)) return true;
+  if (def.in && hasAsyncInSubtree(def.in, visited)) return true;
+  if (def.out && hasAsyncInSubtree(def.out, visited)) return true;
+  if (def.catchall && hasAsyncInSubtree(def.catchall, visited)) return true;
+  if (def.items) {
+    for (const el of def.items) if (hasAsyncInSubtree(el, visited)) return true;
+  }
+  if (def.options) {
+    for (const el of def.options) if (hasAsyncInSubtree(el, visited)) return true;
+  }
+  if (def.type === "object") {
+    const sh = util.rawShape(def) ?? def.shape;
+    if (sh) {
+      for (const key of Reflect.ownKeys(sh)) {
+        const desc = Object.getOwnPropertyDescriptor(sh, key);
+        if (!desc || !desc.enumerable || desc.get) continue;
+        if (desc.value?._zod && hasAsyncInSubtree(desc.value, visited)) return true;
+      }
+    }
+  }
+  return false;
 }
 
 function emitRuntimeIsland(doc: Doc, ctx: CompileContext, schema: SomeType, accessor: string): string {
@@ -1072,6 +1141,9 @@ function generateCheck(
   needsValue = true
 ): string | null {
   const def = schema._zod.def;
+  if (def.type === "promise") {
+    throw new ZodCompileAsyncError("z.compile: z.promise() is not supported");
+  }
   const type = def.type as SupportedSchemaType;
 
   // A coercing schema would compile to the bare type test and reject what it should convert; inside a union that reads as a rejected branch, so refuse at codegen.

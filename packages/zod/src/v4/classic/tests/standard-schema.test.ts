@@ -467,7 +467,7 @@ test("~standard.validate runs sync and async transforms/refines once without re-
   expect(pipeSync).toBe(1);
   expect(pipeAsync).toBe(1);
 
-  // object with z.promise() and async-before-sync ordering runs each field once
+  // object with z.promise() and sync-before-async / async-before-sync ordering runs each field once (incl. z.compile)
   let promSync = 0;
   const promObj = z.object({
     p: z.promise(z.string()),
@@ -480,6 +480,65 @@ test("~standard.validate runs sync and async transforms/refines once without re-
     value: { p: "v", s: "x" },
   });
   expect(promSync).toBe(1);
+
+  let syncBeforeProm = 0;
+  const compiledPromObj = z.compile(
+    z.object({
+      s: z.string().transform((v) => {
+        syncBeforeProm++;
+        return v;
+      }),
+      p: z.promise(z.string()),
+    })
+  );
+  expect(await compiledPromObj["~standard"].validate({ s: "x", p: Promise.resolve("v") })).toEqual({
+    value: { s: "x", p: "v" },
+  });
+  expect(syncBeforeProm).toBe(1);
+
+  // islandable constructs (coerce, xor) holding async callbacks do not double-run through z.compile / ~standard.validate
+  let coerceSync = 0;
+  let coerceAsync = 0;
+  const compiledCoerceAsync = z.compile(
+    z.object({
+      a: z.string().transform((v) => {
+        coerceSync++;
+        return v;
+      }),
+      b: z.coerce.string().refine(async (v) => {
+        coerceAsync++;
+        return v.length > 0;
+      }),
+    })
+  );
+  expect(await compiledCoerceAsync["~standard"].validate({ a: "hi", b: 123 })).toEqual({
+    value: { a: "hi", b: "123" },
+  });
+  expect(coerceSync).toBe(1);
+  expect(coerceAsync).toBe(1);
+
+  let xorSync = 0;
+  let xorAsync = 0;
+  const compiledXorAsync = z.compile(
+    z.object({
+      a: z.string().transform((v) => {
+        xorSync++;
+        return v;
+      }),
+      b: z.xor([
+        z.string().refine(async (v) => {
+          xorAsync++;
+          return v === "yes";
+        }),
+        z.number(),
+      ]),
+    })
+  );
+  expect(await compiledXorAsync["~standard"].validate({ a: "hi", b: "yes" })).toEqual({
+    value: { a: "hi", b: "yes" },
+  });
+  expect(xorSync).toBe(1);
+  expect(xorAsync).toBe(1);
 
   // object with missing required key before async key preserves both issues
   const multiIssueObj = z.object({
@@ -507,6 +566,23 @@ test("~standard.validate runs sync and async transforms/refines once without re-
   await expect(syncThrowObj["~standard"].validate({ a: "x", b: "y" }) as Promise<unknown>).rejects.toThrow(
     "sync-throw"
   );
+
+  // throwing Proxy `has` trap on first async key silences firstProm without unhandledRejection
+  const proxyAsyncSchema = z.object({
+    a: z.unknown().refine(async () => {
+      throw new Error("proxy-async-reject");
+    }),
+  });
+  const hostileProxy = new Proxy(
+    {},
+    {
+      get: () => undefined,
+      has: () => {
+        throw new Error("has-boom");
+      },
+    }
+  );
+  await expect(proxyAsyncSchema["~standard"].validate(hostileProxy) as Promise<unknown>).rejects.toThrow("has-boom");
 
   // compiled schema with non-async-keyword Promise-returning refine falls back cleanly in ~standard.validate
   const sneakyCompiled = z.compile(z.string().refine((v) => Promise.resolve(v.length > 1) as unknown as boolean));
