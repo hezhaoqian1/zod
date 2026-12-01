@@ -5477,3 +5477,64 @@ test("toJSONSchema scopes checks around overwrite transforms by io direction (#6
     patternProperties: { "^LABEL:": { type: "number" } },
   });
 });
+
+test("classic JSON Schema processors live on _zod prototype without per-instance closures (#6788)", () => {
+  const e1 = z.enum(["apple", "pear"]);
+  const e2 = z.enum(["orange", "lemon"]);
+  const s1 = z.string().min(1);
+  const s2 = z.string().max(5);
+  const o1 = z.object({ a: z.string() });
+  const o2 = z.object({ b: z.number() });
+  const em1 = z.email();
+  const em2 = z.email();
+  const x1 = z.xor([z.string(), z.number()]);
+  const x2 = z.xor([z.boolean(), z.null()]);
+
+  for (const [a, b] of [
+    [e1, e2],
+    [s1, s2],
+    [o1, o2],
+    [em1, em2],
+    [x1, x2],
+  ] as const) {
+    expect(Object.prototype.hasOwnProperty.call(a._zod, "processJSONSchema")).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(a._zod, "_processJSONSchema")).toBe(false);
+    expect(a._zod._processJSONSchema).toBeTypeOf("function");
+    expect(a._zod._processJSONSchema).toBe(b._zod._processJSONSchema);
+  }
+
+  expect(e1.toJSONSchema().enum).toEqual(["apple", "pear"]);
+  expect(e2.toJSONSchema().enum).toEqual(["orange", "lemon"]);
+  expect(s1.toJSONSchema()).toMatchObject({ type: "string", minLength: 1 });
+  expect(s2.toJSONSchema()).toMatchObject({ type: "string", maxLength: 5 });
+  expect(Object.keys(o1.toJSONSchema().properties!)).toEqual(["a"]);
+  expect(Object.keys(o2.toJSONSchema().properties!)).toEqual(["b"]);
+  expect(em1.toJSONSchema().format).toBe("email");
+  expect(x1.toJSONSchema().oneOf).toHaveLength(2);
+  expect(x2.toJSONSchema().oneOf).toHaveLength(2);
+
+  // per-instance processJSONSchema override still wins without affecting siblings
+  const custom = z.string();
+  custom._zod.processJSONSchema = (_ctx, json) => {
+    json.type = "string";
+    json.description = "custom";
+  };
+  expect(custom.toJSONSchema()).toMatchObject({ type: "string", description: "custom" });
+  expect(z.string().toJSONSchema().description).toBeUndefined();
+
+  // plain or null-prototype _zod passed to init does not pollute Object.prototype
+  const plain: any = Object.create(z.ZodString.prototype);
+  plain._zod = { traits: new Set(), constr: z.ZodString, def: { type: "string" } };
+  z.ZodString.init(plain, { type: "string" } as any);
+  expect("_processJSONSchema" in Object.prototype).toBe(false);
+  expect(plain._zod._processJSONSchema).toBeTypeOf("function");
+
+  const nullProto: any = Object.create(z.ZodString.prototype);
+  nullProto._zod = Object.assign(Object.create(null), {
+    traits: new Set(),
+    constr: z.ZodString,
+    def: { type: "string" },
+  });
+  z.ZodString.init(nullProto, { type: "string" } as any);
+  expect(nullProto._zod._processJSONSchema).toBeTypeOf("function");
+});

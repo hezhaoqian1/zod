@@ -273,6 +273,8 @@ export function processSchema<T extends schemas.$ZodType>(
 
     if (schema._zod.processJSONSchema) {
       schema._zod.processJSONSchema(ctx, result.schema, params);
+    } else if (schema._zod._processJSONSchema) {
+      schema._zod._processJSONSchema(schema, ctx, result.schema, params);
     } else {
       const _json = result.schema;
       const processor = ctx.processors[def.type];

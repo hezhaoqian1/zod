@@ -9,7 +9,7 @@ import { parse, parseAsync } from "./parse.js";
 import * as regexes from "./regexes.js";
 import type { StandardSchemaV1 } from "./standard-schema.js";
 import { makeTemplateMatcher } from "./template-nfa.js";
-import type { ProcessParams, ToJSONSchemaContext } from "./to-json-schema.js";
+import type { ProcessParams, Processor, ToJSONSchemaContext } from "./to-json-schema.js";
 import * as util from "./util.js";
 import type { version } from "./versions.js";
 
@@ -171,6 +171,8 @@ export interface _$ZodTypeInternals {
   processJSONSchema?:
     | ((ctx: ToJSONSchemaContext, json: JSONSchema.BaseSchema, params: ProcessParams) => void)
     | undefined;
+  /** @internal Shared prototype hook taking the schema as first argument. */
+  _processJSONSchema?: Processor<any> | undefined;
 
   /** An optional method used to override `toJSONSchema` logic. */
   toJSONSchema?: () => unknown;
