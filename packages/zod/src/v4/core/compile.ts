@@ -181,7 +181,16 @@ export function withParser<T extends SomeType>(schema: T, parser: (input: unknow
       return originalRun(payload, ctx);
     }
 
-    const out = parser(payload.value);
+    let out: unknown;
+    try {
+      out = parser(payload.value);
+    } catch (err) {
+      if (err instanceof core.$ZodAsyncError && ctx?.async !== false) {
+        if (ctx) (ctx as Record<symbol, unknown>)[FALLBACK_FLAG] = true;
+        return originalRun(payload, ctx);
+      }
+      throw err;
+    }
     if (out !== INVALID) {
       payload.value = out;
       return payload;

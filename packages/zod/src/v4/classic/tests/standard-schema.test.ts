@@ -399,3 +399,128 @@ test("~standard.jsonSchema throws for unsupported targets while z.toJSONSchema k
   expect(z.toJSONSchema(schema, { target: "openapi-3.1" }).$schema).toBeUndefined();
   expect(schema.toJSONSchema({ target: "openapi-3.1" }).$schema).toBeUndefined();
 });
+
+test("~standard.validate runs sync and async transforms/refines once without re-parsing (#6610)", async () => {
+  // object (all-required fastpass): sync transform before async refine/transform runs once
+  let objSync = 0;
+  let objAsync = 0;
+  const objSchema = z.object({
+    a: z.string().transform((v) => {
+      objSync++;
+      return v.toUpperCase();
+    }),
+    b: z.string().refine(async (v) => {
+      objAsync++;
+      return v.length > 0;
+    }),
+  });
+  expect(await objSchema["~standard"].validate({ a: "hi", b: "ok" })).toEqual({ value: { a: "HI", b: "ok" } });
+  expect(objSync).toBe(1);
+  expect(objAsync).toBe(1);
+
+  // object with optional/default fields (non-allReq fastpass) + async transform + catchall
+  let optSync = 0;
+  let optAsync = 0;
+  let catchallCalls = 0;
+  const optObj = z
+    .object({
+      a: z.string().optional(),
+      b: z
+        .string()
+        .default("d")
+        .transform((v) => {
+          optSync++;
+          return v;
+        }),
+      c: z.string().transform(async (v) => {
+        optAsync++;
+        return `${v}!`;
+      }),
+    })
+    .catchall(
+      z.number().refine(async (n) => {
+        catchallCalls++;
+        return n > 0;
+      })
+    );
+  expect(await optObj["~standard"].validate({ c: "ok", extra: 7 })).toEqual({
+    value: { b: "d", c: "ok!", extra: 7 },
+  });
+  expect(optSync).toBe(1);
+  expect(optAsync).toBe(1);
+  expect(catchallCalls).toBe(1);
+
+  // string pipe: sync transform before async refine runs once
+  let pipeSync = 0;
+  let pipeAsync = 0;
+  const pipeSchema = z
+    .string()
+    .transform((v) => {
+      pipeSync++;
+      return v.trim();
+    })
+    .refine(async (v) => {
+      pipeAsync++;
+      return v.length > 1;
+    });
+  expect(await pipeSchema["~standard"].validate(" ok ")).toEqual({ value: "ok" });
+  expect(pipeSync).toBe(1);
+  expect(pipeAsync).toBe(1);
+
+  // object with z.promise() and async-before-sync ordering runs each field once
+  let promSync = 0;
+  const promObj = z.object({
+    p: z.promise(z.string()),
+    s: z.string().transform((v) => {
+      promSync++;
+      return v;
+    }),
+  });
+  expect(await promObj["~standard"].validate({ p: Promise.resolve("v"), s: "x" })).toEqual({
+    value: { p: "v", s: "x" },
+  });
+  expect(promSync).toBe(1);
+
+  // object with missing required key before async key preserves both issues
+  const multiIssueObj = z.object({
+    a: z.string(),
+    b: z.string().refine(async () => false, "bad-b"),
+  });
+  const multiRes = await multiIssueObj["~standard"].validate({ b: "x" });
+  expect("issues" in multiRes && multiRes.issues?.map((i) => i.path)).toEqual([["a"], ["b"]]);
+
+  // strict sync safeParse throws $ZodAsyncError (not TypeError) and silences rejection for custom Promise-returning child
+  const customAsync = new z.core.$ZodType({ type: "custom_async_test" } as any);
+  (customAsync._zod as any).run = () => Promise.reject(new Error("custom-async-reject"));
+  const parentWithCustom = z.object({ a: customAsync as any, b: z.string() });
+  expect(() => parentWithCustom.safeParse({ a: "x", b: "y" })).toThrow(z.core.$ZodAsyncError);
+
+  // rejecting async field alongside synchronously throwing sibling rejects cleanly without unhandledRejection
+  const syncThrowObj = z.object({
+    a: z.string().refine(async () => {
+      throw new Error("async-reject");
+    }),
+    b: z.string().refine(() => {
+      throw new Error("sync-throw");
+    }),
+  });
+  await expect(syncThrowObj["~standard"].validate({ a: "x", b: "y" }) as Promise<unknown>).rejects.toThrow(
+    "sync-throw"
+  );
+
+  // compiled schema with non-async-keyword Promise-returning refine falls back cleanly in ~standard.validate
+  const sneakyCompiled = z.compile(z.string().refine((v) => Promise.resolve(v.length > 1) as unknown as boolean));
+  expect(await sneakyCompiled["~standard"].validate("ok")).toEqual({ value: "ok" });
+
+  // recursive cyclic object with async refine works via ~standard.validate (memoizer async link)
+  type Node = { name: string; next?: Node | undefined };
+  const Node: z.ZodType<Node> = z.object({
+    name: z.string().refine(async (s) => s.length > 0),
+    next: z.lazy(() => Node).optional(),
+  });
+  const cyclic: any = { name: "root" };
+  cyclic.next = cyclic;
+  const cycRes = (await Node["~standard"].validate(cyclic)) as { value?: Node };
+  expect(cycRes.value?.name).toBe("root");
+  expect(cycRes.value?.next).toBe(cycRes.value);
+});

@@ -424,7 +424,7 @@ const memo: $ZodMemoizer = {
         }
 
         let link: Link | undefined;
-        if (ctx.async) {
+        if (ctx.async !== false) {
           link = { up: (ctx as WithState)["~link"], done: undefined, waiters: undefined };
           // a literal key, since a computed one here cost 3x
           ctx = { ...ctx, "~link": link } as ParseContextInternal;
