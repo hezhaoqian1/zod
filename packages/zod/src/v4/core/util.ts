@@ -613,9 +613,8 @@ export function slugify(input: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
-export const captureStackTrace: (targetObject: object, constructorOpt?: Function) => void = (
-  "captureStackTrace" in Error ? Error.captureStackTrace : () => {}
-) as any;
+export const captureStackTrace: (targetObject: object, constructorOpt?: Function) => void =
+  (Error as any).captureStackTrace ?? (() => {});
 
 export function isObject(data: any): data is Record<PropertyKey, unknown> {
   return typeof data === "object" && data !== null && !Array.isArray(data);

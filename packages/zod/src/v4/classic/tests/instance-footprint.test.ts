@@ -445,4 +445,30 @@ test("_zod.bag materializes lazily and ignores Object.prototype pollution", () =
   const FalsyDef = core.$constructor<any>("FalsyDef", () => {});
   const falsyInst = new FalsyDef(undefined);
   expect(falsyInst._zod.bag).toEqual({});
+
+  // hand-crafted plain and null-prototype _zod receivers get an own bag and work with onattach and z.validate
+  for (const makeZod of [
+    () => ({ traits: new Set<string>(), constr: z.ZodString }),
+    () => Object.assign(Object.create(null), { traits: new Set<string>(["Custom"]), constr: z.ZodString }),
+  ]) {
+    const ch = new core.$ZodCheck({ check: "custom" });
+    ch._zod.check = () => {};
+    ch._zod.onattach = [
+      (inst) => {
+        inst._zod.bag.attached = 1;
+      },
+    ];
+    const manual: any = Object.create(z.ZodString.prototype);
+    manual._zod = makeZod();
+    z.ZodString.init(manual, { type: "string", checks: [ch] } as any);
+    expect(hasOwn(manual._zod, "bag")).toBe(true);
+    expect(manual._zod.bag).toEqual({ attached: 1 });
+    expect(z.validate(manual, "hi")).toBe(true);
+    expect(z.validate(manual, 123)).toBe(false);
+  }
+  const existing: any = Object.create(z.ZodString.prototype);
+  const keepBag = { preset: 2 };
+  existing._zod = { traits: new Set<string>(), constr: z.ZodString, bag: keepBag };
+  z.ZodString.init(existing, { type: "string" } as any);
+  expect(existing._zod.bag).toBe(keepBag);
 });

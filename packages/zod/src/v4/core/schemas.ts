@@ -269,6 +269,7 @@ export const $ZodType: core.$constructor<$ZodType> = /*@__PURE__*/ core.$constru
   (inst, def) => {
     const zod = inst._zod;
     zod.def = def;
+    if (!("bag" in zod)) (zod as { bag: Record<string, unknown> }).bag = {};
 
     const defChecks = def.checks;
     // if inst is itself a checks.$ZodCheck, run it as a check

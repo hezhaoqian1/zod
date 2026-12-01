@@ -84,16 +84,14 @@ function failure(Err: $ZodErrorClass, issues: errors.$ZodRawIssue[], ctx: schema
       if (!error) {
         error = new Err(util.finalizeIssues(issues, ctx));
         // finalizeIssue drops `input`, so the built error holds nothing; keeping the raw issues past this point pins the parsed value for the life of the result
-        issues = undefined as any;
-        ctx = undefined as any;
+        issues = ctx = undefined as any;
       }
       return error;
     },
     set error(e: errors.$ZodError) {
       error = e;
       // a replacement makes the getter's branch unreachable, so the captures have to go here too
-      issues = undefined as any;
-      ctx = undefined as any;
+      issues = ctx = undefined as any;
     },
   };
 }

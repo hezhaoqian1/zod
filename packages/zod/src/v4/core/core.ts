@@ -25,7 +25,7 @@ export const NEVER: never = /*@__PURE__*/ Object.freeze({
 const _zodDesc: PropertyDescriptor = { value: undefined };
 
 // null where suppressing the capture would be unrecoverable: `parse()` puts the frames back with `captureStackTrace`, so without it the throw would lose its stack. also latched to null once `stackTraceLimit` proves unassignable, which a realm can do at any point by hardening Error
-let _E: (ErrorConstructor & { stackTraceLimit?: number }) | null = "captureStackTrace" in Error ? Error : null;
+let _E: (ErrorConstructor & { stackTraceLimit?: number }) | null = (Error as any).captureStackTrace ? Error : null;
 
 // v8 captures a stack trace inside the Error constructor, which dominates a failed parse; costs only the frames, and parse() restores those. the constructor must RUN: Object.create is cheaper and passes instanceof, but Error.isError and util.types.isNativeError check an internal slot
 function newError(Definition: new () => any): any {
@@ -47,13 +47,11 @@ function newError(Definition: new () => any): any {
   return new Definition();
 }
 
-const hasOwn = Object.prototype.hasOwnProperty;
-
 // shared base prototype for `_zod` internals so `bag` materializes only when read or written
 const baseZodProto = {
   version,
   get bag(): Record<string, unknown> {
-    return this && hasOwn.call(this, "def") ? own(this, "bag", {}) : (undefined as any);
+    return this && Object.prototype.hasOwnProperty.call(this, "def") ? own(this, "bag", {}) : (undefined as any);
   },
   set bag(v: Record<string, unknown>) {
     own(this, "bag", v);
@@ -82,29 +80,30 @@ export /*@__NO_SIDE_EFFECTS__*/ function $constructor<T extends ZodTrait, D = T[
   const initialized = proto && new WeakSet<object>();
 
   function init(inst: T, def: D) {
-    if (!inst._zod) {
-      _zodDesc.value = new (Internals as any)(def);
+    let z: any = inst._zod;
+    if (!z) {
+      _zodDesc.value = z = new (Internals as any)(def);
       try {
         Object.defineProperty(inst, "_zod", _zodDesc);
       } finally {
         // Cleared even on throw, so the shared descriptor never leaks one instance's internals into the next.
         _zodDesc.value = undefined;
       }
-    } else if (inst._zod.traits.has(name)) {
+    } else if (z.traits.has(name)) {
       return;
     }
 
-    inst._zod.traits.add(name);
+    z.traits.add(name);
 
     initializer(inst, def);
 
     if (initialized) {
       // `super(def)` from a user subclass gives `this` a prototype the subclass owns, and installing there would overwrite whatever the subclass declared. `constr` built the instance, so its prototype is the one below the subclass's that should carry the members. A receiver whose chain never reaches that prototype installs on its own, which for a plain object handed straight to `init` means `Object.prototype` — unchanged from before.
-      const own = Object.getPrototypeOf(inst);
-      const ctorProto = inst._zod.constr.prototype;
-      let up: object | null = own;
+      const proto0 = Object.getPrototypeOf(inst);
+      const ctorProto = z.constr.prototype;
+      let up: object | null = proto0;
       while (up && up !== ctorProto) up = Object.getPrototypeOf(up);
-      const target = up ?? own;
+      const target = up || proto0;
       if (!initialized.has(target)) {
         initialized.add(target);
         installMembers(target, proto!);
@@ -114,7 +113,7 @@ export /*@__NO_SIDE_EFFECTS__*/ function $constructor<T extends ZodTrait, D = T[
     // support prototype modifications; for-in avoids the array allocation of Object.keys on the (usually empty) prototype
     const p = _.prototype;
     for (const k in p) {
-      if (hasOwn.call(p, k) && !(k in inst)) {
+      if (Object.prototype.hasOwnProperty.call(p, k) && !(k in inst)) {
         (inst as any)[k] = p[k].bind(inst);
       }
     }
