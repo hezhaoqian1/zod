@@ -2509,7 +2509,7 @@ interface BackrefSplit {
 }
 
 // split top-level ^...$ sequence into atomic regex units when there is no top-level alternation
-function splitTopLevelUnits(src: string): string[] | null {
+function splitTopLevelUnits(src: string, captures: number, hasNamed: boolean): string[] | null {
   const len = src.length;
   if (len < 2 || src.charCodeAt(0) !== 94 || src.charCodeAt(len - 1) !== 36) return null;
   const units: string[] = [];
@@ -2520,8 +2520,9 @@ function splitTopLevelUnits(src: string): string[] | null {
     const c = src.charCodeAt(i);
     if (c === 124 || c === 41) return null;
     if (c === 92) {
-      i += 2;
-      if (i > end) return null;
+      const esc = parseNfaEscape(src, i + 1, false, captures, hasNamed, true);
+      if (!esc || esc.next > end) return null;
+      i = esc.next;
     } else if (c === 91) {
       i++;
       while (i < end && src.charCodeAt(i) !== 93) i += src.charCodeAt(i) === 92 ? 2 : 1;
@@ -2592,7 +2593,7 @@ function scanUnitBackref(seg: string, captures: number, hasNamed: boolean): numb
         i = j;
         continue;
       }
-      if (n === 107 && hasNamed) return -1;
+      if (n === 107 && hasNamed && i + 2 < len && seg.charCodeAt(i + 2) === 60) return -1;
       i += 2;
       continue;
     }
@@ -2630,9 +2631,9 @@ function hasBoundaryAssert(seg: string): boolean {
 
 // isolate backreference-bearing top-level units so safe prefix and suffix parts still execute in linear NFA time
 function buildBackrefSplit(src: string): BackrefSplit | null {
-  const units = splitTopLevelUnits(src);
-  if (!units) return null;
   const { captures, hasNamed } = scanCaptureInfo(src);
+  const units = splitTopLevelUnits(src, captures, hasNamed);
+  if (!units) return null;
   let firstUnsafe = -1;
   let lastUnsafe = -1;
   let firstCap = units.length;

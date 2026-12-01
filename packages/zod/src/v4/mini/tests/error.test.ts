@@ -39,3 +39,21 @@ test("a thrown error carries a stack rooted at the parse call site", () => {
   expect(stack.startsWith("$ZodError: [")).toBe(true);
   expect(stack).toContain("callSite");
 });
+
+test("parseAsync preserves caller stack frames across async suspension", async () => {
+  const s = z.string().check(async (ctx) => {
+    await Promise.resolve();
+    ctx.issues.push({ code: "custom", message: "async-bad", input: ctx.value });
+  });
+  async function asyncCallSite() {
+    return await s.parseAsync("ok");
+  }
+  let thrown: unknown;
+  try {
+    await asyncCallSite();
+  } catch (err) {
+    thrown = err;
+  }
+  expect(thrown).toBeInstanceOf(Error);
+  expect((thrown as Error).stack).toContain("asyncCallSite");
+});

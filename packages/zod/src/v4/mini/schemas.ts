@@ -58,8 +58,8 @@ export const ZodMiniType: core.$constructor<ZodMiniType> = /*@__PURE__*/ core.$c
     parse: function _parse(data, params) {
       return parse.parse(this, data, params, { callee: _parse });
     },
-    parseAsync: function _parseAsync(data, params) {
-      return parse.parseAsync(this, data, params, { callee: _parseAsync });
+    parseAsync: async function _parseAsync(data, params) {
+      return await parse.parseAsync(this, data, params, { callee: _parseAsync });
     },
     safeParse(data, params) {
       return parse.safeParse(this, data, params);

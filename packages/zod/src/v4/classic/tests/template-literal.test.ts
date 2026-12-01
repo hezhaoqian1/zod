@@ -1356,6 +1356,7 @@ test("backreference parts do not poison unrelated template literal parts into ba
     "!",
   ]);
   const sNamed = z.templateLiteral([z.string().regex(/(?<g>a)\k<g>/), z.string().regex(/(?:b+)+/), "!"]);
+  const sNamedRev = z.templateLiteral([z.string().regex(/(?:b+)+/), z.string().regex(/(?<g>a)\k<g>/), "!"]);
   const sRev = z.templateLiteral([z.string().regex(/(?:b+)+/), z.string().regex(/(a)\1/), "!"]);
   const sDiff = z.templateLiteral([z.string().regex(/([ab])\1/), z.string().regex(/(?:b+)+/), "!"]);
 
@@ -1363,6 +1364,7 @@ test("backreference parts do not poison unrelated template literal parts into ba
     [sExp, `aa${"b".repeat(25)}?`],
     [sCub, `aa${"b".repeat(800)}?`],
     [sNamed, `aa${"b".repeat(25)}?`],
+    [sNamedRev, `${"b".repeat(25)}ax!`],
     [sRev, `${"b".repeat(25)}ab!`],
     [sDiff, `ab${"b".repeat(25)}!`],
   ];
@@ -1399,4 +1401,17 @@ test("backreference parts do not poison unrelated template literal parts into ba
   ]);
   expect(crossRef.safeParse("aba").success).toBe(true);
   expect(crossRef.safeParse("abb").success).toBe(false);
+
+  // multi-digit backreferences (\10, \10+) and named reverse backreferences keep exact RegExp semantics
+  const s10 = z.templateLiteral([
+    z.string().regex(/(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)\10/),
+    z.string().regex(/(?:z+)+/),
+    "!",
+  ]);
+  expect(s10.safeParse("abcdefghijjz!").success).toBe(true);
+  expect(s10.safeParse("abcdefghija0z!").success).toBe(false);
+  const s10q = z.templateLiteral([z.string().regex(/(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)\10+/), z.string().regex(/z+/), "!"]);
+  expect(s10q.safeParse("abcdefghijjjz!").success).toBe(true);
+  expect(s10q.safeParse("abcdefghija00z!").success).toBe(false);
+  expect(sNamedRev.safeParse(`${"b".repeat(25)}aa!`).success).toBe(true);
 });

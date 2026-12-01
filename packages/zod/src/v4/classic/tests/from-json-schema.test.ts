@@ -2244,6 +2244,9 @@ test("enforces typeless assertion composition, refs, and multi-domain guards (#6
   expect(strictAllOf.clone().safeParse({ a: "x", b: 1 }).success).toBe(false);
   expect(strictAllOf.describe("d").safeParse({ a: "x", b: 1 }).success).toBe(false);
   expect(z.compile(z.deepPartial(strictAllOf)).safeParse({ a: "x", b: 1 }).success).toBe(false);
+  const strictAllOfJson = z.toJSONSchema(strictAllOf);
+  expect(strictAllOfJson.allOf).toHaveLength(2);
+  expect(fromJSONSchema(strictAllOfJson).safeParse({ a: "x", b: 1 }).success).toBe(false);
 
   const propNamesAllOf = fromJSONSchema({
     allOf: [
