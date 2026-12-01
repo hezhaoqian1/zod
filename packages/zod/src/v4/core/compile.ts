@@ -1,5 +1,5 @@
 import type * as checks from "./checks.js";
-import type * as core from "./core.js";
+import * as core from "./core.js";
 import { Doc } from "./doc.js";
 import { isBackEdge, isRecursiveSchema } from "./memoizer.js";
 import * as regexes from "./regexes.js";
@@ -332,7 +332,7 @@ function runtimeRun(schema: SomeType, value: unknown): unknown {
     async: false,
     [FALLBACK_FLAG]: true,
   } as ParseContextInternal);
-  if (result instanceof Promise) util.throwAsync(result);
+  if (result instanceof Promise) core.throwAsync(result);
   const r = result as { value: unknown; issues: unknown[] };
   return r.issues.length === 0 ? r.value : INVALID;
 }
@@ -766,7 +766,7 @@ function generateCustomRefineCheck(doc: Doc, ctx: CompileContext, check: CustomC
       throw new ZodCompileAsyncError("z.compile: async .refine() predicates are not supported");
     }
     const fnConst = addUserConstant(ctx, def.fn);
-    const throwAsyncConst = addConstant(ctx, util.throwAsync);
+    const throwAsyncConst = addConstant(ctx, core.throwAsync);
     const resVar = newVar(ctx);
     doc.write(`const ${resVar} = ${fnConst}(${accessor});`);
     // A thenable is truthy, so it would otherwise read as a pass. It is not a rejection either: the interpreter throws, and INVALID inside a union would just hand the parse to the next branch.
@@ -789,7 +789,7 @@ function generateCustomRefineCheck(doc: Doc, ctx: CompileContext, check: CustomC
       const fakePayload = { value, issues: [] as unknown[], addIssue: pushIssue };
       const result = checkFn(fakePayload);
       // Throw rather than return INVALID: the interpreter throws here, and a union would read INVALID as a rejected branch.
-      if (result instanceof Promise) util.throwAsync(result);
+      if (result instanceof Promise) core.throwAsync(result);
       return fakePayload.issues.length === 0 ? fakePayload.value : INVALID;
     };
     const helperConst = addUserConstant(ctx, helperFn);
@@ -883,7 +883,7 @@ function generateStringFormatCheck(
       throw new ZodCompileAsyncError(`z.compile: async string format "${fmt}" is not supported`);
     }
     const fnConst = addUserConstant(ctx, customFn);
-    const throwAsyncConst = addConstant(ctx, util.throwAsync);
+    const throwAsyncConst = addConstant(ctx, core.throwAsync);
     const resVar = newVar(ctx);
     doc.write(`const ${resVar} = ${fnConst}(${accessor});`);
     doc.write(`if (${resVar} instanceof Promise) ${throwAsyncConst}(${resVar});`);
@@ -2523,7 +2523,7 @@ function generatePipeCheck(doc: Doc, ctx: CompileContext, schema: SomeType, acce
       const fakePayload = { value, issues: [] as unknown[], addIssue: pushIssue };
       // A throw is deliberately not caught. The interpreter lets one propagate out of the whole parse; swallowing it into INVALID turned a thrown error into a merely-rejected union branch, so a later branch answered instead.
       const result = transformFn(value, fakePayload as any);
-      if (result instanceof Promise) util.throwAsync(result);
+      if (result instanceof Promise) core.throwAsync(result);
       return fakePayload.issues.length === 0 ? result : INVALID;
     };
     const helperConst = addUserConstant(ctx, helperFn);
@@ -2555,7 +2555,7 @@ function generateCustomCheck(doc: Doc, ctx: CompileContext, schema: SomeType, ac
     }
     // Custom schema with a predicate function (e.g. z.instanceof). `isAsyncFunction` above is syntactic, so a plain function returning a promise reaches here, and a promise is truthy — it would read as a pass where the interpreter throws.
     const fnConst = addUserConstant(ctx, def.fn);
-    const throwAsyncConst = addConstant(ctx, util.throwAsync);
+    const throwAsyncConst = addConstant(ctx, core.throwAsync);
     const resVar = newVar(ctx);
     doc.write(`const ${resVar} = ${fnConst}(${accessor});`);
     doc.write(`if (${resVar} instanceof Promise) ${throwAsyncConst}(${resVar});`);
@@ -2572,7 +2572,7 @@ function runtimeCatch(innerSchema: SomeType, catchValue: () => unknown, value: u
     async: false,
     [FALLBACK_FLAG]: true,
   } as ParseContextInternal);
-  if (result instanceof Promise) util.throwAsync(result);
+  if (result instanceof Promise) core.throwAsync(result);
   const r = result as { value: unknown; issues: any[] };
   if (r.issues.length === 0) return r.value;
   // Only reached for a catch value that ignores the parse context — codegen refuses the rest — so there are no issues to finalize and nothing here needs the caller's error map.
@@ -2630,7 +2630,7 @@ function generateTransformCheck(doc: Doc, ctx: CompileContext, schema: SomeType,
       const fakePayload = { value, issues: [] as unknown[], addIssue: pushIssue };
       // As in the pipe helper: a throw propagates, because the interpreter lets it out of the whole parse rather than treating it as a failed branch.
       const result = transformFn(value, fakePayload);
-      if (result instanceof Promise) util.throwAsync(result);
+      if (result instanceof Promise) core.throwAsync(result);
       return fakePayload.issues.length === 0 ? result : INVALID;
     };
     const helperConst = addUserConstant(ctx, helperFn);

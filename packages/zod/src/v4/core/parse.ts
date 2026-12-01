@@ -1,4 +1,4 @@
-import type * as core from "./core.js";
+import * as core from "./core.js";
 import * as errors from "./errors.js";
 import type * as schemas from "./schemas.js";
 import * as util from "./util.js";
@@ -24,7 +24,7 @@ export const _parse: (_Err: $ZodErrorClass) => $Parse = (_Err) =>
     const ctx: schemas.ParseContextInternal = _ctx ? { ..._ctx, async: false } : { async: false };
     const result = schema._zod.run({ value, issues: [] }, ctx);
     if (result instanceof Promise) {
-      util.throwAsync(result);
+      core.throwAsync(result);
     }
     if (result.issues.length) {
       const e = new (_params?.Err ?? _Err)(util.finalizeIssues(result.issues, ctx));
@@ -68,7 +68,7 @@ export const _safeParse: (_Err: $ZodErrorClass) => $SafeParse = (_Err) => (schem
   const ctx: schemas.ParseContextInternal = _ctx ? { ..._ctx, async: false } : { async: false };
   const result = schema._zod.run({ value, issues: [] }, ctx);
   if (result instanceof Promise) {
-    util.throwAsync(result);
+    core.throwAsync(result);
   }
 
   return result.issues.length ? failure(_Err, result.issues, ctx) : ({ success: true, data: result.value } as any);
@@ -162,7 +162,7 @@ function validateFallback(
     result = schema._zod.run({ value, issues: [] }, ctx);
   }
   if (result instanceof Promise) {
-    util.throwAsync(result);
+    core.throwAsync(result);
   }
   return (result as schemas.ParsePayload).issues.length === 0;
 }

@@ -44,3 +44,30 @@ test.each([
 test("the pre-rename `process` export still resolves to the helper", () => {
   expect(core.process).toBe(core.processSchema);
 });
+
+test("$constructor and util.members ignore enumerable keys on Object.prototype", () => {
+  const key = "__zod_proto_enumerable_audit__";
+  Object.defineProperty(Object.prototype, key, { value: 1, enumerable: true, configurable: true });
+  let helloRes: string;
+  let pingRes: string;
+  try {
+    const Fresh = core.$constructor<any, { type: string }>("ProtoPolluteAudit", () => {}, {
+      hello() {
+        return "hi";
+      },
+    });
+    const inst = new Fresh({ type: "fresh" });
+    helloRes = inst.hello();
+    const target = {};
+    core.util.members(target, {
+      ping() {
+        return "pong";
+      },
+    });
+    pingRes = (target as any).ping();
+  } finally {
+    delete (Object.prototype as any)[key];
+  }
+  expect(helloRes).toBe("hi");
+  expect(pingRes).toBe("pong");
+});

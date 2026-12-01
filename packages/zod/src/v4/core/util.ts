@@ -1,5 +1,4 @@
 import type * as checks from "./checks.js";
-import { $ZodAsyncError, globalConfig } from "./core.js";
 import type { $ZodConfig } from "./core.js";
 import type * as errors from "./errors.js";
 import type * as schemas from "./schemas.js";
@@ -624,7 +623,7 @@ export function isObject(data: any): data is Record<PropertyKey, unknown> {
 
 export const allowsEval: { value: boolean } = /* @__PURE__*/ cached(() => {
   // Skip the probe under `jitless`: strict CSPs report the caught `new Function` as a `securitypolicyviolation` even though the throw is swallowed.
-  if (globalConfig.jitless) {
+  if ((globalThis as { __zod_globalConfig?: $ZodConfig }).__zod_globalConfig?.jitless) {
     return false;
   }
 
@@ -1069,7 +1068,7 @@ export function sizeCaps(defChecks: checks.$ZodCheck<never>[] | undefined): [num
 export function attachSchema(issues: errors.$ZodRawIssue[], start: number, inst: schemas.$ZodType): void {
   for (let i = start; i < issues.length; i++) {
     const iss = issues[i] as any;
-    iss.schema ??= inst;
+    if (!iss.schema) iss.schema = inst;
     // a check may push a path it reuses across parses, and receivers prefix it in place
     if (iss.path) iss.path = iss.path.slice();
   }
@@ -1088,7 +1087,7 @@ export const RAW_ISSUES: unique symbol = /*@__PURE__*/ Symbol();
 export function finalizeIssues(
   issues: errors.$ZodRawIssue[],
   ctx: schemas.ParseContextInternal | undefined,
-  config: $ZodConfig = globalConfig
+  config: $ZodConfig = (globalThis as { __zod_globalConfig?: $ZodConfig }).__zod_globalConfig!
 ): errors.$ZodIssue[] {
   return issues.map((iss) => finalizeIssue(iss, ctx, config));
 }
@@ -1117,8 +1116,8 @@ export function finalizeIssue(
     (unwrapMessage(inst?._zod.def?.error?.(iss as never)) ??
       unwrapMessage(schemaError?.(iss as never)) ??
       unwrapMessage(ctx?.error?.(iss as never)) ??
-      unwrapMessage(config.customError?.(iss)) ??
-      unwrapMessage(config.localeError?.(iss)) ??
+      unwrapMessage(config?.customError?.(iss)) ??
+      unwrapMessage(config?.localeError?.(iss)) ??
       "Invalid input");
 
   // an explicit own-key copy beats object rest with excluded keys, which v8 routes through a generic runtime call; Object.keys rather than for-in so an issue pushed with a prototype does not leak inherited keys, and an own __proto__ key is dropped rather than assigned through the setter
@@ -1127,7 +1126,7 @@ export function finalizeIssue(
     if (k === "inst" || k === "schema" || k === "continue" || k === "input" || k === "__proto__") continue;
     full[k] = (iss as any)[k];
   }
-  full.path ??= [];
+  if (!full.path) full.path = [];
   full.message = message;
   if (ctx?.reportInput) {
     full.input = iss.input;
@@ -1277,11 +1276,13 @@ export abstract class Class {
  */
 export function members(proto: object, table: object): void {
   for (const key in table) {
-    const desc = Object.getOwnPropertyDescriptor(table, key)!;
-    // a getter installs as written, so it stays live: `description` reads through to the registry on every access. not enumerable: an object literal's is, and a prototype member never was
-    if (desc.get) Object.defineProperty(proto, key, { ...desc, enumerable: false });
-    // a method materializes bound on first read, which is what keeps a detached member working: `const opt = schema.optional; opt()`
-    else defineBound(proto, key, desc.value);
+    const desc = Object.getOwnPropertyDescriptor(table, key);
+    if (desc) {
+      // a getter installs as written, so it stays live: `description` reads through to the registry on every access. not enumerable: an object literal's is, and a prototype member never was
+      if (desc.get) Object.defineProperty(proto, key, { ...desc, enumerable: false });
+      // a method materializes bound on first read, which is what keeps a detached member working: `const opt = schema.optional; opt()`
+      else defineBound(proto, key, desc.value);
+    }
   }
 }
 
@@ -1436,9 +1437,3 @@ export function constantCatch<T>(value: T): () => T {
 export const REGEX_FORMAT = "~regexFormat";
 // marks pure built-in string overwrites so `compile` keeps `definite = true`
 export const PURE_OVERWRITE = "~pureOverwrite";
-
-// silences an orphaned rejection before raising `$ZodAsyncError` on a synchronous parse
-export function throwAsync(promise: Promise<unknown>): never {
-  promise.catch(() => {});
-  throw new $ZodAsyncError();
-}

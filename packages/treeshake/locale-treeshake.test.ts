@@ -103,16 +103,25 @@ it("ships no circular runtime imports in built v4 ESM or CJS graphs (#6724)", as
   );
   expect(esmCycles).toEqual([]);
 
-  const coreDir = path.resolve(__dirname, "../zod/v4/core");
-  const cjsFiles = readdirSync(coreDir).filter((f) => f.endsWith(".cjs"));
-  const deps = new Map<string, string[]>();
-  for (const file of cjsFiles) {
-    const src = readFileSync(path.join(coreDir, file), "utf8");
-    const edges: string[] = [];
-    for (const m of src.matchAll(/require\(["'](\.\/[^"']+\.cjs)["']\)/g)) {
-      edges.push(path.basename(m[1]!));
+  const v4Dir = path.resolve(__dirname, "../zod/v4");
+  const cjsFiles: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith(".cjs")) cjsFiles.push(path.relative(v4Dir, full).replace(/\\/g, "/"));
     }
-    deps.set(file, edges);
+  };
+  walk(v4Dir);
+  const deps = new Map<string, string[]>();
+  for (const rel of cjsFiles) {
+    const full = path.join(v4Dir, rel);
+    const src = readFileSync(full, "utf8");
+    const edges: string[] = [];
+    for (const m of src.matchAll(/require\(["'](\.\.?\/[^"']+\.cjs)["']\)/g)) {
+      edges.push(path.relative(v4Dir, path.resolve(path.dirname(full), m[1]!)).replace(/\\/g, "/"));
+    }
+    deps.set(rel, edges);
   }
   const cjsCycles: string[][] = [];
   const state = new Map<string, number>();
@@ -131,6 +140,7 @@ it("ships no circular runtime imports in built v4 ESM or CJS graphs (#6724)", as
   for (const file of cjsFiles) {
     if (!state.get(file)) visit(file);
   }
+  expect(cjsFiles.length).toBeGreaterThanOrEqual(100);
   expect(cjsCycles).toEqual([]);
 });
 

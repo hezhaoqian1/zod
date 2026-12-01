@@ -1,6 +1,7 @@
 import type * as errors from "./errors.js";
 import type * as schemas from "./schemas.js";
 import type { Class, ProtoOf } from "./util.js";
+import { members as installMembers } from "./util.js";
 import { version } from "./versions.js";
 //////////////////////////////   CONSTRUCTORS   ///////////////////////////////////////
 
@@ -44,24 +45,6 @@ function newError(Definition: new () => any): any {
     }
   }
   return new Definition();
-}
-
-function defineOwn<T>(inst: object, key: PropertyKey, value: T, enumerable = true): T {
-  Object.defineProperty(inst, key, { configurable: true, writable: true, enumerable, value });
-  return value;
-}
-
-function defineBound(proto: object, key: PropertyKey, fn: (...args: any[]) => any): void {
-  Object.defineProperty(proto, key, {
-    configurable: true,
-    get(this: any) {
-      // vitest's spyOn calls a prototype getter bare to find the function it wraps, so a nullish receiver answers the raw method
-      return this == null ? fn : defineOwn(this, key, fn.bind(this));
-    },
-    set(this: any, value: unknown) {
-      defineOwn(this, key, value);
-    },
-  });
 }
 
 export /*@__NO_SIDE_EFFECTS__*/ function $constructor<T extends ZodTrait, D = T["_zod"]["def"]>(
@@ -111,12 +94,7 @@ export /*@__NO_SIDE_EFFECTS__*/ function $constructor<T extends ZodTrait, D = T[
       const target = up ?? own;
       if (!initialized.has(target)) {
         initialized.add(target);
-        // kept local to break the core.js <-> util.js import cycle without altering exports (#6724)
-        for (const key in proto) {
-          const desc = Object.getOwnPropertyDescriptor(proto, key)!;
-          if (desc.get) Object.defineProperty(target, key, { ...desc, enumerable: false });
-          else defineBound(target, key, desc.value);
-        }
+        installMembers(target, proto!);
       }
     }
 
@@ -240,10 +218,16 @@ interface GlobalThisWithConfig {
 }
 
 const _g = globalThis as GlobalThisWithConfig;
-_g.__zod_globalConfig ||= {};
+if (!_g.__zod_globalConfig) _g.__zod_globalConfig = {};
 export const globalConfig: $ZodConfig = _g.__zod_globalConfig;
 
 export function config(newConfig?: Partial<$ZodConfig>): $ZodConfig {
   if (newConfig) Object.assign(globalConfig, newConfig);
   return globalConfig;
+}
+
+// silences an orphaned rejection before raising `$ZodAsyncError` on a synchronous parse
+export function throwAsync(promise: Promise<unknown>): never {
+  promise.catch(() => {});
+  throw new $ZodAsyncError();
 }

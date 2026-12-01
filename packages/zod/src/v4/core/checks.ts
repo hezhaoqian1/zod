@@ -1029,7 +1029,7 @@ export const $ZodCheckProperty: core.$constructor<$ZodCheckProperty> = /*@__PURE
       );
 
       if (result instanceof Promise) {
-        if (ctx?.async === false) util.throwAsync(result);
+        if (ctx?.async === false) core.throwAsync(result);
         return result.then((result) => handleCheckPropertyResult(result, payload, def.property));
       }
 
@@ -1091,7 +1091,7 @@ export const $ZodCheckProperties: core.$constructor<$ZodCheckProperties> = /*@__
         for (const [key, schema] of entries) {
           const result = schema._zod.run({ value: input[key], issues: [] }, childCtx);
           if (result instanceof Promise) {
-            if (ctx?.async === false) util.throwAsync(result);
+            if (ctx?.async === false) core.throwAsync(result);
             proms ??= [];
             proms.push(result.then((result) => handleCheckPropertyResult(result, payload, key)));
           } else {

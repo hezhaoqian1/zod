@@ -250,7 +250,7 @@ const _messageDesc: PropertyDescriptor = {
   enumerable: true,
   configurable: true,
 };
-const _issuesDesc: PropertyDescriptor = { value: undefined, enumerable: false };
+const _issuesDesc: PropertyDescriptor = { value: undefined };
 
 /* Prototypes that already carry the lazy `toString`. Seeded with the
  * intrinsics so that `init` on a foreign object — it accepts any object —
@@ -274,7 +274,6 @@ const initializer = (inst: $ZodError, def: $ZodIssue[]): void => {
     _installedToString.add(proto);
     Object.defineProperty(proto, "toString", {
       configurable: true,
-      enumerable: false,
       get(this: $ZodError) {
         return util.hide(this, "toString", () => this.message);
       },

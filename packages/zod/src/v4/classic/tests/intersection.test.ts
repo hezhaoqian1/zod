@@ -401,9 +401,14 @@ test("intersection merges matching NaN values without throwing (#6639)", async (
   const asyncRes = await nanBoth.safeParseAsync(Number.NaN);
   expect(asyncRes.success).toBe(true);
 
-  // incompatible NaN vs non-NaN still throws Unmergable intersection, while 0 and -0 still merge
+  // incompatible NaN vs non-NaN still throws Unmergable intersection, while 0/-0 and Invalid Date still merge
   const nanVsNum = z.unknown().and(z.unknown().transform(() => 1));
   expect(() => nanVsNum.safeParse(Number.NaN)).toThrow("Unmergable intersection");
   const zeroMerge = z.number().and(z.number().transform(() => -0));
   expect(zeroMerge.parse(0)).toBe(0);
+  const invalidDateMerge = z
+    .unknown()
+    .transform(() => new Date(Number.NaN))
+    .and(z.unknown().transform(() => new Date(Number.NaN)));
+  expect(Number.isNaN((invalidDateMerge.parse(null) as Date).getTime())).toBe(true);
 });

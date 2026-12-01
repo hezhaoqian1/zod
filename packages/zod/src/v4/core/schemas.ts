@@ -243,7 +243,7 @@ export const $ZodType: core.$constructor<$ZodType> = /*@__PURE__*/ core.$constru
           const _ = runCheck ? runCheck(payload, ctx) : ch._zod.check(payload as any);
 
           if (_ instanceof Promise) {
-            if (ctx?.async === false) util.throwAsync(_);
+            if (ctx?.async === false) core.throwAsync(_);
             // continue remaining checks after this promise settles so abort, when(), mutations, and issue order stay sequential
             return _.then(() => {
               if (payload.issues.length !== currLen) {
@@ -285,7 +285,7 @@ export const $ZodType: core.$constructor<$ZodType> = /*@__PURE__*/ core.$constru
           const canary = inst._zod.parse({ value: payload.value, issues: [] }, { ...ctx, skipChecks: true });
 
           if (canary instanceof Promise) {
-            if (ctx.async === false) util.throwAsync(canary);
+            if (ctx.async === false) core.throwAsync(canary);
             return canary.then((canary) => {
               return handleCanaryResult(canary, payload, ctx);
             });
@@ -297,7 +297,7 @@ export const $ZodType: core.$constructor<$ZodType> = /*@__PURE__*/ core.$constru
         // forward
         const result = inst._zod.parse(payload, ctx);
         if (result instanceof Promise) {
-          if (ctx.async === false) util.throwAsync(result);
+          if (ctx.async === false) core.throwAsync(result);
           return result.then((result) => runChecks(result, ctx));
         }
 
@@ -335,11 +335,7 @@ export function standardProps(inst: $ZodType): StandardSchemaV1.Props<any, any> 
         r.catch(() => {});
       } catch (err) {
         // reject non-async throws directly so checks and error maps never re-run
-        if (!(err instanceof core.$ZodAsyncError)) {
-          return (async () => {
-            throw err;
-          })();
-        }
+        if (!(err instanceof core.$ZodAsyncError)) return Promise.reject(err);
       }
       return (async () => {
         const ctx: ParseContextInternal = opt ? { ...opt, async: true } : { async: true };
@@ -3058,7 +3054,7 @@ export function mergeValues(
   if (a === b || (Number.isNaN(a) && Number.isNaN(b))) {
     return { valid: true, data: a };
   }
-  if (a instanceof Date && b instanceof Date && +a === +b) {
+  if (a instanceof Date && b instanceof Date && (+a === +b || (Number.isNaN(+a) && Number.isNaN(+b)))) {
     return { valid: true, data: a };
   }
   const isObj = util.isPlainObject(a) && util.isPlainObject(b);
@@ -4239,7 +4235,7 @@ export const $ZodTransform: core.$constructor<$ZodTransform> = /*@__PURE__*/ cor
       const start = payload.issues.length;
       const _out = def.transform(payload.value, payload);
       if (_out instanceof Promise) {
-        if (ctx.async === false) util.throwAsync(_out);
+        if (ctx.async === false) core.throwAsync(_out);
         return _out.then((output) => {
           payload.value = output;
           if (payload.issues.length !== start) util.ownPaths(payload.issues, start);
@@ -4932,7 +4928,7 @@ function handleCodecAResult(result: ParsePayload, def: $ZodCodecDef, ctx: ParseC
   const transformed = (forward ? def.transform : def.reverseTransform)(result.value, result);
   const next = forward ? def.out : def.in;
   if (transformed instanceof Promise) {
-    if (ctx.async === false) util.throwAsync(transformed);
+    if (ctx.async === false) core.throwAsync(transformed);
     return transformed.then((value) => handleCodecTxResult(result, value, next, ctx));
   }
   return handleCodecTxResult(result, transformed, next, ctx);
@@ -5462,7 +5458,7 @@ export const $ZodPromise: core.$constructor<$ZodPromise> = /*@__PURE__*/ core.$c
 
     inst._zod.parse = (payload, ctx) => {
       if (ctx.async === false) {
-        if (payload.value instanceof Promise) util.throwAsync(payload.value);
+        if (payload.value instanceof Promise) core.throwAsync(payload.value);
         throw new core.$ZodAsyncError();
       }
       return Promise.resolve(payload.value).then((inner) => def.innerType._zod.run({ value: inner, issues: [] }, ctx));
