@@ -1271,7 +1271,7 @@ function generateCheck(
       typeAccessor = generateUnionCheck(doc, ctx, schema, accessor, buildsValue);
       break;
     case "intersection":
-      typeAccessor = generateIntersectionCheck(doc, ctx, schema, accessor);
+      typeAccessor = generateIntersectionCheck(doc, ctx, schema, accessor, buildsValue);
       break;
     case "record":
       typeAccessor = generateRecordCheck(doc, ctx, schema, accessor, buildsValue);
@@ -1501,10 +1501,13 @@ function generateObjectCheck(
 
     if (catchallType === "never") {
       // Strict: one `for...in`, as the runtime does, so inherited enumerable keys count. An undeclared `__proto__` is reported here and excluded only from the output (#6221); an own-key count would wrongly reject a class instance.
-      const condition = keys.map((k) => `k !== ${util.esc(k)}`).join(" && ") || "true";
+      const strictGuard =
+        keys.length > 8
+          ? `!${addConstant(ctx, new Set(keys))}.has(k)`
+          : keys.map((k) => `k !== ${util.esc(k)}`).join(" && ") || "true";
       doc.write(`for (const k in ${accessor}) {`);
       doc.indented((d) => {
-        d.write(`if (${condition}) return INVALID;`);
+        d.write(`if (${strictGuard}) return INVALID;`);
       });
       doc.write(`}`);
     } else if ((catchallType === "unknown" || catchallType === "any") && !catchall._zod.def.checks?.length) {
@@ -1515,17 +1518,26 @@ function generateObjectCheck(
   }
   // else: strip mode (no catchall) - unknown keys ignored, only include known keys
 
+  const emitSkipKnown = (d: Doc) => {
+    if (keys.length === 0) return;
+    if (keys.length <= 6) {
+      d.write(`if (${keys.map((k) => `k === ${util.esc(k)}`).join(" || ")}) continue;`);
+    } else {
+      const knownSet = addConstant(ctx, new Set(keys));
+      d.write(`if (${knownSet}.has(k)) continue;`);
+    }
+  };
+
   // defaulted required outputs keep their keys even when undefined
   const outputVar = newVar(ctx);
 
   // Assert mode: every declared key is validated above, so the output literal and the unknown-key copy are pure waste. A `never` catchall already emitted its rejection loop; a schema catchall still has to validate the values it would otherwise have stored.
   if (!buildsValue) {
     if (unknownKeysMode === "schema") {
-      const knownSet = keys.length > 0 ? addConstant(ctx, new Set(keys)) : null;
       doc.write(`for (const k in ${accessor}) {`);
       doc.indented((d) => {
         d.write(`if (k === "__proto__") continue;`);
-        if (knownSet) d.write(`if (${knownSet}.has(k)) continue;`);
+        emitSkipKnown(d);
         const valVar = newVar(ctx);
         d.write(`const ${valVar} = ${accessor}[k];`);
         compileChild(d, ctx, catchall!, valVar, false);
@@ -1558,12 +1570,11 @@ function generateObjectCheck(
 
   if (unknownKeysMode !== "none") {
     // Unknown keys are written directly into the output after shape keys — for...in (like the runtime) so inherited enumerables participate.
-    const knownSet = keys.length > 0 ? addConstant(ctx, new Set(keys)) : null;
     doc.write(`for (const k in ${accessor}) {`);
     doc.indented((d) => {
       // Skip __proto__: assigning obj["__proto__"] on a plain {} replaces the prototype via the setter rather than adding an own property. Mirrors the runtime catchall fix (#5898).
       d.write(`if (k === "__proto__") continue;`);
-      if (knownSet) d.write(`if (${knownSet}.has(k)) continue;`);
+      emitSkipKnown(d);
       if (unknownKeysMode === "passthrough") {
         d.write(`${outputVar}[k] = ${accessor}[k];`);
       } else {
@@ -1964,6 +1975,18 @@ function generateWrapperCheck(
   return generateCheck(doc, ctx, def.innerType, accessor, buildsValue);
 }
 
+function staticLiteralExpr(ctx: CompileContext, val: unknown): string {
+  if (typeof val === "string") return util.esc(val);
+  if (typeof val === "number") {
+    if (Number.isNaN(val)) return "NaN";
+    if (!Number.isFinite(val)) return val > 0 ? "Infinity" : "-Infinity";
+    return Object.is(val, -0) ? "-0" : String(val);
+  }
+  if (typeof val === "boolean" || val === null || val === undefined) return String(val);
+  if (typeof val === "bigint") return `${val}n`;
+  return addConstant(ctx, val);
+}
+
 function generateDefaultCheck(
   doc: Doc,
   ctx: CompileContext,
@@ -1973,49 +1996,58 @@ function generateDefaultCheck(
 ): string | null {
   const def = schema._zod.def as unknown as { innerType: SomeType };
 
-  // `defaultValue` is an accessor on schemas built through the classic/mini
-  // factories and a plain data property on ones rebuilt programmatically
-  // (deepPartial and friends). Read it off the def either way — taking only
-  // `descriptor.get` silently dropped the default for the second kind, so
-  // `.default(v)` compiled to `undefined` instead of `v`.
+  // `defaultValue` is a plain data property for immutable primitive defaults and programmatically rebuilt defs, and a getter for factories or mutable defaults that shallow-clone per parse
   const descriptor = Object.getOwnPropertyDescriptor(schema._zod.def, "defaultValue");
-  const defaultGetter = descriptor
-    ? () => (schema._zod.def as unknown as { defaultValue: unknown }).defaultValue
+  const isGetter = Boolean(util.ownGet(descriptor));
+  const defaultExpr = descriptor
+    ? isGetter
+      ? `${addUserConstant(ctx, () => (schema._zod.def as unknown as { defaultValue: unknown }).defaultValue)}()`
+      : staticLiteralExpr(ctx, descriptor.value)
     : undefined;
-  const hoistDefault = () =>
-    util.ownGet(descriptor) ? addUserConstant(ctx, defaultGetter) : addConstant(ctx, defaultGetter);
 
   // prefault differs from default: undefined-input is first replaced with the prefault value, then run through the inner schema.
   if (schema._zod.def.type === "prefault") {
-    if (!defaultGetter) {
+    if (!defaultExpr) {
       return generateCheck(doc, ctx, def.innerType, accessor, buildsValue);
     }
-    const defaultFn = hoistDefault();
     const inputVar = newVar(ctx);
     doc.write(`let ${inputVar} = ${accessor};`);
-    doc.write(`if (${accessor} === undefined) ${inputVar} = ${defaultFn}();`);
+    doc.write(`if (${accessor} === undefined) ${inputVar} = ${defaultExpr};`);
     return generateCheck(doc, ctx, def.innerType, inputVar, buildsValue);
   }
 
   const outputVar = buildsValue ? newVar(ctx) : null;
+  const innerMayBeUndef = mayOutputUndefined(def.innerType);
 
   // Default allows undefined (replaces with default value), otherwise validates inner type
-  if (defaultGetter) {
-    const defaultFn = hoistDefault();
+  if (defaultExpr) {
+    if (!outputVar && !isGetter) {
+      // static default cannot throw, so assert mode only needs to validate defined inputs
+      doc.write(`if (${accessor} !== undefined) {`);
+      doc.indented((d) => {
+        generateCheck(d, ctx, def.innerType, accessor, false);
+      });
+      doc.write(`}`);
+      return null;
+    }
     if (outputVar) doc.write(`let ${outputVar};`);
     doc.write(`if (${accessor} === undefined) {`);
     doc.indented((d) => {
-      // static defaults already shallow-clone inside the def getter; factory defaults return verbatim
-      d.write(outputVar ? `${outputVar} = ${defaultFn}();` : `${defaultFn}();`);
+      // static defaults emit inline literals; getter defaults clone/invoke per parse
+      d.write(outputVar ? `${outputVar} = ${defaultExpr};` : `${defaultExpr};`);
     });
     doc.write(`} else {`);
     doc.indented((d) => {
-      const needInner = Boolean(outputVar) || mayOutputUndefined(def.innerType);
+      const needInner = Boolean(outputVar) || innerMayBeUndef;
       const innerOutput = generateCheck(d, ctx, def.innerType, accessor, needInner);
       if (outputVar) {
-        d.write(`${outputVar} = ${innerOutput} === undefined ? ${defaultFn}() : ${innerOutput};`);
-      } else if (needInner) {
-        d.write(`if (${innerOutput} === undefined) ${defaultFn}();`);
+        d.write(
+          innerMayBeUndef
+            ? `${outputVar} = ${innerOutput} === undefined ? ${defaultExpr} : ${innerOutput};`
+            : `${outputVar} = ${innerOutput};`
+        );
+      } else if (innerMayBeUndef) {
+        d.write(`if (${innerOutput} === undefined) ${defaultExpr};`);
       }
     });
     doc.write(`}`);
@@ -2264,23 +2296,53 @@ function generateDiscriminatedUnionCheck(
   }
   if (outputVar) doc.write(`let ${outputVar};`);
 
-  let firstBranch = true;
   const claimed = new Set<util.Primitive>();
+  const branches: Array<{ option: SomeType; values: util.Primitive[] }> = [];
+  let hasNaN = false;
   for (const option of def.options) {
     const values = option._zod.propValues?.[def.discriminator];
     if (!values || values.size === 0) {
       throw new ZodCompileUnsupportedError("discriminated union option without static discriminator values");
     }
 
+    const vals: util.Primitive[] = [];
     // let the interpreter handle collisions instead of compiling first-match dispatch
     for (const value of values) {
       if (claimed.has(value)) {
         throw new ZodCompileUnsupportedError(`duplicate discriminator value ${String(value)}`);
       }
       claimed.add(value);
+      if (typeof value === "number" && Number.isNaN(value)) hasNaN = true;
+      vals.push(value);
     }
+    branches.push({ option, values: vals });
+  }
 
-    const conditions = Array.from(values, (value) => literalEquality(ctx, discVar, value));
+  if (branches.length >= 4 && !hasNaN) {
+    // use switch dispatch for larger unions so V8 lowers literal discriminators to a jump/hash table instead of O(N) else-if
+    doc.write(`switch (${discVar}) {`);
+    doc.indented((d) => {
+      for (const { option, values } of branches) {
+        for (const value of values) {
+          d.write(`case ${discriminatorLiteral(ctx, value)}:`);
+        }
+        d.write(`{`);
+        d.indented((d2) => {
+          const branchOutput = generateCheck(d2, ctx, option, accessor, buildsValue);
+          if (outputVar && branchOutput !== null) d2.write(`${outputVar} = ${branchOutput};`);
+          d2.write(`break;`);
+        });
+        d.write(`}`);
+      }
+      d.write(`default: return INVALID;`);
+    });
+    doc.write(`}`);
+    return outputVar;
+  }
+
+  let firstBranch = true;
+  for (const { option, values } of branches) {
+    const conditions = values.map((value) => literalEquality(ctx, discVar, value));
     const prefix = firstBranch ? "if" : "else if";
     doc.write(`${prefix} (${conditions.join(" || ")}) {`);
     doc.indented((d) => {
@@ -2295,25 +2357,87 @@ function generateDiscriminatedUnionCheck(
   return outputVar;
 }
 
-function literalEquality(ctx: CompileContext, accessor: string, value: unknown): string {
-  if (typeof value === "string") return `${accessor} === ${util.esc(value)}`;
-  if (typeof value === "number") {
-    if (Number.isNaN(value)) return `Number.isNaN(${accessor})`;
-    return `${accessor} === ${value}`;
-  }
-  if (typeof value === "boolean") return `${accessor} === ${value}`;
-  if (value === null) return `${accessor} === null`;
-  if (value === undefined) return `${accessor} === undefined`;
-  if (typeof value === "bigint") return `${accessor} === ${value}n`;
-  if (typeof value === "symbol") {
-    const symbolConst = addConstant(ctx, value);
-    return `${accessor} === ${symbolConst}`;
-  }
+function discriminatorLiteral(ctx: CompileContext, value: unknown): string {
+  if (typeof value === "string") return util.esc(value);
+  if (typeof value === "number") return String(value);
+  if (typeof value === "boolean") return String(value);
+  if (value === null) return "null";
+  if (value === undefined) return "undefined";
+  if (typeof value === "bigint") return `${value}n`;
+  if (typeof value === "symbol") return addConstant(ctx, value);
   throw new ZodCompileUnsupportedError(`literal discriminator value ${String(value)}`);
 }
 
-function generateIntersectionCheck(doc: Doc, ctx: CompileContext, schema: SomeType, accessor: string): string {
+function literalEquality(ctx: CompileContext, accessor: string, value: unknown): string {
+  if (typeof value === "number" && Number.isNaN(value)) return `Number.isNaN(${accessor})`;
+  return `${accessor} === ${discriminatorLiteral(ctx, value)}`;
+}
+
+// flattens intersections of plain strip objects with pairwise-disjoint own keys so codegen avoids intermediate objects and runtime mergeValues
+function collectDisjointObjectShape(
+  schema: SomeType,
+  target: Record<PropertyKey, SomeType>,
+  seen: Set<PropertyKey>
+): boolean {
+  const def = schema._zod.def as {
+    type: string;
+    checks?: unknown[];
+    left?: SomeType;
+    right?: SomeType;
+    shape?: Record<PropertyKey, SomeType>;
+    catchall?: SomeType;
+  };
+  if (def.checks?.length) return false;
+  if (def.type === "intersection") {
+    return (
+      !!def.left &&
+      !!def.right &&
+      collectDisjointObjectShape(def.left, target, seen) &&
+      collectDisjointObjectShape(def.right, target, seen)
+    );
+  }
+  if (def.type !== "object" || def.catchall) return false;
+  const shape = def.shape!;
+  for (const key of Object.keys(shape)) {
+    if (key === "__proto__" || seen.has(key)) return false;
+    seen.add(key);
+    target[key] = shape[key]!;
+  }
+  for (const sym of Object.getOwnPropertySymbols(shape)) {
+    if (seen.has(sym)) return false;
+    seen.add(sym);
+    target[sym] = shape[sym]!;
+  }
+  return true;
+}
+
+function generateIntersectionCheck(
+  doc: Doc,
+  ctx: CompileContext,
+  schema: SomeType,
+  accessor: string,
+  buildsValue = true
+): string | null {
   const def = schema._zod.def as unknown as { left: SomeType; right: SomeType };
+  const mergedShape: Record<PropertyKey, SomeType> = Object.create(null);
+  const seen = new Set<PropertyKey>();
+  if (
+    collectDisjointObjectShape(def.left, mergedShape, seen) &&
+    collectDisjointObjectShape(def.right, mergedShape, seen)
+  ) {
+    const wasDefinite = ctx.definite;
+    const out = generateObjectCheck(
+      doc,
+      ctx,
+      { _zod: { def: { type: "object", shape: mergedShape } } } as unknown as SomeType,
+      accessor,
+      buildsValue
+    );
+    // if any field carries user code that could throw on the right after a left failure, bail to runtime inside enclosing unions
+    if (wasDefinite && !ctx.definite) ctx.bails = true;
+    return out;
+  }
+
   // the interpreter drops a key issue only one side raises and throws on an unmergeable merge, so INVALID here can be a bail-out
   ctx.definite = false;
   ctx.bails = true;

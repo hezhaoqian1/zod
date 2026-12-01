@@ -3023,3 +3023,102 @@ test("compiled records inline strict string/number key checks without nested key
   expect(looseNum.parse(mixed)).toEqual({ "1": "a", keep: 99, [sym]: "sym" });
   expect(compiledLooseNum.safeParse({ "1": 123, keep: 99 }).success).toBe(false);
 });
+
+test("compiled intersections flatten disjoint strip objects, strict/loose adapt key checks, large discriminatedUnions use switch, and primitive defaults inline", () => {
+  // disjoint strip object intersections (including chained) flatten without mergeValues and skip allocation in assertOnly
+  const sym = Symbol("k");
+  const disjoint = z.intersection(
+    z.intersection(z.object({ a: z.string(), opt: z.number().optional() }), z.object({ b: z.boolean() })),
+    z.object({ [sym]: z.string() })
+  );
+  const disjointCode = compileFn(disjoint, { debug: true });
+  expect(disjointCode.code).not.toContain("valid");
+  expect(disjointCode.definite).toBe(true);
+  expect(compileFn(disjoint, { assertOnly: true, debug: true }).code).not.toMatch(/= \{/);
+  const cDisjoint = compile(disjoint, { strict: true });
+  expect(cDisjoint.parse({ a: "hi", b: true, [sym]: "s", extra: 1 })).toEqual({ a: "hi", b: true, [sym]: "s" });
+  expect(z.validate(cDisjoint, { a: "hi", b: true, [sym]: "s" })).toBe(true);
+  expect(z.validate(cDisjoint, { a: "hi", b: 1, [sym]: "s" })).toBe(false);
+
+  // overlapping keys and throwing right-side refines preserve runtime semantics (including inside union)
+  const overlap = compile(z.intersection(z.object({ a: z.string() }), z.object({ a: z.string().min(2) })), {
+    strict: true,
+  });
+  expect(overlap.parse({ a: "ok" })).toEqual({ a: "ok" });
+  expect(overlap.safeParse({ a: "x" }).success).toBe(false);
+  const throwInUnion = compile(
+    z.union([
+      z.intersection(
+        z.object({ a: z.string() }),
+        z.object({
+          b: z.string().refine(() => {
+            throw new RangeError("rhs");
+          }),
+        })
+      ),
+      z.any(),
+    ]),
+    { strict: true }
+  );
+  expect(() => throwInUnion.parse({ a: 123, b: "ok" })).toThrow(RangeError);
+
+  // strictObject > 8 keys uses Set; looseObject <= 6 keys skips Set
+  const wideStrict = z.strictObject(Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`k${i}`, z.number()])));
+  expect(compileFn(wideStrict, { debug: true }).code).toContain(".has(k)");
+  const cWideStrict = compile(wideStrict, { strict: true });
+  const validWide = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`k${i}`, i]));
+  expect(cWideStrict.parse(validWide)).toEqual(validWide);
+  expect(cWideStrict.safeParse({ ...validWide, extra: 1 }).success).toBe(false);
+  expect(
+    cWideStrict.safeParse(Object.defineProperty({ ...validWide }, "__proto__", { value: 1, enumerable: true })).success
+  ).toBe(false);
+
+  const smallLoose = z.looseObject({ a: z.string(), b: z.number() });
+  expect(compileFn(smallLoose, { debug: true }).code).not.toContain(".has(k)");
+  const cSmallLoose = compile(smallLoose, { strict: true });
+  expect(cSmallLoose.parse({ a: "x", b: 1, extra: true })).toEqual({ a: "x", b: 1, extra: true });
+
+  // discriminatedUnion >= 4 options emits switch (including multi-literal, -0/0, boolean, bigint)
+  const duSwitch = z.discriminatedUnion("t", [
+    z.object({ t: z.literal(["a", "a2"]), v: z.number() }),
+    z.object({ t: z.literal(0), v: z.string() }),
+    z.object({ t: z.literal(true), v: z.boolean() }),
+    z.object({ t: z.literal(1n), v: z.null() }),
+  ]);
+  expect(compileFn(duSwitch, { debug: true }).code).toContain("switch (");
+  const cDu = compile(duSwitch, { strict: true });
+  expect(cDu.parse({ t: "a2", v: 1 })).toEqual({ t: "a2", v: 1 });
+  expect(cDu.parse({ t: -0, v: "z" })).toEqual({ t: -0, v: "z" });
+  expect(cDu.parse({ t: true, v: true })).toEqual({ t: true, v: true });
+  expect(cDu.parse({ t: 1n, v: null })).toEqual({ t: 1n, v: null });
+  expect(cDu.safeParse({ t: "nope" }).success).toBe(false);
+
+  // static primitive defaults store plain data (no getter), inline literals, stay definite, and keep mutable/factory cloning
+  const primDef = z.object({
+    s: z.string().default(""),
+    n: z.number().default(-0),
+    z: z.string().nullable().default(null),
+    b: z.bigint().default(7n),
+    p: z.string().min(2).prefault("ok"),
+  });
+  expect(Object.getOwnPropertyDescriptor(primDef.shape.s._zod.def, "defaultValue")?.get).toBeUndefined();
+  const primFn = compileFn(primDef, { debug: true });
+  expect(primFn.definite).toBe(true);
+  const cPrim = compile(primDef, { strict: true });
+  const parsedPrim = cPrim.parse({});
+  expect(parsedPrim).toEqual({ s: "", n: -0, z: null, b: 7n, p: "ok" });
+  expect(Object.is(parsedPrim.n, -0)).toBe(true);
+  expect(z.validate(cPrim, {})).toBe(true);
+
+  const mutDef = compile(z.array(z.string()).default([]), { strict: true });
+  const a1 = mutDef.parse(undefined);
+  a1.push("mut");
+  expect(mutDef.parse(undefined)).toEqual([]);
+  let n = 0;
+  const fnDef = compile(
+    z.number().default(() => ++n),
+    { strict: true }
+  );
+  expect(fnDef.parse(undefined)).toBe(1);
+  expect(fnDef.parse(undefined)).toBe(2);
+});

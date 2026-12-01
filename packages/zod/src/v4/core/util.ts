@@ -1466,6 +1466,33 @@ export function constantCatch<T>(value: T): () => T {
   return fn;
 }
 
+// stores immutable primitive defaults as plain data so runtime and z.compile skip per-parse getter/shallowClone overhead
+export function defaultDef<T extends "default" | "prefault">(
+  type: T,
+  innerType: any,
+  defaultValue: unknown
+): { type: T; innerType: any; defaultValue: any } {
+  if (typeof defaultValue === "function") {
+    return {
+      type,
+      innerType,
+      get defaultValue() {
+        return (defaultValue as Function)();
+      },
+    };
+  }
+  if (typeof defaultValue === "object" && defaultValue !== null) {
+    return {
+      type,
+      innerType,
+      get defaultValue() {
+        return shallowClone(defaultValue);
+      },
+    };
+  }
+  return { type, innerType, defaultValue };
+}
+
 // marks the regex wrapper `_stringFormat` synthesises so `compile` keeps direct regex codegen and `definite = true`
 export const REGEX_FORMAT = "~regexFormat";
 // marks pure built-in string overwrites so `compile` keeps `definite = true`
