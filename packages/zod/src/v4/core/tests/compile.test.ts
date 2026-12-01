@@ -3125,4 +3125,22 @@ test("compiled intersections flatten disjoint strip objects, strict/loose adapt 
   );
   expect(fnDef.parse(undefined)).toBe(1);
   expect(fnDef.parse(undefined)).toBe(2);
+
+  // setter-only defaultValue ignores Object.prototype.value pollution (matches runtime undefined)
+  const setterDef = new z.ZodDefault({
+    type: "default",
+    innerType: z.string().optional(),
+    set defaultValue(_v: unknown) {},
+  } as any);
+  let compiledSetterVal: unknown;
+  let runtimeSetterVal: unknown;
+  (Object.prototype as any).value = "polluted";
+  try {
+    runtimeSetterVal = setterDef.parse(undefined);
+    compiledSetterVal = compile(setterDef, { strict: true }).parse(undefined);
+  } finally {
+    delete (Object.prototype as any).value;
+  }
+  expect(runtimeSetterVal).toBeUndefined();
+  expect(compiledSetterVal).toBeUndefined();
 });

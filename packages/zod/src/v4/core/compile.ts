@@ -1991,10 +1991,12 @@ function generateDefaultCheck(
   // `defaultValue` is a plain data property for immutable primitive defaults and programmatically rebuilt defs, and a getter for factories or mutable defaults that shallow-clone per parse
   const descriptor = Object.getOwnPropertyDescriptor(schema._zod.def, "defaultValue");
   const isGetter = Boolean(util.ownGet(descriptor));
+  const defaultVal =
+    descriptor && Object.prototype.hasOwnProperty.call(descriptor, "value") ? descriptor.value : undefined;
   const defaultExpr = descriptor
     ? isGetter
       ? `${addUserConstant(ctx, () => (schema._zod.def as unknown as { defaultValue: unknown }).defaultValue)}()`
-      : (primitiveExpr(descriptor.value) ?? addConstant(ctx, descriptor.value))
+      : (primitiveExpr(defaultVal) ?? addConstant(ctx, defaultVal))
     : undefined;
 
   // prefault differs from default: undefined-input is first replaced with the prefault value, then run through the inner schema.

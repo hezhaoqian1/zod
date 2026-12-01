@@ -476,6 +476,12 @@ function wrapMemo(inst: $ZodType, base: ParseFn, walked: Answer, prev: ParseFn):
 function installProbe(inst: $ZodType): void {
   const base = inst._zod.parse;
   const probe: ParseFn = (payload, ctx) => {
+    // callers that cached `run` before first parse (e.g. 1-option union/xor, compile shim) may re-enter `probe` after it already swapped
+    const cur = inst._zod.parse;
+    if (cur !== probe) {
+      if (inst._zod.run === probe) inst._zod.run = cur;
+      return cur(payload, ctx);
+    }
     const walked = isRecursive(inst, new Set(), false);
     if (walked === NONE) return unwrap(inst, probe, base, payload, ctx);
     return wrapMemo(inst, base, walked, probe)(payload, ctx);

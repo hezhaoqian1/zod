@@ -690,6 +690,44 @@ test("memoizer probe unwraps non-recursive containers and re-checks lazy non-rec
   const parsed = Node.parse(cyc);
   expect(parsed.next).toBe(parsed);
 
+  // cached probe re-entry (e.g. 1-option union/xor or compile shim) delegates to current parse without re-wrapping or desyncing run
+  const savedPost = core.globalConfig.postProcessor;
+  core.globalConfig.postProcessor = undefined;
+  try {
+    const Rec2: z.ZodType<Node> = z.object({ next: z.lazy(() => Rec2).optional() });
+    const wrappedUnion = z.union([Rec2]);
+    const r1 = wrappedUnion.parse(cyc);
+    expect(r1.next).toBe(r1);
+    const recWrapped = Rec2._zod.parse;
+    const r2 = wrappedUnion.parse(cyc);
+    expect(r2.next).toBe(r2);
+    expect(Rec2._zod.parse).toBe(recWrapped);
+    expect(Rec2._zod.run).toBe(recWrapped);
+
+    // 1-option union over non-recursive lazy still completes 2-pass unwrap on both parse and run
+    const lazyInUnion = z.object({ x: z.lazy(() => z.string()) });
+    const lazyU = z.union([lazyInUnion]);
+    const lazyInitial = lazyInUnion._zod.parse;
+    expect(lazyU.parse({ x: "a" })).toEqual({ x: "a" });
+    const lazyFirstWrap = lazyInUnion._zod.parse;
+    expect(lazyFirstWrap).not.toBe(lazyInitial);
+    expect(lazyU.parse({ x: "b" })).toEqual({ x: "b" });
+    expect(lazyInUnion._zod.parse).not.toBe(lazyFirstWrap);
+    expect(lazyInUnion._zod.run).toBe(lazyInUnion._zod.parse);
+
+    // restored probe on run self-heals to the active parse function
+    const Rec3: z.ZodType<Node> = z.object({ next: z.lazy(() => Rec3).optional() });
+    const origProbe = Rec3._zod.parse;
+    expect(Rec3.parse(cyc).next).toBeDefined();
+    const activeWrap = Rec3._zod.parse;
+    Rec3._zod.run = origProbe;
+    expect(Rec3.parse(cyc).next).toBeDefined();
+    expect(Rec3._zod.run).toBe(activeWrap);
+    expect(Rec3._zod.parse).toBe(activeWrap);
+  } finally {
+    core.globalConfig.postProcessor = savedPost;
+  }
+
   const Bad: z.ZodType<any> = z.object({
     next: z
       .lazy(() => Bad)
