@@ -4306,7 +4306,7 @@ export const $ZodFile: core.$constructor<$ZodFile> = /*@__PURE__*/ core.$constru
   inst._zod.parse = (payload, _ctx) => {
     const input = payload.value;
     // @ts-ignore
-    if (input instanceof File) return payload;
+    if (typeof File !== "undefined" && input instanceof File) return payload;
     payload.issues.push({
       expected: "file",
       code: "invalid_type",

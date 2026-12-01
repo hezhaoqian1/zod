@@ -94,3 +94,43 @@ test("failing validations", () => {
     }
   `);
 });
+
+test("File-less environments reject cleanly without ReferenceError in runtime, compile, and size checks", () => {
+  const prev = (globalThis as any).File;
+  const compiledFile = z.compile(z.file());
+  const maxSized = z.any().check(z.maxSize(2));
+  const minSized = z.any().check(z.minSize(10));
+  const exactSized = z.any().check(z.size(3));
+  delete (globalThis as any).File;
+  try {
+    for (const bad of ["nope", { name: "a.txt", size: 1 }]) {
+      const r1 = z.file().safeParse(bad);
+      expect(r1.success).toBe(false);
+      if (!r1.success) expect(r1.error.issues[0]).toMatchObject({ code: "invalid_type", expected: "file" });
+
+      const r2 = compiledFile.safeParse(bad);
+      expect(r2.success).toBe(false);
+      if (!r2.success) expect(r2.error.issues[0]).toMatchObject({ code: "invalid_type", expected: "file" });
+      expect(z.validate(compiledFile, bad)).toBe(false);
+    }
+
+    for (const [schema, code] of [
+      [maxSized, "too_big"],
+      [minSized, "too_small"],
+      [exactSized, "too_big"],
+    ] as const) {
+      const r = schema.safeParse({ size: 5 });
+      expect(r.success).toBe(false);
+      if (!r.success) expect(r.error.issues[0]).toMatchObject({ code, origin: "unknown" });
+    }
+
+    const setFail = z
+      .set(z.string())
+      .max(1)
+      .safeParse(new Set(["a", "b"]));
+    expect(setFail.success).toBe(false);
+    if (!setFail.success) expect(setFail.error.issues[0]).toMatchObject({ code: "too_big", origin: "set" });
+  } finally {
+    (globalThis as any).File = prev;
+  }
+});

@@ -2591,8 +2591,8 @@ function generateSetCheck(
 }
 
 function generateFileCheck(doc: Doc, accessor: string): string {
-  // Runtime $ZodFile is a bare `instanceof File`, including the implicit global lookup. The previous duck-typed fallback accepted arbitrary {name, size} objects in File-less environments — behavior the runtime never had.
-  doc.write(`if (!(${accessor} instanceof File)) return INVALID;`);
+  // match runtime $ZodFile without duck-typing or throwing ReferenceError when global File is absent
+  doc.write(`if (typeof File === "undefined" || !(${accessor} instanceof File)) return INVALID;`);
   return accessor;
 }
 
