@@ -2322,3 +2322,72 @@ test("enforces typeless assertion composition, refs, and multi-domain guards (#6
     expect(z.toJSONSchema(draft7, { io })).toBeDefined();
   }
 });
+
+test("Unicode patterns, legacy fallback, and idn-email round-trip (#6751)", () => {
+  // string pattern with Unicode property escape compiles with /u and round-trips through toJSONSchema
+  const letterJson = z.toJSONSchema(z.string().regex(/^\p{L}+$/u));
+  const letterSchema = fromJSONSchema(letterJson as any);
+  expect(letterSchema.safeParse("josé").success).toBe(true);
+  expect(letterSchema.safeParse("p{L}").success).toBe(false);
+  expect(z.compile(letterSchema).validate("josé")).toBe(true);
+  expect(z.compile(letterSchema).validate("p{L}")).toBe(false);
+
+  // Annex B patterns rejected by /u fall back to flagless RegExp; malformed patterns still throw
+  for (const legacy of ["^[\\w-.]+$", "^a\\-b$", "^\\]$", "^\\{$"]) {
+    expect(() => fromJSONSchema({ type: "string", pattern: legacy })).not.toThrow();
+  }
+  const legacyStr = fromJSONSchema({ type: "string", pattern: "^[\\w-.]+$" });
+  expect(legacyStr.safeParse("a-b.c").success).toBe(true);
+  expect(legacyStr.safeParse("a b").success).toBe(false);
+  expect(() => fromJSONSchema({ type: "string", pattern: "[unclosed" })).toThrow(SyntaxError);
+
+  // patternProperties + additionalProperties: false + propertyNames use /u with legacy fallback
+  const unicodeObj = fromJSONSchema({
+    type: "object",
+    patternProperties: { "^\\p{L}+$": { type: "number" } },
+    additionalProperties: false,
+  });
+  expect(unicodeObj.safeParse({ café: 1 }).success).toBe(true);
+  expect(unicodeObj.safeParse({ café: "no" }).success).toBe(false);
+  expect(unicodeObj.safeParse({ "p{L}": 1 }).success).toBe(false);
+  expect(unicodeObj.safeParse({ "123": 1 }).success).toBe(false);
+  expect(z.compile(unicodeObj).validate({ café: 1 })).toBe(true);
+  expect(z.compile(unicodeObj).validate({ "p{L}": 1 })).toBe(false);
+
+  const legacyObj = fromJSONSchema({
+    type: "object",
+    patternProperties: { "^[\\w-.]+$": { type: "number" } },
+    additionalProperties: false,
+  });
+  expect(legacyObj.safeParse({ "a-b.c": 1 }).success).toBe(true);
+  expect(legacyObj.safeParse({ "a b": 1 }).success).toBe(false);
+
+  const unicodePropNames = fromJSONSchema({
+    type: "object",
+    propertyNames: { pattern: "^\\p{L}+$" },
+  });
+  expect(unicodePropNames.safeParse({ café: 1 }).success).toBe(true);
+  expect(unicodePropNames.safeParse({ "p{L}": 1 }).success).toBe(false);
+
+  // format: "idn-email" validates Unicode emails (including typeless) and round-trips from toJSONSchema
+  const idnFromJson = fromJSONSchema({ type: "string", format: "idn-email" });
+  expect(idnFromJson.safeParse("josé@example.com").success).toBe(true);
+  expect(idnFromJson.safeParse("not an email").success).toBe(false);
+  expect(z.compile(idnFromJson).validate("josé@example.com")).toBe(true);
+  expect(z.compile(idnFromJson).validate("not an email")).toBe(false);
+
+  const typelessIdn = fromJSONSchema({ format: "idn-email" });
+  expect(typelessIdn.safeParse("josé@example.com").success).toBe(true);
+  expect(typelessIdn.safeParse("not an email").success).toBe(false);
+  expect(typelessIdn.safeParse(42).success).toBe(true);
+
+  const idnZod = z.email({ pattern: z.regexes.idnEmail });
+  const idnJson = z.toJSONSchema(idnZod);
+  expect(idnJson.format).toBe("idn-email");
+  const idnRoundTrip = fromJSONSchema(idnJson as any);
+  expect(idnRoundTrip.safeParse("josé@example.com").success).toBe(true);
+  expect(idnRoundTrip.safeParse("not an email").success).toBe(false);
+  expect(z.toJSONSchema(z.email({ pattern: z.regexes.unicodeEmail })).format).toBe("idn-email");
+  // default ASCII email stays format: "email"
+  expect(z.toJSONSchema(z.email()).format).toBe("email");
+});

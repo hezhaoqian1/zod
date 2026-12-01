@@ -94,7 +94,9 @@ const contributors: Record<string, Contributor> = {
   size_equals: (agg, def) => narrowBoth(agg, def.size),
   string_format: (agg, def, ch) => {
     // includes/starts_with/ends_with carry only a pattern
-    if ((ch._zod as any).traits.has("$ZodCheckStringFormat")) setFormat(agg, def.format);
+    if ((ch._zod as any).traits.has("$ZodCheckStringFormat")) {
+      setFormat(agg, def.format === "email" && def.pattern === regexes.idnEmail ? "idn-email" : def.format);
+    }
     if (def.pattern) addPattern(agg, def.pattern);
     if (def.format === "base64" || def.format === "base64url") agg.contentEncoding = def.format;
     if (def.local || def.precision === -1) agg.laxFormat = true;

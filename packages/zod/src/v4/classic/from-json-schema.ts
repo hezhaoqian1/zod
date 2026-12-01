@@ -1,4 +1,5 @@
 import type * as JSONSchema from "../core/json-schema.js";
+import { idnEmail } from "../core/regexes.js";
 import { type $ZodRegistry, globalRegistry } from "../core/registries.js";
 import { assignProp, defineLazy, isPlainObject } from "../core/util.js";
 import * as _checks from "./checks.js";
@@ -485,6 +486,15 @@ function getTupleRest(restSchema: JSONSchema._JSONSchema | undefined, ctx: Conve
 // the RFC 3339 full-time keyword, narrower than `z.iso.time()`; local because sharing it via `timeSource` pins that builder into every bundle (+139 B gzipped on a mini `z.boolean()`)
 const fullTime = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
 
+// prefer Unicode mode for \p{...} and astral ranges, falling back to flagless for Annex B patterns
+function compilePattern(pattern: string): RegExp {
+  try {
+    return new RegExp(pattern, "u");
+  } catch {
+    return new RegExp(pattern);
+  }
+}
+
 const STRING_ASSERTION_KEYS = ["minLength", "maxLength", "pattern", "format"] as const;
 const NUMBER_ASSERTION_KEYS = ["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf"] as const;
 const OBJECT_ASSERTION_KEYS = [
@@ -855,6 +865,8 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
         // Map common formats to Zod check functions
         if (format === "email") {
           stringSchema = stringSchema.check(z.email());
+        } else if (format === "idn-email") {
+          stringSchema = stringSchema.check(z.email({ pattern: idnEmail }));
         } else if (format === "uri" || format === "uri-reference") {
           stringSchema = stringSchema.check(z.url());
         } else if (format === "uuid" || format === "guid") {
@@ -919,7 +931,7 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
       }
       if (schema.pattern) {
         // JSON Schema patterns are not implicitly anchored (match anywhere in string)
-        stringSchema = stringSchema.regex(new RegExp(schema.pattern));
+        stringSchema = stringSchema.regex(compilePattern(schema.pattern));
       }
 
       zodSchema = stringSchema;
@@ -990,10 +1002,13 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
         // patternProperties: keys matching pattern must satisfy corresponding schema. Use loose records so non-matching keys pass through
         const patternProps = schema.patternProperties!;
         const looseRecords: ZodType[] = [];
+        const patterns: RegExp[] = [];
 
         for (const pattern of patternKeys) {
           const patternValue = convertSchema(patternProps[pattern] as JSONSchema.JSONSchema, ctx);
-          const keySchema = z.string().regex(new RegExp(pattern));
+          const regex = compilePattern(pattern);
+          patterns.push(regex);
+          const keySchema = z.string().regex(regex);
           looseRecords.push(z.looseRecord(keySchema, patternValue));
         }
 
@@ -1019,7 +1034,6 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
         // reject or validate keys neither declared in properties nor matched by patternProperties
         if (schema.additionalProperties === false || additionalSchema) {
           const propertyKeys = new Set(Object.keys(shape));
-          const patterns = patternKeys.map((p) => new RegExp(p));
           const basePatternSchema = zodSchema;
           zodSchema = zodSchema.check((payload) => {
             if (!isPlainObject(payload.value)) return;
