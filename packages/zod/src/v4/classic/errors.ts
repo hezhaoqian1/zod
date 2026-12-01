@@ -33,16 +33,14 @@ const _installedErrorProtos = /* @__PURE__ */ new WeakSet<object>([Object.protot
  * as a non-enumerable own property, so detached usage still works and
  * the allocation only happens for methods actually touched. */
 function _lazyMethod(proto: object, key: string, make: (self: ZodError) => unknown): void {
-  Object.defineProperty(proto, key, {
+  util.defProp(proto, key, {
     configurable: true,
     enumerable: false,
     get(this: ZodError) {
-      const value = make(this);
-      Object.defineProperty(this, key, { value, configurable: true, writable: true });
-      return value;
+      return util.hide(this, key, make(this));
     },
     set(this: ZodError, value: unknown) {
-      Object.defineProperty(this, key, { value, configurable: true, writable: true });
+      util.hide(this, key, value);
     },
   });
 }
@@ -66,7 +64,7 @@ const initializer = (inst: ZodError, issues: core.$ZodIssue[]) => {
     for (const iss of issues) self.issues.push(iss);
     self.message = JSON.stringify(self.issues, util.jsonStringifyReplacer, 2);
   });
-  Object.defineProperty(proto, "isEmpty", {
+  util.defProp(proto, "isEmpty", {
     configurable: true,
     enumerable: false,
     get(this: ZodError) {

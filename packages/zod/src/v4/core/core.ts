@@ -1,7 +1,7 @@
 import type * as errors from "./errors.js";
 import type * as schemas from "./schemas.js";
 import type { Class, ProtoOf } from "./util.js";
-import { members as installMembers, own } from "./util.js";
+import { defProp, members as installMembers, own } from "./util.js";
 import { version } from "./versions.js";
 //////////////////////////////   CONSTRUCTORS   ///////////////////////////////////////
 
@@ -19,10 +19,6 @@ export interface $constructorParams {
 export const NEVER: never = /*@__PURE__*/ Object.freeze({
   status: "aborted",
 }) as never;
-
-/* Shared descriptor for installing `_zod`; defineProperty reads it
- * synchronously, so reusing one object avoids a per-instance allocation. */
-const _zodDesc: PropertyDescriptor = { value: undefined };
 
 // null where suppressing the capture would be unrecoverable: `parse()` puts the frames back with `captureStackTrace`, so without it the throw would lose its stack. also latched to null once `stackTraceLimit` proves unassignable, which a realm can do at any point by hardening Error
 let _E: (ErrorConstructor & { stackTraceLimit?: number }) | null = (Error as any).captureStackTrace ? Error : null;
@@ -82,13 +78,8 @@ export /*@__NO_SIDE_EFFECTS__*/ function $constructor<T extends ZodTrait, D = T[
   function init(inst: T, def: D) {
     let z: any = inst._zod;
     if (!z) {
-      _zodDesc.value = z = new (Internals as any)(def);
-      try {
-        Object.defineProperty(inst, "_zod", _zodDesc);
-      } finally {
-        // Cleared even on throw, so the shared descriptor never leaks one instance's internals into the next.
-        _zodDesc.value = undefined;
-      }
+      z = new (Internals as any)(def);
+      defProp(inst, "_zod", { value: z });
     } else if (z.traits.has(name)) {
       return;
     }
@@ -121,7 +112,7 @@ export /*@__NO_SIDE_EFFECTS__*/ function $constructor<T extends ZodTrait, D = T[
 
   // doesn't work if Parent has a constructor with arguments
   const Parent = params?.Parent;
-  const Definition = Parent ? Object.defineProperty(class extends Parent {}, "name", { value: name }) : undefined;
+  const Definition = Parent ? defProp(class extends Parent {}, "name", { value: name }) : undefined;
 
   function _(this: any, def: D) {
     const inst = Definition ? newError(Definition) : this;
@@ -129,26 +120,22 @@ export /*@__NO_SIDE_EFFECTS__*/ function $constructor<T extends ZodTrait, D = T[
 
     const zod = inst._zod;
     if (!zod.run && zod.parse) zod.run = zod.parse;
-    const deferred = zod.deferred;
-    if (deferred) {
-      for (const fn of deferred) {
-        fn();
-      }
+    if (zod.deferred) {
+      for (const fn of zod.deferred) fn();
       // Released: initializers run once, and the list would otherwise be retained for the schema's lifetime.
       zod.deferred = undefined;
     }
 
     // Global post-processor hook. Internal: installed by `import "zod/compile"` to enable AOT compilation for every constructed schema. Runs last, once the instance is fully built, because it hands the instance to compile(). The post-processor is expected to be reentrancy-guarded by its own implementation.
-    const pp = globalConfig.postProcessor;
-    if (pp) pp(inst);
+    globalConfig.postProcessor?.(inst);
     return inst;
   }
 
-  Object.defineProperty(_, "init", { value: init });
-  Object.defineProperty(_, Symbol.hasInstance, {
+  defProp(_, "init", { value: init });
+  defProp(_, Symbol.hasInstance, {
     value: (inst: any) => (Parent && inst instanceof Parent) || inst?._zod?.traits?.has(name),
   });
-  Object.defineProperty(_, "name", { value: name });
+  defProp(_, "name", { value: name });
   return _ as any;
 }
 

@@ -3,7 +3,7 @@ import type * as JSONSchema from "./json-schema.js";
 import { type $ZodRegistry, globalRegistry } from "./registries.js";
 import type * as schemas from "./schemas.js";
 import type { StandardJSONSchemaV1, StandardSchemaWithJSONProps } from "./standard-schema.js";
-import { assignProp } from "./util.js";
+import { assignProp, defProp } from "./util.js";
 
 function hasOwn(obj: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(obj, key);
@@ -1140,7 +1140,7 @@ export function finalize<T extends schemas.$ZodType>(
   try {
     // this "finalizes" this schema and ensures all cycles are removed each call to finalize() is functionally independent though the seen map is shared
     const finalized = JSON.parse(JSON.stringify(result));
-    Object.defineProperty(finalized, "~standard", {
+    defProp(finalized, "~standard", {
       value: {
         ...schema["~standard"],
         jsonSchema: {

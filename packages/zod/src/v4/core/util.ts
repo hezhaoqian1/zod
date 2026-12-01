@@ -406,7 +406,7 @@ const EVALUATING = /* @__PURE__*/ Symbol("evaluating");
 
 export function defineLazy<T, K extends keyof T>(object: T, key: K, getter: () => T[K]): void {
   let value: T[K] | typeof EVALUATING | undefined = undefined;
-  Object.defineProperty(object, key, {
+  defProp(object as object, key, {
     get() {
       if (value === EVALUATING) {
         // Circular reference detected, return undefined to break the cycle
@@ -425,7 +425,7 @@ export function defineLazy<T, K extends keyof T>(object: T, key: K, getter: () =
       return value;
     },
     set(v) {
-      Object.defineProperty(object, key, {
+      defProp(object as object, key, {
         value: v,
         // configurable: true,
       });
@@ -443,7 +443,11 @@ export function toPropertyKey(key: unknown): PropertyKey {
 }
 
 export function objectClone(obj: object) {
-  return Object.create(Object.getPrototypeOf(obj), Object.getOwnPropertyDescriptors(obj));
+  const out = Object.create(Object.getPrototypeOf(obj));
+  for (const k of Reflect.ownKeys(obj)) {
+    defProp(out, k, Object.getOwnPropertyDescriptor(obj, k)!);
+  }
+  return out;
 }
 
 export function assignProp<T extends object, K extends PropertyKey>(
@@ -451,12 +455,7 @@ export function assignProp<T extends object, K extends PropertyKey>(
   prop: K,
   value: K extends keyof T ? T[K] : any
 ): void {
-  Object.defineProperty(target, prop, {
-    value,
-    writable: true,
-    enumerable: true,
-    configurable: true,
-  });
+  own(target, prop, value);
 }
 
 /** A def's `shape` accessor, carrying whichever object it currently answers from. */
@@ -482,7 +481,7 @@ const SHAPE_DESC: PropertyDescriptor = {
 /** Installs a shared lazy `shape` accessor on `def` before `"shape"` exists as a data property, keeping `def` in V8 fast mode. */
 export function initShape<T extends object>(def: T, sh: Record<PropertyKey, any>): T {
   hide(def, RAW_SHAPE, sh);
-  Object.defineProperty(def, "shape", SHAPE_DESC);
+  defProp(def, "shape", SHAPE_DESC);
   return def;
 }
 
@@ -503,7 +502,7 @@ function sourceShape(schema: schemas.$ZodObject): Record<PropertyKey, any> {
 
 // a key whose value is not settled yet, self-caching so every read after the first gets the same one
 function deferProp(target: object, key: PropertyKey, getter: () => any): void {
-  Object.defineProperty(target, key, {
+  defProp(target, key, {
     get(this: any) {
       const value = getter();
       assignProp(this, key as any, value);
@@ -581,7 +580,7 @@ export function mergeDefs(...defs: Record<string, any>[]): any {
         (hasSpecial && k in out)
       ) {
         hasSpecial = true;
-        Object.defineProperty(out, k, d);
+        defProp(out, k, d);
       } else {
         out[k] = d.value;
       }
@@ -1027,25 +1026,17 @@ export function required(
 export type Constructor<T, Def extends any[] = any[]> = new (...args: Def) => T;
 
 // invalid_type | too_big | too_small | invalid_format | not_multiple_of | unrecognized_keys | invalid_union | invalid_key | invalid_element | invalid_value | custom
-export function aborted(x: schemas.ParsePayload, startIndex = 0): boolean {
+export function aborted(x: schemas.ParsePayload, startIndex = 0, explicit = false): boolean {
   if (x.aborted === true) return true;
   for (let i = startIndex; i < x.issues.length; i++) {
-    if (x.issues[i]!.continue !== true) {
-      return true;
-    }
+    if (explicit ? x.issues[i]!.continue === false : x.issues[i]!.continue !== true) return true;
   }
   return false;
 }
 
 // Checks for explicit abort (continue === false), as opposed to implicit abort (continue === undefined). Used to respect `abort: true` in .refine() even for checks that have a `when` function.
 export function explicitlyAborted(x: schemas.ParsePayload, startIndex = 0): boolean {
-  if (x.aborted === true) return true;
-  for (let i = startIndex; i < x.issues.length; i++) {
-    if (x.issues[i]!.continue === false) {
-      return true;
-    }
-  }
-  return false;
+  return aborted(x, startIndex, true);
 }
 
 export function prefixIssues(path: PropertyKey, issues: errors.$ZodRawIssue[]): errors.$ZodRawIssue[] {
@@ -1295,6 +1286,11 @@ export abstract class Class {
 //
 // Members live on the prototype and materialize per instance on first read, which keeps own-property count under the step where V8 stops using inline slots. Changing anything here means re-measuring runtime, memory and bundle size together — see "The three axes" in AGENTS.md.
 
+/** Defines a property using a null-prototype descriptor so `Object.prototype` descriptor keys cannot corrupt it. */
+export function defProp<T extends object>(obj: T, key: PropertyKey, desc: PropertyDescriptor): T {
+  return Object.defineProperty(obj, key, { __proto__: null, ...desc } as PropertyDescriptor);
+}
+
 /**
  * Installs a trait's members on its prototype. Each value builds that member for the instance on first read; the built value shadows the accessor as an own property, so a detached `const { parse } = schema` keeps working.
  *
@@ -1305,16 +1301,28 @@ export function members(proto: object, table: object): void {
     const desc = Object.getOwnPropertyDescriptor(table, key);
     if (desc) {
       // a getter installs as written, so it stays live: `description` reads through to the registry on every access. not enumerable: an object literal's is, and a prototype member never was
-      if (desc.get) Object.defineProperty(proto, key, { ...desc, enumerable: false });
+      if (desc.get) defProp(proto, key, { ...desc, enumerable: false });
       // a method materializes bound on first read, which is what keeps a detached member working: `const opt = schema.optional; opt()`
-      else defineBound(proto, key, desc.value);
+      else {
+        const fn = desc.value;
+        defProp(proto, key, {
+          configurable: true,
+          get(this: any) {
+            // vitest's spyOn calls a prototype getter bare to find the function it wraps, so a nullish receiver answers the raw method
+            return this == null ? fn : own(this, key, fn.bind(this));
+          },
+          set(this: any, value: unknown) {
+            own(this, key, value);
+          },
+        });
+      }
     }
   }
 }
 
 /** Shadows a prototype member with an own value, so a getter that builds from the instance runs once. */
 export function own<T>(inst: object, key: PropertyKey, value: T, enumerable = true): T {
-  Object.defineProperty(inst, key, { configurable: true, writable: true, enumerable, value });
+  defProp(inst, key, { configurable: true, writable: true, enumerable, value });
   return value;
 }
 
@@ -1331,7 +1339,7 @@ export /*@__NO_SIDE_EFFECTS__*/ function derived<T>(
   for (const key in computes) {
     const compute = computes[key]!;
     // an object literal's accessor is configurable and enumerable, and `members` copies the descriptor as written
-    Object.defineProperty(table, key, {
+    defProp(table, key, {
       configurable: true,
       enumerable: true,
       get(this: T) {
@@ -1343,19 +1351,6 @@ export /*@__NO_SIDE_EFFECTS__*/ function derived<T>(
     });
   }
   return table;
-}
-
-function defineBound(proto: object, key: PropertyKey, fn: AnyFunc): void {
-  Object.defineProperty(proto, key, {
-    configurable: true,
-    get(this: any) {
-      // vitest's spyOn calls a prototype getter bare to find the function it wraps, so a nullish receiver answers the raw method
-      return this == null ? fn : own(this, key, fn.bind(this));
-    },
-    set(this: any, value: unknown) {
-      own(this, key, value);
-    },
-  });
 }
 
 /** Returns the prototype to install on, or `undefined` if this group is already installed on it. */
@@ -1396,7 +1391,7 @@ export function defineLazyInternal<T extends { _zod: any }>(
   }
   installing = inst._zod;
 
-  Object.defineProperty(proto, key, {
+  defProp(proto, key, {
     configurable: true,
     get(this: any) {
       for (let i = 0; i < lazyStack.length; i += 2) {
@@ -1432,19 +1427,19 @@ export function defineLazyInternal<T extends { _zod: any }>(
 export function installLazyProp(inst: object, key: string, make: (self: any) => unknown, enumerable: boolean): void {
   const proto = claim(inst, key);
   if (!proto) return;
-  Object.defineProperty(proto, key, {
+  defProp(proto, key, {
     configurable: true,
     get(this: any) {
       // Shadowed before computing, so a re-entrant read from a self-referential shape resolves to undefined instead of running the getter again. A data property rather than an accessor: an own accessor is the dictionary-mode transition this exists to avoid.
       const desc = { configurable: true, writable: true, enumerable, value: undefined as unknown };
-      Object.defineProperty(this, key, desc);
+      defProp(this, key, desc);
       // a compute that throws leaves the shadow behind, so later reads answer undefined instead of re-throwing; `defineLazyInternal`'s delete-on-catch would cost bytes in every bundle for a case only a throwing user getter reaches
       desc.value = make(this);
-      Object.defineProperty(this, key, desc);
+      defProp(this, key, desc);
       return desc.value;
     },
     set(this: any, value: unknown) {
-      Object.defineProperty(this, key, { configurable: true, writable: true, enumerable, value });
+      own(this, key, value, enumerable);
     },
   });
 }

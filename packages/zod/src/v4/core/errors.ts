@@ -251,7 +251,6 @@ const _messageDesc: PropertyDescriptor = {
   enumerable: true,
   configurable: true,
 };
-const _issuesDesc: PropertyDescriptor = { value: undefined };
 
 /* Prototypes that already carry the lazy `toString`. Seeded with the
  * intrinsics so that `init` on a foreign object — it accepts any object —
@@ -261,11 +260,8 @@ const _installedToString = /* @__PURE__ */ new WeakSet<object>([Object.prototype
 const initializer = (inst: $ZodError, def: $ZodIssue[]): void => {
   inst.name = "$ZodError";
   // `_zod` is already non-enumerable: $constructor's init defined it with this same descriptor
-  _issuesDesc.value = def;
-  Object.defineProperty(inst, "issues", _issuesDesc);
-  // Clear the shared slot; a retained `value` pins the last error's issues.
-  _issuesDesc.value = undefined;
-  Object.defineProperty(inst, "message", _messageDesc);
+  util.defProp(inst, "issues", { value: def });
+  util.defProp(inst, "message", _messageDesc);
 
   /* `toString` lives as a non-enumerable lazy getter on the shared
    * prototype; on first access it caches a per-instance closure so
@@ -273,7 +269,7 @@ const initializer = (inst: $ZodError, def: $ZodIssue[]): void => {
   const proto = Object.getPrototypeOf(inst);
   if (proto && !_installedToString.has(proto)) {
     _installedToString.add(proto);
-    Object.defineProperty(proto, "toString", {
+    util.defProp(proto, "toString", {
       configurable: true,
       get(this: $ZodError) {
         return util.hide(this, "toString", () => this.message);
@@ -310,7 +306,7 @@ type _FlattenedError<T, U = string> = {
 // assign obj[key] as an own data property without triggering the __proto__ setter
 function setOwn<T>(obj: any, key: PropertyKey, value: T): T {
   if (key === "__proto__") {
-    Object.defineProperty(obj, key, { value, writable: true, enumerable: true, configurable: true });
+    util.own(obj, key, value);
   } else {
     obj[key] = value;
   }

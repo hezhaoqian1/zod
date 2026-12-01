@@ -538,3 +538,97 @@ test("object def.shape uses shared lazy accessor without leaking keys or stale r
   const codecObj = z.object({ n: z.codec(z.string(), z.number(), { decode: Number, encode: String }) });
   expect(z.encode(codecObj, { n: 7 })).toEqual({ n: "7" });
 });
+
+test("Object.prototype descriptor keys do not break schema construction, cloning, errors, or JSON Schema", () => {
+  const pollutedKeys: Array<[string, unknown]> = [
+    ["value", "polluted"],
+    ["writable", true],
+    ["get", "not-a-fn"],
+    ["set", "not-a-fn"],
+    ["enumerable", true],
+    ["configurable", true],
+  ];
+
+  for (const [prop, val] of pollutedKeys) {
+    let snap: any;
+    (Object.prototype as any)[prop] = val;
+    try {
+      const Fresh = core.$constructor<any>(
+        `Fresh_${prop}`,
+        (inst, def) => {
+          core.$ZodType.init(inst, def);
+        },
+        {
+          ping() {
+            return "pong";
+          },
+        }
+      );
+      const fresh = new Fresh({ type: "custom" });
+      const s = z.string();
+      const sKeysBefore = Object.keys(s);
+      const stdVendor = s["~standard"].vendor;
+      const sKeysAfter = Object.keys(s);
+      s._zod.bag.tag = 1;
+      const o = z.object({ a: z.string() });
+      const mo = zm.object({ a: zm.string() }).check(zm.refine(() => true));
+      const r = z.string().safeParse(123);
+      const fn = z.function({ input: [z.string()], output: z.number() }).implement((x) => x.length);
+      const js = z.toJSONSchema(z.string());
+      snap = {
+        ping: fresh.ping(),
+        freshKeys: Object.keys(fresh),
+        sOk: s.parse("ok"),
+        sKeysBefore,
+        stdVendor,
+        sKeysAfter,
+        bagTag: s._zod.bag.tag,
+        otherBagTag: z.string()._zod.bag.tag,
+        oParse: o.parse({ a: "hi" }),
+        oShapeKeys: Object.keys(o.shape),
+        oKeys: Object.keys(o),
+        oRefine: o.refine(() => true).parse({ a: "hi" }),
+        oExtend: o.extend({ b: z.number() }).parse({ a: "hi", b: 1 }),
+        moParse: mo.parse({ a: "hi" }),
+        moShapeKeys: Object.keys(mo.shape),
+        rSuccess: r.success,
+        errIssues: r.success ? 0 : r.error.issues.length,
+        errMsg: r.success ? "" : typeof r.error.message,
+        errEmpty: r.success ? true : r.error.isEmpty,
+        errStr: r.success ? "" : typeof String(r.error),
+        errFormat: r.success ? 0 : r.error.format()._errors.length,
+        fnRes: fn("abc"),
+        jsType: js.type,
+        jsKeys: Object.keys(js),
+      };
+    } finally {
+      delete (Object.prototype as any)[prop];
+    }
+
+    expect(snap.ping).toBe("pong");
+    expect(snap.freshKeys).not.toContain("_zod");
+    expect(snap.sOk).toBe("ok");
+    expect(snap.sKeysBefore).not.toContain("_zod");
+    expect(snap.sKeysBefore).not.toContain("~standard");
+    expect(snap.stdVendor).toBe("zod");
+    expect(snap.sKeysAfter).not.toContain("~standard");
+    expect(snap.bagTag).toBe(1);
+    expect(snap.otherBagTag).toBeUndefined();
+    expect(snap.oParse).toEqual({ a: "hi" });
+    expect(snap.oShapeKeys).toEqual(["a"]);
+    expect(snap.oKeys).not.toContain("shape");
+    expect(snap.oRefine).toEqual({ a: "hi" });
+    expect(snap.oExtend).toEqual({ a: "hi", b: 1 });
+    expect(snap.moParse).toEqual({ a: "hi" });
+    expect(snap.moShapeKeys).toEqual(["a"]);
+    expect(snap.rSuccess).toBe(false);
+    expect(snap.errIssues).toBe(1);
+    expect(snap.errMsg).toBe("string");
+    expect(snap.errEmpty).toBe(false);
+    expect(snap.errStr).toBe("string");
+    expect(snap.errFormat).toBe(1);
+    expect(snap.fnRes).toBe(3);
+    expect(snap.jsType).toBe("string");
+    expect(snap.jsKeys).not.toContain("~standard");
+  }
+});

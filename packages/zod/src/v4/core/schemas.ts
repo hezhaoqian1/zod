@@ -5431,7 +5431,7 @@ export const $ZodFunction: core.$constructor<$ZodFunction> = /*@__PURE__*/ core.
   (inst, def) => {
     $ZodType.init(inst, def);
     // Defined, not assigned: the classic prototype exposes `_def` as a getter with no setter.
-    Object.defineProperty(inst, "_def", { value: def });
+    util.defProp(inst, "_def", { value: def });
     inst._zod.def = def;
 
     inst.implement = (func) => {
@@ -5439,7 +5439,7 @@ export const $ZodFunction: core.$constructor<$ZodFunction> = /*@__PURE__*/ core.
         throw new Error("implement() must be called with a function");
       }
       // Defined inline so the closure stays anonymous: binding it to a `const` first names it, which costs 256 bytes per implemented function.
-      return Object.defineProperty(
+      return util.defProp(
         function (this: any, ...args: never[]) {
           const parsedArgs = inst._def.input ? parse(inst._def.input, args) : args;
           const result = Reflect.apply(func, this, parsedArgs as never[]);
@@ -5457,7 +5457,7 @@ export const $ZodFunction: core.$constructor<$ZodFunction> = /*@__PURE__*/ core.
       if (typeof func !== "function") {
         throw new Error("implementAsync() must be called with a function");
       }
-      return Object.defineProperty(
+      return util.defProp(
         async function (this: any, ...args: never[]) {
           const parsedArgs = inst._def.input ? await parseAsync(inst._def.input, args) : args;
           const result = await Reflect.apply(func, this, parsedArgs as never[]);
