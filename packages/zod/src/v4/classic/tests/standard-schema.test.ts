@@ -362,14 +362,38 @@ test("~standard.jsonSchema throws for unsupported targets while z.toJSONSchema k
   expect(schema["~standard"].jsonSchema.input({ target: "draft-2020-12" }).$schema).toBe(
     "https://json-schema.org/draft/2020-12/schema"
   );
+  expect((schema["~standard"].jsonSchema.input as any)().$schema).toBe("https://json-schema.org/draft/2020-12/schema");
+  expect(schema["~standard"].jsonSchema.input({ target: undefined as any }).$schema).toBe(
+    "https://json-schema.org/draft/2020-12/schema"
+  );
   expect(schema["~standard"].jsonSchema.input({ target: "openapi-3.0" }).$schema).toBeUndefined();
 
-  for (const bad of ["draft-03", "draft-06", "draft-2019-09", "openapi-3.1", "nonsense", "", "toString"]) {
-    expect(() => schema["~standard"].jsonSchema.input({ target: bad })).toThrow(/Unsupported target/);
-    expect(() => schema["~standard"].jsonSchema.output({ target: bad })).toThrow(/Unsupported target/);
-    expect(() => jsonPayload["~standard"].jsonSchema.input({ target: bad })).toThrow(/Unsupported target/);
-    expect(() => jsonPayload["~standard"].jsonSchema.output({ target: bad })).toThrow(/Unsupported target/);
+  let overrideRan = false;
+  for (const bad of [
+    "draft-03",
+    "draft-06",
+    "draft-2019-09",
+    "openapi-3.1",
+    "nonsense",
+    "",
+    "toString",
+    null as any,
+    Symbol("bad") as any,
+  ]) {
+    const opts = {
+      target: bad,
+      libraryOptions: {
+        override: () => {
+          overrideRan = true;
+        },
+      },
+    };
+    expect(() => schema["~standard"].jsonSchema.input(opts)).toThrow(/Unsupported target/);
+    expect(() => schema["~standard"].jsonSchema.output(opts)).toThrow(/Unsupported target/);
+    expect(() => jsonPayload["~standard"].jsonSchema.input(opts)).toThrow(/Unsupported target/);
+    expect(() => jsonPayload["~standard"].jsonSchema.output(opts)).toThrow(/Unsupported target/);
   }
+  expect(overrideRan).toBe(false);
 
   // direct z.toJSONSchema() and schema.toJSONSchema() continue accepting arbitrary target strings
   expect(z.toJSONSchema(schema, { target: "openapi-3.1" }).$schema).toBeUndefined();

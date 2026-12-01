@@ -638,6 +638,16 @@ test("custom http(s) protocol keeps :// authority guard when normalize is off (#
   const ftpWrong = httpsOnly.safeParse("ftp://example.com");
   expect(ftpWrong.success).toBe(false);
   if (!ftpWrong.success) expect(ftpWrong.error.issues[0]).toMatchObject({ note: "Invalid protocol" });
+  const httpMalformed = httpsOnly.safeParse("http:example.com");
+  expect(httpMalformed.success).toBe(false);
+  if (!httpMalformed.success) {
+    expect(httpMalformed.error.issues[0]).toMatchObject({ note: "Invalid protocol", pattern: "^https$" });
+  }
+  const mailtoWrong = z.url({ protocol: /^mailto$/, normalize: false }).safeParse("https:example.com");
+  expect(mailtoWrong.success).toBe(false);
+  if (!mailtoWrong.success) {
+    expect(mailtoWrong.error.issues[0]).toMatchObject({ note: "Invalid protocol", pattern: "^mailto$" });
+  }
 
   expect(z.url({ protocol: /^mailto$/, normalize: false }).parse("mailto:a@b.com")).toBe("mailto:a@b.com");
   expect(z.url({ protocol: /^https$/, normalize: true }).parse("https:example.com")).toBe("https://example.com/");

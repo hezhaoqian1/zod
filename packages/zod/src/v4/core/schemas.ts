@@ -566,7 +566,8 @@ export function parseURLObject(
     guardProtocol &&
     !isHttpProtocol &&
     (url.protocol === "http:" || url.protocol === "https:") &&
-    !httpAuthority.test(trimmed)
+    !httpAuthority.test(trimmed) &&
+    urlProtocolOk(url, guardProtocol)
   ) {
     return URL_BAD_FORMAT;
   }

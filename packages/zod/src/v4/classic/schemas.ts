@@ -20,11 +20,20 @@ function _ensureDefaultMemoizer(): void {
   if (!core.globalConfig.memoizer) core.config({ memoizer: core.memoizer() });
 }
 
-// install shared JSON Schema processor once on this constructor's _zod prototype
+// install shared JSON Schema processor once on this constructor's _zod prototype; last-write-wins during first init
+let _installingProcessor: object | undefined;
 function _setJSONSchemaProcessor(inst: { _zod: any }, processor: Processor<any>): void {
   const proto = Object.getPrototypeOf(inst._zod);
-  if (!proto || proto === Object.prototype) inst._zod._processJSONSchema = processor;
-  else if (!proto._processJSONSchema) proto._processJSONSchema = processor;
+  if (!proto || proto === Object.prototype) {
+    inst._zod._processJSONSchema = processor;
+    return;
+  }
+  if (Object.prototype.hasOwnProperty.call(proto, "_processJSONSchema") && _installingProcessor !== inst._zod) {
+    _installingProcessor = undefined;
+    return;
+  }
+  _installingProcessor = inst._zod;
+  proto._processJSONSchema = processor;
 }
 
 // Methods live on each concrete constructor's prototype and materialize per instance on first access, so a schema only pays for what it is asked for.

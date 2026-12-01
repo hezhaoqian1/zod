@@ -5537,4 +5537,47 @@ test("classic JSON Schema processors live on _zod prototype without per-instance
   });
   z.ZodString.init(nullProto, { type: "string" } as any);
   expect(nullProto._zod._processJSONSchema).toBeTypeOf("function");
+
+  // prototype pollution on Object.prototype cannot hijack or suppress _processJSONSchema
+  const Fresh = z.core.$constructor<z.ZodString>("Fresh6788", (inst, def) => {
+    z.ZodString.init(inst, def);
+  });
+  (Object.prototype as any)._processJSONSchema = (_s: any, _c: any, json: any) => {
+    json.type = "POLLUTED";
+  };
+  let fresh: z.ZodString;
+  let pollutedInternalOut: unknown;
+  let pollutedMiniOut: unknown;
+  try {
+    fresh = new Fresh({ type: "string" } as any);
+    pollutedInternalOut = fresh.toJSONSchema().type;
+    pollutedMiniOut = z.toJSONSchema(new z.core.$ZodString({ type: "string" })).type;
+  } finally {
+    delete (Object.prototype as any)._processJSONSchema;
+  }
+  expect(pollutedInternalOut).toBe("string");
+  expect(pollutedMiniOut).toBe("string");
+  expect(fresh.toJSONSchema().type).toBe("string");
+
+  (Object.prototype as any).processJSONSchema = (_c: any, json: any) => {
+    json.type = "POLLUTED_PUBLIC";
+  };
+  let pollutedPublicOut: unknown;
+  try {
+    pollutedPublicOut = z.string().toJSONSchema().type;
+  } finally {
+    delete (Object.prototype as any).processJSONSchema;
+  }
+  expect(pollutedPublicOut).toBe("string");
+
+  // multi-init $constructor subclasses keep last-write-wins across 1st and 2nd instances
+  const SubMulti = z.core.$constructor<any>("SubMulti6788", (inst, def) => {
+    z.ZodString.init(inst, def);
+    z.ZodCustom.init(inst as any, def);
+  });
+  const sm1 = new SubMulti({ type: "string" });
+  const sm2 = new SubMulti({ type: "string" });
+  expect(sm1._zod._processJSONSchema).toBe(sm2._zod._processJSONSchema);
+  expect(() => sm1.toJSONSchema()).toThrow(/Custom types cannot be represented/);
+  expect(() => sm2.toJSONSchema()).toThrow(/Custom types cannot be represented/);
 });

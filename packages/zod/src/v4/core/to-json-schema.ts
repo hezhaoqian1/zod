@@ -271,10 +271,17 @@ export function processSchema<T extends schemas.$ZodType>(
       path: _params.path,
     };
 
-    if (schema._zod.processJSONSchema) {
-      schema._zod.processJSONSchema(ctx, result.schema, params);
-    } else if (schema._zod._processJSONSchema) {
-      schema._zod._processJSONSchema(schema, ctx, result.schema, params);
+    const ownProc = hasOwn(schema._zod, "processJSONSchema") ? schema._zod.processJSONSchema : undefined;
+    const zodProto = Object.getPrototypeOf(schema._zod);
+    const protoProc = hasOwn(schema._zod, "_processJSONSchema")
+      ? schema._zod._processJSONSchema
+      : zodProto && zodProto !== Object.prototype && hasOwn(zodProto, "_processJSONSchema")
+        ? zodProto._processJSONSchema
+        : undefined;
+    if (ownProc) {
+      ownProc(ctx, result.schema, params);
+    } else if (protoProc) {
+      protoProc(schema, ctx, result.schema, params);
     } else {
       const _json = result.schema;
       const processor = ctx.processors[def.type];
@@ -1162,15 +1169,23 @@ export const createStandardJSONSchemaMethod =
   <T extends schemas.$ZodType>(schema: T, io: "input" | "output", processors: Record<string, Processor> = {}) =>
   (params?: StandardJSONSchemaMethodParams): JSONSchema.BaseSchema => {
     const { libraryOptions, target } = params ?? {};
-    const ctx = initializeContext({ ...(libraryOptions ?? {}), target, io, processors });
+    const resolved =
+      target === undefined
+        ? "draft-2020-12"
+        : target === "draft-4"
+          ? "draft-04"
+          : target === "draft-7"
+            ? "draft-07"
+            : target;
     if (
-      ctx.target !== "draft-2020-12" &&
-      ctx.target !== "draft-07" &&
-      ctx.target !== "draft-04" &&
-      ctx.target !== "openapi-3.0"
+      resolved !== "draft-2020-12" &&
+      resolved !== "draft-07" &&
+      resolved !== "draft-04" &&
+      resolved !== "openapi-3.0"
     ) {
-      throw new Error(`Unsupported target: ${ctx.target}`);
+      throw new Error(`Unsupported target: ${String(resolved)}`);
     }
+    const ctx = initializeContext({ ...(libraryOptions ?? {}), target: resolved, io, processors });
     processSchema(schema, ctx);
     extractDefs(ctx, schema);
     return finalize(ctx, schema);
