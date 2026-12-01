@@ -350,13 +350,14 @@ export const literalProcessor: Processor<schemas.$ZodLiteral> = (schema, ctx, js
     } else if (typeof val === "bigint") {
       if (handleUnrepresentable(schema, ctx, json, params, "BigInt literals cannot be represented in JSON Schema"))
         return;
-      vals.push(Number(val));
+      const num = Number(val);
+      if (Number.isSafeInteger(num)) vals.push(num);
     } else {
       vals.push(val);
     }
   }
   if (vals.length === 0) {
-    // do nothing (an undefined literal was stripped)
+    // do nothing (unrepresentable literals were stripped)
   } else if (vals.length === 1) {
     const val = vals[0]!;
     // OpenAPI 3.0 has no null type

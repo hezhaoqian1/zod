@@ -5581,3 +5581,50 @@ test("classic JSON Schema processors live on _zod prototype without per-instance
   expect(() => sm1.toJSONSchema()).toThrow(/Custom types cannot be represented/);
   expect(() => sm2.toJSONSchema()).toThrow(/Custom types cannot be represented/);
 });
+
+test("toJSONSchema({ unrepresentable: 'any' }) drops unsafe-integer bigint literals without rounding (#6625)", () => {
+  const maxSafe = BigInt(Number.MAX_SAFE_INTEGER);
+  const minSafe = BigInt(Number.MIN_SAFE_INTEGER);
+
+  // unsafe-integer and overflowing bigints become {} rather than rounding or emitting Infinity
+  for (const unsafe of [maxSafe + 1n, maxSafe + 2n, minSafe - 1n, minSafe - 2n, 2n ** 1024n, -(2n ** 1024n)]) {
+    expect(z.toJSONSchema(z.literal(unsafe), { unrepresentable: "any" })).toEqual({
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+    });
+    expect(z.toJSONSchema(z.literal(unsafe), { unrepresentable: () => "any" })).toEqual({
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+    });
+    expect(() => z.toJSONSchema(z.literal(unsafe))).toThrow("BigInt literals cannot be represented in JSON Schema");
+  }
+
+  // safe-integer boundaries still coerce losslessly
+  expect(z.toJSONSchema(z.literal(maxSafe), { unrepresentable: "any" })).toEqual({
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    type: "number",
+    const: Number.MAX_SAFE_INTEGER,
+  });
+  expect(z.toJSONSchema(z.literal(minSafe), { unrepresentable: "any" })).toEqual({
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    type: "number",
+    const: Number.MIN_SAFE_INTEGER,
+  });
+
+  // mixed literals drop only the unsafe bigint members while custom unrepresentable schemas still replace the whole literal
+  expect(z.toJSONSchema(z.literal([maxSafe + 2n, "a"]), { unrepresentable: "any" })).toEqual({
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    type: "string",
+    const: "a",
+  });
+  expect(z.toJSONSchema(z.literal([maxSafe, maxSafe + 2n]), { unrepresentable: "any" })).toEqual({
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    type: "number",
+    const: Number.MAX_SAFE_INTEGER,
+  });
+  expect(z.toJSONSchema(z.literal([maxSafe + 2n, -(2n ** 1024n)]), { unrepresentable: "any" })).toEqual({
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+  });
+  expect(z.toJSONSchema(z.literal(maxSafe + 2n), { unrepresentable: () => ({ type: "string" }) })).toEqual({
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    type: "string",
+  });
+});
