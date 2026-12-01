@@ -2976,3 +2976,50 @@ test("compiled url and multipleOf guard unknown value types without TypeError or
   expect(biMultCode.code!.match(/typeof /g)?.length).toBe(1);
   expect(biMultCode.definite).toBe(true);
 });
+
+test("compiled records inline strict string/number key checks without nested keyFn", () => {
+  const sym = Symbol("s");
+  const nonEnum = Object.defineProperty({ "a@b.com": 1 }, "hidden", { value: "bad", enumerable: false });
+  const withSym = { "a@b.com": 1, [sym]: 2 };
+  const protoOwn = Object.defineProperty({ ok: 1 }, "__proto__", { value: "bad", enumerable: true });
+
+  // strict string format key inlines check directly without numeric-retry dead code
+  const emailRec = z.record(z.email(), z.number());
+  const emailCode = compileFn(emailRec, { debug: true }).code!;
+  expect(emailCode).not.toContain("Number(");
+  const compiledEmail = compile(emailRec, { strict: true });
+  expect(compiledEmail.parse(nonEnum)).toEqual({ "a@b.com": 1 });
+  expect(emailRec.parse(nonEnum)).toEqual({ "a@b.com": 1 });
+  expect(compiledEmail.safeParse(withSym).success).toBe(false);
+  expect(emailRec.safeParse(withSym).success).toBe(false);
+  expect(compiledEmail.safeParse(protoOwn).success).toBe(false);
+
+  // strict string key with overwrite guards __proto__ both before and after rename
+  const trimRec = z.record(z.string().trim().min(2), z.number());
+  const compiledTrim = compile(trimRec, { strict: true });
+  const renamedProto = { "  __proto__  ": "bad", "  ok  ": 3 };
+  expect(compiledTrim.parse(renamedProto)).toEqual({ ok: 3 });
+  expect(trimRec.parse(renamedProto)).toEqual({ ok: 3 });
+  expect(compiledTrim.parse(protoOwn)).toEqual({ ok: 1 });
+  expect(trimRec.parse(protoOwn)).toEqual({ ok: 1 });
+
+  // strict number key inlines numeric check, normalizes -0 -> "0", rejects overflow and symbols
+  const numRec = z.record(z.number().int(), z.string());
+  const compiledNum = compile(numRec, { strict: true });
+  expect(compiledNum.parse({ "-0": "z", "42": "ok" })).toEqual({ "0": "z", "42": "ok" });
+  expect(numRec.parse({ "-0": "z", "42": "ok" })).toEqual({ "0": "z", "42": "ok" });
+  expect(compiledNum.safeParse({ ["1".repeat(400)]: "big" }).success).toBe(false);
+  expect(compiledNum.safeParse({ "1.5": "frac" }).success).toBe(false);
+  expect(compiledNum.safeParse({ "1": "ok", [sym]: "no" }).success).toBe(false);
+
+  // loose number record passes non-numeric strings and own enumerable symbols through while dropping __proto__
+  const looseNum = z.looseRecord(z.number().int(), z.string());
+  const compiledLooseNum = compile(looseNum, { strict: true });
+  const mixed = Object.defineProperty({ "1": "a", keep: 99, [sym]: "sym" }, "__proto__", {
+    value: "drop",
+    enumerable: true,
+  });
+  expect(compiledLooseNum.parse(mixed)).toEqual({ "1": "a", keep: 99, [sym]: "sym" });
+  expect(looseNum.parse(mixed)).toEqual({ "1": "a", keep: 99, [sym]: "sym" });
+  expect(compiledLooseNum.safeParse({ "1": 123, keep: 99 }).success).toBe(false);
+});

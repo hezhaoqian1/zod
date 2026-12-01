@@ -2442,24 +2442,98 @@ function generateRecordCheck(
   const keyDef = def.keyType._zod.def as { type: string; format?: string; coerce?: boolean; checks?: unknown[] };
   const keyIsBareString =
     keyDef.type === "string" && keyDef.format === undefined && !keyDef.coerce && (keyDef.checks?.length ?? 0) === 0;
-  if (!keyIsBareString) {
-    // key compiles in its own context so propagate definite/bails flags to parent
-    const keyFn = compileFn(def.keyType);
-    if (keyFn.definite === false) ctx.definite = false;
-    if (keyFn.bails) ctx.bails = true;
-    const keyFast = addConstant(ctx, keyFn);
-    const numericConst = addConstant(ctx, regexes.number);
-    const outKeyVar = newVar(ctx);
+  const keyIsStrictString = !isLoose && keyDef.type === "string" && !keyDef.coerce;
+  const keyIsStrictNumber = !isLoose && keyDef.type === "number" && !keyDef.coerce;
 
-    // body runs for both string and symbol keys since keyType may accept symbols
-    emitOwnKeys(doc, ctx, accessor, kVar, (d) => {
-      d.write(`let ${outKeyVar} = ${keyFast}(${kVar});`);
-      // numeric retry and loose pass-through read INVALID as a miss, which a bail-out is not
-      if (!keyFn.bails) {
-        // retry numeric strings as numbers to mirror runtime numeric key support
+  if (keyIsBareString) {
+    // plain z.string() keys: strict rejects own enumerable symbols, loose passes them through unchanged
+    emitOwnKeys(
+      doc,
+      ctx,
+      accessor,
+      kVar,
+      (d) => {
+        d.write(`if (${kVar} === "__proto__") continue;`);
+        d.write(`const ${valVar} = ${accessor}[${kVar}];`);
+        const valOutput = compileChild(d, ctx, def.valueType, valVar, buildsValue);
+        if (outputVar && valOutput !== null) d.write(`${outputVar}[${kVar}] = ${valOutput};`);
+      },
+      isLoose ? (outputVar ? `${outputVar}[${kVar}] = ${accessor}[${kVar}];` : null) : `return INVALID;`
+    );
+    return outputVar;
+  }
+
+  if (keyIsStrictString || keyIsStrictNumber) {
+    // inline strict string/number key checks directly into the Object.keys loop instead of calling a nested compiled keyFn per key
+    const numericConst = keyIsStrictNumber ? addConstant(ctx, regexes.number) : "";
+    emitOwnKeys(
+      doc,
+      ctx,
+      accessor,
+      kVar,
+      (d) => {
+        let keyIn = kVar;
+        if (keyIsStrictNumber) {
+          d.write(`if (!${numericConst}.test(${kVar})) return INVALID;`);
+          keyIn = newVar(ctx);
+          d.write(`const ${keyIn} = Number(${kVar});`);
+        }
+        const outKey = generateCheck(d, ctx, def.keyType, keyIn, true);
+        let targetKey = outKey;
+        if (outKey !== keyIn) {
+          targetKey = newVar(ctx);
+          d.write(`let ${targetKey} = ${outKey};`);
+          d.write(
+            `if (typeof ${targetKey} === "object" || typeof ${targetKey} === "function") ${targetKey} = ${addConstant(ctx, util.toPropertyKey)}(${targetKey});`
+          );
+          d.write(`if (${kVar} === "__proto__" || ${targetKey} === "__proto__") continue;`);
+        } else if (keyIsStrictString) {
+          d.write(`if (${kVar} === "__proto__") continue;`);
+        }
+        const valueVar = newVar(ctx);
+        d.write(`const ${valueVar} = ${accessor}[${kVar}];`);
+        const valOutput = compileChild(d, ctx, def.valueType, valueVar, buildsValue);
+        if (outputVar && valOutput !== null) d.write(`${outputVar}[${targetKey}] = ${valOutput};`);
+      },
+      `return INVALID;`
+    );
+    return outputVar;
+  }
+
+  // key compiles in its own context so propagate definite/bails flags to parent
+  const keyFn = compileFn(def.keyType);
+  if (keyFn.definite === false) ctx.definite = false;
+  if (keyFn.bails) ctx.bails = true;
+  const keyFast = addConstant(ctx, keyFn);
+  const keyIsLooseString = isLoose && keyDef.type === "string" && !keyDef.coerce;
+  const keyIsLooseNumber = isLoose && keyDef.type === "number" && !keyDef.coerce;
+  const numericConst = !keyIsLooseString && (!keyFn.bails || keyIsLooseNumber) ? addConstant(ctx, regexes.number) : "";
+  const outKeyVar = newVar(ctx);
+  const loosePassThrough = outputVar ? `${outputVar}[${kVar}] = ${accessor}[${kVar}];` : null;
+
+  // body runs for string keys (and symbol keys unless string/number shortcut handles symbols directly)
+  emitOwnKeys(
+    doc,
+    ctx,
+    accessor,
+    kVar,
+    (d) => {
+      if (keyIsLooseNumber && !keyFn.bails) {
         d.write(
-          `if (${outKeyVar} === INVALID && typeof ${kVar} === "string" && ${numericConst}.test(${kVar})) ${outKeyVar} = ${keyFast}(Number(${kVar}));`
+          outputVar
+            ? `if (!${numericConst}.test(${kVar})) { if (${kVar} !== "__proto__") ${outputVar}[${kVar}] = ${accessor}[${kVar}]; continue; }`
+            : `if (!${numericConst}.test(${kVar})) continue;`
         );
+        d.write(`let ${outKeyVar} = ${keyFast}(Number(${kVar}));`);
+      } else {
+        d.write(`let ${outKeyVar} = ${keyFast}(${kVar});`);
+        // numeric retry and loose pass-through read INVALID as a miss, which a bail-out is not
+        if (!keyIsLooseString && !keyFn.bails) {
+          // retry numeric strings as numbers to mirror runtime numeric key support
+          d.write(
+            `if (${outKeyVar} === INVALID && typeof ${kVar} === "string" && ${numericConst}.test(${kVar})) ${outKeyVar} = ${keyFast}(Number(${kVar}));`
+          );
+        }
       }
       if (isLoose && !keyFn.bails) {
         // loose record keeps non-matching keys unchanged except __proto__
@@ -2481,23 +2555,8 @@ function generateRecordCheck(
       d.write(`const ${valueVar} = ${accessor}[${kVar}];`);
       const valOutput = compileChild(d, ctx, def.valueType, valueVar, buildsValue);
       if (outputVar && valOutput !== null) d.write(`${outputVar}[${outKeyVar}] = ${valOutput};`);
-    });
-    return outputVar;
-  }
-
-  // plain z.string() keys: strict rejects own enumerable symbols, loose passes them through unchanged
-  emitOwnKeys(
-    doc,
-    ctx,
-    accessor,
-    kVar,
-    (d) => {
-      d.write(`if (${kVar} === "__proto__") continue;`);
-      d.write(`const ${valVar} = ${accessor}[${kVar}];`);
-      const valOutput = compileChild(d, ctx, def.valueType, valVar, buildsValue);
-      if (outputVar && valOutput !== null) d.write(`${outputVar}[${kVar}] = ${valOutput};`);
     },
-    isLoose ? (outputVar ? `${outputVar}[${kVar}] = ${accessor}[${kVar}];` : null) : `return INVALID;`
+    (keyIsLooseString || keyIsLooseNumber) && !keyFn.bails ? loosePassThrough : undefined
   );
 
   return outputVar;
@@ -2526,12 +2585,16 @@ function emitOwnKeys(
   });
   doc.write(`}`);
   if (symsVar) {
-    doc.write(`for (let ${iVar} = 0; ${iVar} < ${symsVar}.length; ${iVar}++) {`);
+    doc.write(`if (${symsVar}.length > 0) {`);
     doc.indented((d) => {
-      d.write(`const ${kVar} = ${symsVar}[${iVar}];`);
-      d.write(`if (!${propIsEnumerableConst}.call(${accessor}, ${kVar})) continue;`);
-      if (typeof onSymbol === "string") d.write(onSymbol);
-      else body(d);
+      d.write(`for (let ${iVar} = 0; ${iVar} < ${symsVar}.length; ${iVar}++) {`);
+      d.indented((d2) => {
+        d2.write(`const ${kVar} = ${symsVar}[${iVar}];`);
+        d2.write(`if (!${propIsEnumerableConst}.call(${accessor}, ${kVar})) continue;`);
+        if (typeof onSymbol === "string") d2.write(onSymbol);
+        else body(d2);
+      });
+      d.write(`}`);
     });
     doc.write(`}`);
   }
