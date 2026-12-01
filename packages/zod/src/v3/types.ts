@@ -2433,7 +2433,7 @@ function deepPartialify(schema: ZodTypeAny): any {
   if (schema instanceof ZodObject) {
     const newShape: any = {};
 
-    for (const key in schema.shape) {
+    for (const key of Object.keys(schema.shape)) {
       const fieldSchema = schema.shape[key];
       newShape[key] = ZodOptional.create(deepPartialify(fieldSchema));
     }
@@ -2493,7 +2493,7 @@ export class ZodObject<
 
     if (!(this._def.catchall instanceof ZodNever && this._def.unknownKeys === "strip")) {
       for (const key in ctx.data) {
-        if (!shapeKeys.includes(key)) {
+        if (Object.prototype.hasOwnProperty.call(ctx.data, key) && !shapeKeys.includes(key)) {
           extraKeys.push(key);
         }
       }
@@ -3544,6 +3544,7 @@ export class ZodRecord<Key extends KeySchema = ZodString, Value extends ZodTypeA
     const valueType = this._def.valueType;
 
     for (const key in ctx.data) {
+      if (!Object.prototype.hasOwnProperty.call(ctx.data, key)) continue;
       pairs.push({
         key: keyType._parse(new ParseInputLazyPath(ctx, key, ctx.path, key)),
         value: valueType._parse(new ParseInputLazyPath(ctx, ctx.data[key], ctx.path, key)),

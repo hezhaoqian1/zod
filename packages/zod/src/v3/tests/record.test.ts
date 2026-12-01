@@ -178,3 +178,15 @@ test("dont parse undefined values", () => {
     foo: undefined,
   });
 });
+
+test("record ignores inherited prototype properties (#6654)", () => {
+  const input = Object.create({ inherited: 123 });
+  input.a = "ok";
+  const schema = z.record(z.string(), z.string());
+  const out = schema.parse(input);
+  expect(out).toEqual({ a: "ok" });
+  expect(Object.prototype.hasOwnProperty.call(out, "inherited")).toBe(false);
+
+  const nullProto = Object.assign(Object.create(null), { a: "ok", b: "yes" });
+  expect(schema.parse(nullProto)).toEqual({ a: "ok", b: "yes" });
+});

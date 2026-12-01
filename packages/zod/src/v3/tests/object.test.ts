@@ -429,3 +429,44 @@ test("xor", () => {
     data: z.union([z.object({ name: z.string(), a: z.number() }), z.object({ name: z.string(), b: z.number() })]),
   });
 });
+
+test("strict, passthrough, catchall, and deepPartial ignore inherited prototype properties (#6654)", async () => {
+  const proto = { internalFlag: "secret", extraNum: 99 };
+  const input = Object.create(proto);
+  input.id = "123";
+
+  const base = z.object({ id: z.string() });
+  expect(base.strict().parse(input)).toEqual({ id: "123" });
+  expect(await base.strict().parseAsync(input)).toEqual({ id: "123" });
+
+  const passOut = base.passthrough().parse(input);
+  expect(passOut).toEqual({ id: "123" });
+  expect(Object.prototype.hasOwnProperty.call(passOut, "internalFlag")).toBe(false);
+
+  const catchOut = base.catchall(z.number()).parse(input);
+  expect(catchOut).toEqual({ id: "123" });
+  expect(Object.prototype.hasOwnProperty.call(catchOut, "extraNum")).toBe(false);
+
+  // own unknown keys and null-prototype inputs still work normally
+  const nullProto = Object.assign(Object.create(null), { id: "123", extra: 7 });
+  expect(base.strict().safeParse(nullProto).success).toBe(false);
+  expect(base.passthrough().parse(nullProto)).toEqual({ id: "123", extra: 7 });
+  expect(base.catchall(z.number()).parse(nullProto)).toEqual({ id: "123", extra: 7 });
+
+  // enumerable Object.prototype pollution does not leak into strict, passthrough, catchall, or deepPartial
+  let strictRes: z.SafeParseReturnType<unknown, unknown>;
+  let passPolluted: Record<string, unknown>;
+  let deepRes: z.SafeParseReturnType<unknown, unknown>;
+  (Object.prototype as any).__zodV3Polluted = "bad";
+  try {
+    strictRes = base.strict().safeParse({ id: "123" });
+    passPolluted = base.passthrough().parse({ id: "123" });
+    deepRes = base.deepPartial().safeParse({});
+  } finally {
+    delete (Object.prototype as any).__zodV3Polluted;
+  }
+  expect(strictRes.success).toBe(true);
+  expect(passPolluted).toEqual({ id: "123" });
+  expect(Object.prototype.hasOwnProperty.call(passPolluted, "__zodV3Polluted")).toBe(false);
+  expect(deepRes.success).toBe(true);
+});
