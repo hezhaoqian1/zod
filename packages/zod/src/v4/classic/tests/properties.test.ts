@@ -196,3 +196,61 @@ test("z.properties survives shape mutation", () => {
   shape.b = z.string();
   expect(s.safeParse({ a: "x" }).success).toBe(true);
 });
+
+test("z.property and z.properties forward parse ctx (error, reportInput, FALLBACK_FLAG, abortEarly) while staying forward on encode", () => {
+  // error map and reportInput reach .catch() callbacks inside both z.property and z.properties
+  for (const make of [
+    (child: z.ZodType) => z.any().check(z.property("a", child)),
+    (child: z.ZodType) => z.any().check(z.properties({ a: child })),
+  ]) {
+    let msg = "";
+    let hasInput = false;
+    const schema = make(
+      z.string().catch((ctx) => {
+        msg = ctx.error.issues[0]?.message ?? "";
+        hasInput = "input" in (ctx.error.issues[0] ?? {});
+        return "fallback";
+      })
+    );
+    expect(schema.safeParse({ a: 123 }, { error: () => "CUSTOM_ERR", reportInput: true }).success).toBe(true);
+    expect(msg).toBe("CUSTOM_ERR");
+    expect(hasInput).toBe(true);
+  }
+
+  // compiled fallback preserves FALLBACK_FLAG so a pre-compiled failing child runs <= 2x
+  for (const make of [
+    (child: z.ZodType) => z.compile(z.any().check(z.property("a", child))),
+    (child: z.ZodType) => z.compile(z.any().check(z.properties({ a: child }))),
+  ]) {
+    let calls = 0;
+    const inner = z.compile(
+      z.object({
+        x: z.string().refine(() => {
+          calls++;
+          return false;
+        }),
+      })
+    );
+    expect(make(inner).safeParse({ a: { x: "hi" } }).success).toBe(false);
+    expect(calls).toBeLessThanOrEqual(2);
+  }
+
+  // z.encode runs property assertions forward so a transforming property check does not throw $ZodEncodeError
+  const transformChild = z.string().transform((s) => s.length);
+  expect(z.encode(z.any().check(z.property("a", transformChild)), { a: "hi" })).toEqual({ a: "hi" });
+  expect(z.encode(z.any().check(z.properties({ a: transformChild })), { a: "hi" })).toEqual({ a: "hi" });
+
+  // validate (abortEarly) stops after the first failing property in z.properties
+  let secondRan = 0;
+  const multi = z.any().check(
+    z.properties({
+      a: z.string(),
+      b: z.string().refine(() => {
+        secondRan++;
+        return true;
+      }),
+    })
+  );
+  expect(z.validate(multi, { a: 1, b: "ok" })).toBe(false);
+  expect(secondRan).toBe(0);
+});

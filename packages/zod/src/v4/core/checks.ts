@@ -985,6 +985,11 @@ export const $ZodCheckEndsWith: core.$constructor<$ZodCheckEndsWith> = /*@__PURE
 ///////////////////////////////////
 /////    $ZodCheckProperty    /////
 ///////////////////////////////////
+// property checks always assert forward without dropping caller ctx, memoizer state, or fallback flags
+function forwardCtx(ctx?: schemas.ParseContextInternal): schemas.ParseContextInternal {
+  return ctx ? (ctx.direction === "backward" ? { ...ctx, direction: "forward" } : ctx) : {};
+}
+
 function handleCheckPropertyResult(
   result: schemas.ParsePayload<unknown>,
   payload: schemas.ParsePayload<unknown>,
@@ -1025,7 +1030,7 @@ export const $ZodCheckProperty: core.$constructor<$ZodCheckProperty> = /*@__PURE
           value: (payload.value as any)[def.property],
           issues: [],
         },
-        ctx?.async === false ? { async: false } : {}
+        forwardCtx(ctx)
       );
 
       if (result instanceof Promise) {
@@ -1085,17 +1090,19 @@ export const $ZodCheckProperties: core.$constructor<$ZodCheckProperties> = /*@__
       }
       entries ??= Reflect.ownKeys(def.shape).map((key) => [key, (def.shape as any)[key] as schemas.$ZodType]);
       const input = payload.value as any;
-      const childCtx = ctx?.async === false ? { async: false } : {};
+      const childCtx = forwardCtx(ctx);
+      const startLen = payload.issues.length;
       let proms: Promise<any>[] | undefined;
       try {
         for (const [key, schema] of entries) {
           const result = schema._zod.run({ value: input[key], issues: [] }, childCtx);
           if (result instanceof Promise) {
             if (ctx?.async === false) core.throwAsync(result);
-            proms ??= [];
+            if (!proms) proms = [];
             proms.push(result.then((result) => handleCheckPropertyResult(result, payload, key)));
           } else {
             handleCheckPropertyResult(result, payload, key);
+            if (ctx?.abortEarly && payload.issues.length > startLen) break;
           }
         }
       } catch (err) {
