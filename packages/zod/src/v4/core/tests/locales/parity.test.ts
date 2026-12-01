@@ -96,3 +96,25 @@ test("every locale preserves Infinity and -Infinity in invalid_type messages (#6
     / -Infinity$/
   );
 });
+
+test("ko locale formats options, single values, sized origins, and type names naturally (#6780)", () => {
+  const ko = z.locales.ko().localeError;
+  const msg = (schema: z.ZodType, input: unknown) => {
+    const r = schema.safeParse(input, { error: ko });
+    expect(r.success).toBe(false);
+    return r.success ? "" : r.error.issues[0]!.message;
+  };
+
+  expect(msg(z.enum(["a", "b", "c"]), "d")).toBe('잘못된 옵션: "a", "b", "c" 중 하나여야 합니다');
+  expect(msg(z.literal("a"), "b")).toBe('잘못된 입력: "a" 값이어야 합니다');
+  expect(msg(z.literal(1), 2)).toBe("잘못된 입력: 1 값이어야 합니다");
+  expect(msg(z.string().max(3), "abcd")).toBe("문자열이 너무 깁니다: 3자 이하여야 합니다");
+  expect(msg(z.string().min(3), "ab")).toBe("문자열이 너무 짧습니다: 3자 이상이어야 합니다");
+  expect(msg(z.number().max(3), 4)).toBe("숫자가 너무 큽니다: 3 이하여야 합니다");
+  expect(msg(z.number().gt(3), 3)).toBe("숫자가 너무 작습니다: 3 초과여야 합니다");
+  expect(msg(z.array(z.string()).max(2), ["a", "b", "c"])).toBe("배열이 너무 큽니다: 2개 이하여야 합니다");
+  expect(msg(z.string(), 42)).toBe("잘못된 입력: 예상 타입은 문자열, 받은 타입은 숫자입니다");
+  expect(msg(z.number(), Number.POSITIVE_INFINITY)).toBe("잘못된 입력: 예상 타입은 숫자, 받은 타입은 Infinity입니다");
+  expect(msg(z.number(), Number.NEGATIVE_INFINITY)).toBe("잘못된 입력: 예상 타입은 숫자, 받은 타입은 -Infinity입니다");
+  expect(msg(z.number(), Number.NaN)).toBe("잘못된 입력: 예상 타입은 숫자, 받은 타입은 NaN입니다");
+});
