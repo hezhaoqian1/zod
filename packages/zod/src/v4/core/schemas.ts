@@ -3055,7 +3055,7 @@ export function mergeValues(
   open?: unknown[],
   depth = 0
 ): { valid: true; data: any } | { valid: false; mergeErrorPath: (string | number)[] } {
-  if (a === b) {
+  if (a === b || (Number.isNaN(a) && Number.isNaN(b))) {
     return { valid: true, data: a };
   }
   if (a instanceof Date && b instanceof Date && +a === +b) {

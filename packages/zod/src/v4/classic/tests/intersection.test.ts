@@ -366,3 +366,44 @@ test("a strict object composes with a refined object", () => {
   expect(A.and(B).parse({ key1: true, key2: true })).toEqual({ key1: true, key2: true });
   expect(A.and(B).safeParse({ key1: true, key2: false }).success).toBe(false);
 });
+
+test("intersection merges matching NaN values without throwing (#6639)", async () => {
+  const nanBoth = z.nan().and(z.nan());
+  const unkBoth = z.unknown().and(z.unknown());
+  const looseBoth = z.looseObject({ a: z.string() }).and(z.looseObject({ b: z.string() }));
+  const arrBoth = z.array(z.unknown()).and(z.array(z.unknown()));
+
+  for (const run of [
+    (s: z.ZodType, v: unknown) => s.safeParse(v),
+    (s: z.ZodType, v: unknown) => z.compile(s).safeParse(v),
+  ]) {
+    const r1 = run(nanBoth, Number.NaN);
+    expect(r1.success).toBe(true);
+    if (r1.success) expect(Number.isNaN(r1.data)).toBe(true);
+
+    const r2 = run(unkBoth, Number.NaN);
+    expect(r2.success).toBe(true);
+    if (r2.success) expect(Number.isNaN(r2.data)).toBe(true);
+
+    const r3 = run(looseBoth, { a: "x", b: "y", c: Number.NaN });
+    expect(r3.success).toBe(true);
+    if (r3.success) {
+      expect(r3.data).toMatchObject({ a: "x", b: "y" });
+      expect(Number.isNaN((r3.data as { c: unknown }).c)).toBe(true);
+    }
+
+    const r4 = run(arrBoth, [1, Number.NaN]);
+    expect(r4.success).toBe(true);
+    if (r4.success) expect(Number.isNaN((r4.data as unknown[])[1])).toBe(true);
+  }
+
+  expect(z.compile(nanBoth).validate(Number.NaN)).toBe(true);
+  const asyncRes = await nanBoth.safeParseAsync(Number.NaN);
+  expect(asyncRes.success).toBe(true);
+
+  // incompatible NaN vs non-NaN still throws Unmergable intersection, while 0 and -0 still merge
+  const nanVsNum = z.unknown().and(z.unknown().transform(() => 1));
+  expect(() => nanVsNum.safeParse(Number.NaN)).toThrow("Unmergable intersection");
+  const zeroMerge = z.number().and(z.number().transform(() => -0));
+  expect(zeroMerge.parse(0)).toBe(0);
+});
