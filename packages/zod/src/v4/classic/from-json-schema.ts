@@ -1,6 +1,6 @@
 import type * as JSONSchema from "../core/json-schema.js";
 import { type $ZodRegistry, globalRegistry } from "../core/registries.js";
-import { assignProp, clone, defineLazy, isPlainObject } from "../core/util.js";
+import { assignProp, defineLazy, isPlainObject } from "../core/util.js";
 import * as _checks from "./checks.js";
 import * as _iso from "./iso.js";
 import * as _schemas from "./schemas.js";
@@ -284,42 +284,67 @@ function checkObjectGuards(
   return guard.pipe(objectSchema);
 }
 
+function internKey(intern: Map<string, number>, key: string): number {
+  let id = intern.get(key);
+  if (id === undefined) {
+    id = intern.size;
+    intern.set(key, id);
+  }
+  return id;
+}
+
 /**
- * An injective string for JSON data: two values share a key exactly when `uniqueItems` calls them
- * equal, so duplicate detection is a Map lookup rather than a pairwise walk. Strings and keys are
- * length-prefixed so no value can spell another one. `null` means "never equal to anything" — a
- * cycle or a NaN, neither of which JSON can express.
+ * Hash-consed structural equality ID for `uniqueItems`: interns each node's shallow descriptor so
+ * shared-reference DAGs resolve in O(V+E) time and memory. `null` means "never equal to anything"
+ * — a cycle or a NaN, neither of which JSON can express.
  */
-function canonicalKey(value: unknown, seen: Set<object>): string | null {
-  if (value === null) return "z";
+function canonicalId(
+  value: unknown,
+  seen: Set<object>,
+  intern: Map<string, number>,
+  memo: Map<object, number | null>
+): number | null {
+  if (value === null) return internKey(intern, "z");
   const type = typeof value;
   if (type !== "object") {
     if (type === "number" && Number.isNaN(value)) return null;
     const raw = String(value);
-    return `${type[0]}${raw.length}:${raw}`;
+    return internKey(intern, `${type[0]}${raw.length}:${raw}`);
   }
-  if (seen.has(value as object)) return null;
-  seen.add(value as object);
+  const obj = value as object;
+  if (memo.has(obj)) return memo.get(obj)!;
+  if (seen.has(obj)) return null;
+  seen.add(obj);
+  let id: number | null = null;
   try {
-    if (Array.isArray(value)) {
-      const parts: string[] = [];
-      for (const item of value) {
-        const key = canonicalKey(item, seen);
-        if (key === null) return null;
-        parts.push(key);
+    if (Array.isArray(obj)) {
+      const parts: number[] = [];
+      for (const item of obj) {
+        const child = canonicalId(item, seen, intern, memo);
+        if (child === null) {
+          memo.set(obj, null);
+          return null;
+        }
+        parts.push(child);
       }
-      return `a${parts.length}:[${parts.join(",")}]`;
+      id = internKey(intern, `a${parts.length}:[${parts.join(",")}]`);
+    } else {
+      const keys = Object.keys(obj).sort();
+      const parts: string[] = [];
+      for (const k of keys) {
+        const child = canonicalId((obj as any)[k], seen, intern, memo);
+        if (child === null) {
+          memo.set(obj, null);
+          return null;
+        }
+        parts.push(`${k.length}:${k}=${child}`);
+      }
+      id = internKey(intern, `o${parts.length}:{${parts.join(",")}}`);
     }
-    const keys = Object.keys(value as object).sort();
-    const parts: string[] = [];
-    for (const k of keys) {
-      const key = canonicalKey((value as any)[k], seen);
-      if (key === null) return null;
-      parts.push(`${k.length}:${k}=${key}`);
-    }
-    return `o${parts.length}:{${parts.join(",")}}`;
+    memo.set(obj, id);
+    return id;
   } finally {
-    seen.delete(value as object);
+    seen.delete(obj);
   }
 }
 
@@ -396,13 +421,16 @@ function checkArrayGuards(
       const items = payload.value;
       if (!Array.isArray(items)) return;
       if (guards.uniqueItems === true) {
-        const firstSeen = new Map<string, number>();
+        const firstSeen = new Map<number, number>();
+        const intern = new Map<string, number>();
+        const memo = new Map<object, number | null>();
+        const seen = new Set<object>();
         for (let i = 0; i < items.length; i++) {
-          const key = canonicalKey(items[i], new Set());
-          if (key === null) continue;
-          const first = firstSeen.get(key);
+          const id = canonicalId(items[i], seen, intern, memo);
+          if (id === null) continue;
+          const first = firstSeen.get(id);
           if (first === undefined) {
-            firstSeen.set(key, i);
+            firstSeen.set(id, i);
             continue;
           }
           payload.issues.push({
@@ -505,39 +533,6 @@ function guardDomain(
     }
   });
   return guard.pipe(base);
-}
-
-// prevent z.intersection from reconciling per-branch additionalProperties/propertyNames rejections under JSON Schema composition
-function sealKeyIssues(schema: ZodType): ZodType {
-  const sealed = clone(schema);
-  const run = sealed._zod.run;
-  const fix = (p: any) => {
-    for (let i = 0; i < p.issues.length; i++) {
-      const iss = p.issues[i];
-      if (iss.code === "unrecognized_keys" && !iss.path?.length) {
-        p.issues[i] = {
-          code: "custom",
-          message: `Unrecognized key(s): ${(iss.keys as string[]).join(", ")}`,
-          input: iss.input,
-          continue: true,
-        };
-      } else if (iss.code === "invalid_key" && iss.origin === "record" && iss.path?.length === 1) {
-        p.issues[i] = {
-          code: "custom",
-          message: `Invalid key: "${String(iss.path[0])}"`,
-          path: iss.path,
-          input: iss.input,
-          continue: true,
-        };
-      }
-    }
-    return p;
-  };
-  sealed._zod.run = (payload, ctx) => {
-    const res = run(payload, ctx);
-    return res instanceof Promise ? res.then(fix) : fix(res);
-  };
-  return sealed;
 }
 
 function resolveRefSchema(refPath: string, ctx: ConversionContext): ZodType {
@@ -1197,11 +1192,15 @@ function convertSchema(schema: JSONSchema.JSONSchema | boolean, ctx: ConversionC
       schema.not !== undefined ||
       hasAssertionKeywords(schema)
   );
-  let intersected = false;
   const combine = (next: ZodType) => {
     if (hasConstraint) {
-      baseSchema = z.intersection(intersected ? baseSchema : sealKeyIssues(baseSchema), sealKeyIssues(next));
-      intersected = true;
+      // JSON Schema composition evaluates each branch's key restrictions independently rather than reconciling them
+      baseSchema = new _schemas.ZodIntersection({
+        type: "intersection",
+        left: baseSchema,
+        right: next,
+        independentKeys: true,
+      }) as ZodType;
     } else {
       baseSchema = next;
       hasConstraint = true;

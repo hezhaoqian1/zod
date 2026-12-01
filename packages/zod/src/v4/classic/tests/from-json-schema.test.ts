@@ -2232,6 +2232,47 @@ test("enforces typeless assertion composition, refs, and multi-domain guards (#6
     }
   }
 
+  // structural independentKeys survives deepPartial, clone, describe, and global compile
+  const strictAllOf = fromJSONSchema({
+    allOf: [
+      { type: "object", properties: { a: { type: "string" } }, additionalProperties: false },
+      { type: "object", properties: { b: { type: "number" } }, additionalProperties: false },
+    ],
+  });
+  expect(strictAllOf.safeParse({ a: "x", b: 1 }).success).toBe(false);
+  expect(z.deepPartial(strictAllOf).safeParse({ a: "x", b: 1 }).success).toBe(false);
+  expect(strictAllOf.clone().safeParse({ a: "x", b: 1 }).success).toBe(false);
+  expect(strictAllOf.describe("d").safeParse({ a: "x", b: 1 }).success).toBe(false);
+  expect(z.compile(z.deepPartial(strictAllOf)).safeParse({ a: "x", b: 1 }).success).toBe(false);
+
+  const propNamesAllOf = fromJSONSchema({
+    allOf: [
+      { type: "object", propertyNames: { pattern: "^a" } },
+      { type: "object", propertyNames: { pattern: "^b" } },
+    ],
+  });
+  expect(propNamesAllOf.safeParse({ a: 1 }).success).toBe(false);
+  expect(z.deepPartial(propNamesAllOf).safeParse({ a: 1 }).success).toBe(false);
+
+  // uniqueItems handles deep shared-reference DAGs in O(V+E) time and memory without exponential blowup
+  const uniqueDag = fromJSONSchema({ type: "array", uniqueItems: true });
+  let dagA: unknown = { a: 1 };
+  let dagB: unknown = { a: 1 };
+  let dagC: unknown = { a: 2 };
+  for (let i = 0; i < 60; i++) {
+    dagA = [dagA, dagA];
+    dagB = [dagB, dagB];
+    dagC = [dagC, dagC];
+  }
+  const t0 = performance.now();
+  expect(uniqueDag.safeParse([dagA]).success).toBe(true);
+  expect(uniqueDag.safeParse([dagA, dagC]).success).toBe(true);
+  expect(uniqueDag.safeParse([dagA, dagB]).success).toBe(false);
+  expect(performance.now() - t0).toBeLessThan(100);
+  const cyc: unknown[] = [];
+  cyc.push(cyc);
+  expect(uniqueDag.safeParse([cyc, cyc]).success).toBe(true);
+
   // standalone typeless object/array schemas propagate nested default and readOnly outputs like typed equivalents
   const typelessReqDefault = fromJSONSchema({
     properties: { a: { type: "number", default: 1 } },

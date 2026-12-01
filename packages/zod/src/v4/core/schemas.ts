@@ -3001,6 +3001,7 @@ export interface $ZodIntersectionDef<out Left extends SomeType = $ZodType, out R
   type: "intersection";
   left: Left;
   right: Right;
+  independentKeys?: boolean | undefined;
 }
 
 export interface $ZodIntersectionInternals<out A extends SomeType = $ZodType, out B extends SomeType = $ZodType>
@@ -3035,11 +3036,11 @@ export const $ZodIntersection: core.$constructor<$ZodIntersection> = /*@__PURE__
       }
       if (left instanceof Promise || right instanceof Promise) {
         return Promise.all([left, right]).then(([left, right]) => {
-          return handleIntersectionResults(payload, left, right);
+          return handleIntersectionResults(payload, left, right, def.independentKeys);
         });
       }
 
-      return handleIntersectionResults(payload, left, right);
+      return handleIntersectionResults(payload, left, right, def.independentKeys);
     };
   }
 );
@@ -3090,55 +3091,65 @@ export function mergeValues(
   return { valid: true, data: merged };
 }
 
-function handleIntersectionResults(result: ParsePayload, left: ParsePayload, right: ParsePayload): ParsePayload {
-  // Track which side(s) reject each key. A key rejection is reported only when BOTH sides reject it, so a key owned by one branch survives the other's key schema. strictObject reports these as unrecognized_keys; a record with an open key schema reports one invalid_key per key.
-  const unrecKeys = new Map<string, { l?: true; r?: true; u?: true }>();
-  let unrecIssue: errors.$ZodRawIssue | undefined;
-  const keyIssues = new Map<string, errors.$ZodRawIssue>();
+function handleIntersectionResults(
+  result: ParsePayload,
+  left: ParsePayload,
+  right: ParsePayload,
+  independentKeys?: boolean
+): ParsePayload {
+  if (independentKeys) {
+    for (const iss of left.issues) result.issues.push(iss);
+    for (const iss of right.issues) result.issues.push(iss);
+  } else {
+    // Track which side(s) reject each key. A key rejection is reported only when BOTH sides reject it, so a key owned by one branch survives the other's key schema. strictObject reports these as unrecognized_keys; a record with an open key schema reports one invalid_key per key.
+    const unrecKeys = new Map<string, { l?: true; r?: true; u?: true }>();
+    let unrecIssue: errors.$ZodRawIssue | undefined;
+    const keyIssues = new Map<string, errors.$ZodRawIssue>();
 
-  const collect = (iss: errors.$ZodRawIssue, side: "l" | "r"): boolean => {
-    let keys: string[];
-    if (iss.code === "unrecognized_keys" && !iss.path?.length) {
-      unrecIssue ??= iss;
-      keys = iss.keys as string[];
-    } else if (iss.code === "invalid_key" && iss.origin === "record" && iss.path?.length === 1) {
-      const k = String(iss.path[0]);
-      if (!keyIssues.has(k)) keyIssues.set(k, iss);
-      keys = [k];
-    } else {
-      return false;
-    }
-    for (const k of keys) {
-      let flags = unrecKeys.get(k);
-      if (!flags) {
-        flags = {};
-        unrecKeys.set(k, flags);
+    const collect = (iss: errors.$ZodRawIssue, side: "l" | "r"): boolean => {
+      let keys: string[];
+      if (iss.code === "unrecognized_keys" && !iss.path?.length) {
+        unrecIssue ??= iss;
+        keys = iss.keys as string[];
+      } else if (iss.code === "invalid_key" && iss.origin === "record" && iss.path?.length === 1) {
+        const k = String(iss.path[0]);
+        if (!keyIssues.has(k)) keyIssues.set(k, iss);
+        keys = [k];
+      } else {
+        return false;
       }
-      flags[side] = true;
-      // `u` marks the keys the reported unrecognized_keys issue lists
-      if (iss === unrecIssue) flags.u = true;
+      for (const k of keys) {
+        let flags = unrecKeys.get(k);
+        if (!flags) {
+          flags = {};
+          unrecKeys.set(k, flags);
+        }
+        flags[side] = true;
+        // `u` marks the keys the reported unrecognized_keys issue lists
+        if (iss === unrecIssue) flags.u = true;
+      }
+      return true;
+    };
+
+    for (const iss of left.issues) {
+      if (!collect(iss, "l")) result.issues.push(iss);
     }
-    return true;
-  };
 
-  for (const iss of left.issues) {
-    if (!collect(iss, "l")) result.issues.push(iss);
-  }
+    for (const iss of right.issues) {
+      if (!collect(iss, "r")) result.issues.push(iss);
+    }
 
-  for (const iss of right.issues) {
-    if (!collect(iss, "r")) result.issues.push(iss);
+    // Report only keys rejected by BOTH sides
+    const aggregated: string[] = [];
+    const rejected: errors.$ZodRawIssue[] = [];
+    for (const [k, f] of unrecKeys) {
+      if (!f.l || !f.r) continue;
+      if (f.u) aggregated.push(k);
+      else if (keyIssues.has(k)) rejected.push(keyIssues.get(k)!);
+    }
+    if (aggregated.length) result.issues.push({ ...unrecIssue!, keys: aggregated });
+    for (const iss of rejected) result.issues.push(iss);
   }
-
-  // Report only keys rejected by BOTH sides
-  const aggregated: string[] = [];
-  const rejected: errors.$ZodRawIssue[] = [];
-  for (const [k, f] of unrecKeys) {
-    if (!f.l || !f.r) continue;
-    if (f.u) aggregated.push(k);
-    else if (keyIssues.has(k)) rejected.push(keyIssues.get(k)!);
-  }
-  if (aggregated.length) result.issues.push({ ...unrecIssue!, keys: aggregated });
-  for (const iss of rejected) result.issues.push(iss);
 
   const merged = mergeValues(left.value, right.value);
 
