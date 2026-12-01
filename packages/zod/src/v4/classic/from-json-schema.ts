@@ -149,6 +149,13 @@ const RECOGNIZED_KEYS = /*@__PURE__*/ new Set([
   "readOnly",
 ]);
 
+// shallow copy with a null prototype so keyword reads ignore Object.prototype pollution
+function nullCopy<T extends object>(obj: T): T {
+  const out = Object.create(null);
+  for (const key of Object.keys(obj)) out[key] = (obj as any)[key];
+  return out;
+}
+
 function detectVersion(schema: JSONSchema.JSONSchema, defaultTarget?: JSONSchemaVersion): JSONSchemaVersion {
   const $schema = schema.$schema;
 
@@ -387,7 +394,7 @@ const SCHEMA_MAP_KEYWORDS = /*@__PURE__*/ new Set([
 function containsRef(value: unknown): boolean {
   if (typeof value !== "object" || value === null) return false;
   if (Array.isArray(value)) return value.some(containsRef);
-  if (typeof (value as any).$ref === "string") return true;
+  if (Object.prototype.hasOwnProperty.call(value, "$ref") && typeof (value as any).$ref === "string") return true;
   return Object.entries(value).some(([key, sub]) => {
     if (SCHEMA_KEYWORDS.has(key)) return containsRef(sub);
     if (!SCHEMA_MAP_KEYWORDS.has(key) || typeof sub !== "object" || sub === null) return false;
@@ -690,7 +697,7 @@ function applyTypelessAssertions(
     return base;
   }
 
-  const siblingBase: JSONSchema.JSONSchema = { ...schema };
+  const siblingBase: JSONSchema.JSONSchema = nullCopy(schema);
   delete siblingBase.$ref;
   delete siblingBase.not;
   delete siblingBase.enum;
@@ -702,28 +709,28 @@ function applyTypelessAssertions(
     result = guardDomain(
       result,
       TYPE_CHECKS.string!,
-      convertBaseSchema({ ...siblingBase, type: "string" }, ctx),
+      convertBaseSchema(Object.assign(nullCopy(siblingBase), { type: "string" }), ctx),
       applyOutput
     );
   if (hasNum)
     result = guardDomain(
       result,
       TYPE_CHECKS.number!,
-      convertBaseSchema({ ...siblingBase, type: "number" }, ctx),
+      convertBaseSchema(Object.assign(nullCopy(siblingBase), { type: "number" }), ctx),
       applyOutput
     );
   if (hasObj)
     result = guardDomain(
       result,
       TYPE_CHECKS.object!,
-      convertBaseSchema({ ...siblingBase, type: "object" }, ctx),
+      convertBaseSchema(Object.assign(nullCopy(siblingBase), { type: "object" }), ctx),
       applyOutput
     );
   if (hasArr)
     result = guardDomain(
       result,
       TYPE_CHECKS.array!,
-      convertBaseSchema({ ...siblingBase, type: "array" }, ctx),
+      convertBaseSchema(Object.assign(nullCopy(siblingBase), { type: "array" }), ctx),
       applyOutput
     );
   return result;
@@ -738,7 +745,7 @@ function applyRefSiblings(refSchema: ZodType, schema: JSONSchema.JSONSchema, ctx
     result = guardDomain(result, () => true, convertConst(schema.const));
   }
   if (schema.type !== undefined) {
-    const typed: JSONSchema.JSONSchema = { ...schema };
+    const typed: JSONSchema.JSONSchema = nullCopy(schema);
     delete typed.$ref;
     delete typed.not;
     delete typed.enum;
@@ -774,7 +781,12 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
   }
   if (schema.not !== undefined) {
     // Special case: { not: {} } represents never
-    if (typeof schema.not === "object" && Object.keys(schema.not).length === 0) {
+    if (
+      typeof schema.not === "object" &&
+      schema.not !== null &&
+      !Array.isArray(schema.not) &&
+      Object.keys(schema.not).length === 0
+    ) {
       return z.never();
     }
     throw new Error("not is not supported in Zod (except { not: {} } for never)");
@@ -808,7 +820,7 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
     if (schema.const !== undefined) {
       if (schema.enum !== undefined && !schema.enum.some((v) => jsonEquals(schema.const, v))) {
         if (schema.type !== undefined) {
-          const typed: JSONSchema.JSONSchema = { ...schema };
+          const typed: JSONSchema.JSONSchema = nullCopy(schema);
           delete typed.enum;
           delete typed.const;
           convertBaseSchema(typed, ctx);
@@ -829,7 +841,7 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
       if (!hasExtra && allMatchJsonType(candidates, schema.type)) {
         return valueSchema;
       }
-      const sibling: JSONSchema.JSONSchema = { ...schema };
+      const sibling: JSONSchema.JSONSchema = nullCopy(schema);
       delete sibling.enum;
       delete sibling.const;
       const siblingSchema = convertBaseSchema(sibling, ctx);
@@ -844,7 +856,7 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
   if (Array.isArray(type)) {
     // Expand type array into anyOf union
     const typeSchemas = type.map((t) => {
-      const typeSchema: JSONSchema.JSONSchema = { ...schema, type: t };
+      const typeSchema: JSONSchema.JSONSchema = Object.assign(nullCopy(schema), { type: t });
       return convertBaseSchema(typeSchema, ctx);
     });
     if (typeSchemas.length === 0) {
@@ -992,7 +1004,7 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
       const requiredSet = new Set(schema.required);
 
       const additionalSchema =
-        typeof schema.additionalProperties === "object"
+        typeof schema.additionalProperties === "object" && schema.additionalProperties !== null
           ? convertSchema(schema.additionalProperties as JSONSchema.JSONSchema, ctx)
           : undefined;
 
@@ -1103,7 +1115,9 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
         if (hasKeyGuard) {
           // Keys are always strings, so a propertyNames subschema that omits `type` still constrains them — without this it would convert to z.any().
           const keyJSONSchema =
-            typeof schema.propertyNames === "object" && schema.propertyNames.type === undefined
+            typeof schema.propertyNames === "object" &&
+            schema.propertyNames !== null &&
+            !Object.prototype.hasOwnProperty.call(schema.propertyNames, "type")
               ? { type: "string", ...schema.propertyNames }
               : schema.propertyNames;
           keySchema = convertSchema(keyJSONSchema as JSONSchema.JSONSchema, ctx);
@@ -1193,10 +1207,11 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
   return zodSchema;
 }
 
-function convertSchema(schema: JSONSchema.JSONSchema | boolean, ctx: ConversionContext): ZodType {
-  if (typeof schema === "boolean") {
-    return schema ? z.any() : z.never();
+function convertSchema(rawSchema: JSONSchema.JSONSchema | boolean, ctx: ConversionContext): ZodType {
+  if (typeof rawSchema === "boolean") {
+    return rawSchema ? z.any() : z.never();
   }
+  const schema = nullCopy(rawSchema);
 
   // Convert base schema first (ignoring composition keywords)
   let baseSchema = convertBaseSchema(schema, ctx);
@@ -1301,7 +1316,7 @@ function convertSchema(schema: JSONSchema.JSONSchema | boolean, ctx: ConversionC
 
   const contentMetadataKeys = ["contentEncoding", "contentMediaType", "contentSchema"];
   for (const key of contentMetadataKeys) {
-    if (key in schema) {
+    if (Object.prototype.hasOwnProperty.call(schema, key)) {
       extraMeta[key] = schema[key];
     }
   }
@@ -1367,7 +1382,7 @@ export function fromJSONSchema(schema: JSONSchema.JSONSchema | boolean, params?:
     throw new Error("fromJSONSchema input is not valid JSON (possibly cyclic); use $defs/$ref for recursive schemas");
   }
 
-  const version = detectVersion(normalized, params?.defaultTarget);
+  const version = detectVersion(nullCopy(normalized), params?.defaultTarget);
 
   const ctx: ConversionContext = {
     version,

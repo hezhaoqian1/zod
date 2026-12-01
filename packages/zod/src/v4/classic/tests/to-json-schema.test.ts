@@ -5752,11 +5752,16 @@ test("toJSONSchema objectProcessor, isTransforming, and foldObjects ignore enume
   const expectedAnyInter = z.toJSONSchema(z.any().and(A));
   const expectedDeclined = z.toJSONSchema(z.object({ a: z.string() }).describe("A").and(B));
   const expectedLoose = z.toJSONSchema(z.looseObject({ a: z.string() }).and(z.looseObject({ b: z.number() })));
+  const expectedDraft7Ref = z.toJSONSchema(z.string().meta({ id: "Name" }).describe("user name"), {
+    target: "draft-07",
+  });
+  const expectedDraft7NoRef = z.toJSONSchema(z.string().optional().describe("opt"), { target: "draft-07" });
 
+  const protoAllOf: unknown[] = [];
   (Object.prototype as any).__zodPollutedKey = "not-a-schema";
   (Object.prototype as any).anyOf = [{ type: "boolean" }];
   (Object.prototype as any).properties = { polluted: { type: "null" } };
-  (Object.prototype as any).allOf = [{ type: "boolean" }];
+  (Object.prototype as any).allOf = protoAllOf;
   (Object.prototype as any).additionalProperties = false;
   (Object.prototype as any)._prefault = "polluted";
   let objOut: any;
@@ -5767,6 +5772,8 @@ test("toJSONSchema objectProcessor, isTransforming, and foldObjects ignore enume
   let declinedInter: any;
   let strInputOut: any;
   let anyInter: any;
+  let draft7RefOut: any;
+  let draft7NoRefOut: any;
   try {
     objOut = z.toJSONSchema(A);
     foldedOut = z.toJSONSchema(z.intersection(A, B));
@@ -5777,6 +5784,10 @@ test("toJSONSchema objectProcessor, isTransforming, and foldObjects ignore enume
     strInputOut = z.toJSONSchema(z.string(), { io: "input" });
     (Object.prototype as any).type = "object";
     anyInter = z.toJSONSchema(z.any().and(A));
+    delete (Object.prototype as any).type;
+    draft7RefOut = z.toJSONSchema(z.string().meta({ id: "Name" }).describe("user name"), { target: "draft-07" });
+    (Object.prototype as any).$ref = "#/definitions/Polluted";
+    draft7NoRefOut = z.toJSONSchema(z.string().optional().describe("opt"), { target: "draft-07" });
   } finally {
     delete (Object.prototype as any).__zodPollutedKey;
     delete (Object.prototype as any).anyOf;
@@ -5785,6 +5796,7 @@ test("toJSONSchema objectProcessor, isTransforming, and foldObjects ignore enume
     delete (Object.prototype as any).additionalProperties;
     delete (Object.prototype as any)._prefault;
     delete (Object.prototype as any).type;
+    delete (Object.prototype as any).$ref;
   }
   expect(Object.keys(objOut.properties)).toEqual(["a"]);
   expect(foldedOut.type).toBe("object");
@@ -5796,4 +5808,7 @@ test("toJSONSchema objectProcessor, isTransforming, and foldObjects ignore enume
   expect(declinedInter).toEqual(expectedDeclined);
   expect(strInputOut.default).toBeUndefined();
   expect(anyInter).toEqual(expectedAnyInter);
+  expect(draft7RefOut).toEqual(expectedDraft7Ref);
+  expect(protoAllOf).toEqual([]);
+  expect(draft7NoRefOut).toEqual(expectedDraft7NoRef);
 });

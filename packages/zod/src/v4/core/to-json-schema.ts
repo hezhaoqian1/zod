@@ -970,10 +970,14 @@ export function finalize<T extends schemas.$ZodType>(
       const inherited = seen.inherit ? seen.inherit(refSchema) : refSchema;
 
       // merge referenced schema into current
-      if (inherited.$ref && (ctx.target === "draft-07" || ctx.target === "draft-04" || ctx.target === "openapi-3.0")) {
+      if (
+        own(inherited, "$ref") &&
+        (ctx.target === "draft-07" || ctx.target === "draft-04" || ctx.target === "openapi-3.0")
+      ) {
         // older drafts can't combine $ref with other properties
-        schema.allOf = schema.allOf ?? [];
-        schema.allOf.push(inherited);
+        const allOf = own(schema, "allOf") ?? [];
+        allOf.push(inherited);
+        schema.allOf = allOf;
       } else {
         assignProps(schema, inherited);
       }

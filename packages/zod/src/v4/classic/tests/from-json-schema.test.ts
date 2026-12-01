@@ -2478,3 +2478,49 @@ test("rejects $dynamicRef in draft-2020-12 while preserving data objects and old
   expect(pollutedDraft7.parse("ok")).toBe("ok");
   expect(leakedMeta).toBeUndefined();
 });
+
+test("fromJSONSchema ignores Object.prototype keyword pollution and handles non-object not/additionalProperties", () => {
+  expect(() => fromJSONSchema({ not: null } as any)).toThrow("not is not supported");
+  expect(() => fromJSONSchema({ not: [] } as any)).toThrow("not is not supported");
+  expect(fromJSONSchema({ type: "object", additionalProperties: null } as any).parse({ a: 1 })).toEqual({ a: 1 });
+
+  const reg = z.registry<Record<string, unknown>>();
+  const keys = {
+    $schema: "http://json-schema.org/draft-04/schema#",
+    $ref: "#/$defs/Polluted",
+    not: {},
+    unevaluatedProperties: false,
+    default: "polluted",
+    readOnly: true,
+    nullable: true,
+    description: "polluted",
+    contentEncoding: "base64",
+    minLength: 99,
+    additionalProperties: false,
+    allOf: [{ type: "number" }],
+  };
+  let strSchema: z.ZodType;
+  let objSchema: z.ZodType;
+  let meta: Record<string, unknown> | undefined;
+  Object.assign(Object.prototype, keys);
+  try {
+    strSchema = fromJSONSchema({ type: "string" }, { registry: reg });
+    objSchema = fromJSONSchema(
+      { type: "object", properties: { a: { type: "string" } }, propertyNames: { minLength: 1 } },
+      { registry: reg }
+    );
+    meta = reg.get(objSchema);
+  } finally {
+    for (const k of Object.keys(keys)) delete (Object.prototype as any)[k];
+  }
+  expect(strSchema.parse("a")).toBe("a");
+  expect(strSchema.safeParse(undefined).success).toBe(false);
+  expect(strSchema.safeParse(null).success).toBe(false);
+  expect(strSchema.description).toBeUndefined();
+  expect(reg.get(strSchema)).toBeUndefined();
+
+  const parsedObj = objSchema.parse({ a: "ok", extra: 1 }) as Record<string, unknown>;
+  expect(parsedObj).toEqual({ a: "ok", extra: 1 });
+  expect(Object.isFrozen(parsedObj)).toBe(false);
+  expect(meta).toEqual({ propertyNames: { minLength: 1 } });
+});
