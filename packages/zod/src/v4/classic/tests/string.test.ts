@@ -1280,6 +1280,28 @@ test("CIDR v6 validation", () => {
   expect(cidrV6.safeParse("2001:0db8:85a3::/64/whatever-after").success).toBe(false);
   expect(cidrV6.safeParse("22d9:f4a8:6a90:f3bf:dcaa:2beb:5fba:0000/112").success).toBe(true);
   expect(cidrV6.safeParse("22d9:f4a8:6a90:f3bf:dcaa:2beb:5fba:0000/112/268").success).toBe(false);
+
+  // fractional and non-canonical prefix lengths must fail across runtime, compile, and JSON Schema (#6664)
+  const compiled = z.compile(z.cidrv6());
+  for (const invalid of [
+    "2001:db8::/64.5",
+    "2001:db8::/0.5",
+    "2001:db8::/1e-7",
+    "2001:db8::/128.0",
+    "2001:db8::/-0",
+    "2001:db8::/-1",
+    "2001:db8::/064",
+    "2001:db8::/+64",
+    "2001:db8::/ 64",
+    "2001:db8::/64 ",
+    "2001:db8::/0x40",
+    "2001:db8::/1e2",
+  ]) {
+    expect(cidrV6.safeParse(invalid).success).toBe(false);
+    expect(compiled.safeParse(invalid).success).toBe(false);
+    expect(compiled.validate(invalid)).toBe(false);
+    expect(pattern.test(invalid)).toBe(false);
+  }
 });
 
 test("E.164 validation", () => {
