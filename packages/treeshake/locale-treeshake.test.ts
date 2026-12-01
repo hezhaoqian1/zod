@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import resolve from "@rollup/plugin-node-resolve";
@@ -88,6 +88,50 @@ it("ships no comment that Rollup reads as a misplaced annotation", async () => {
     if (w.code === "INVALID_ANNOTATION") flagged.push(path.relative(__dirname, w.id ?? ""));
   });
   expect(flagged).toEqual([]);
+});
+
+// built ESM and CJS module graphs must stay cycle-free for strict bundlers like Webpack circular-dependency-plugin (#6724)
+it("ships no circular runtime imports in built v4 ESM or CJS graphs (#6724)", async () => {
+  const esmCycles: string[][] = [];
+  await bundle(
+    `import * as z from "zod";\nimport * as m from "zod/mini";\nimport * as c from "zod/v4/core";\nconsole.log(z, m, c);`,
+    (w) => {
+      if (w.code === "CIRCULAR_DEPENDENCY" && w.ids) {
+        esmCycles.push(w.ids.map((id) => path.relative(__dirname, id).replace(/\\/g, "/")));
+      }
+    }
+  );
+  expect(esmCycles).toEqual([]);
+
+  const coreDir = path.resolve(__dirname, "../zod/v4/core");
+  const cjsFiles = readdirSync(coreDir).filter((f) => f.endsWith(".cjs"));
+  const deps = new Map<string, string[]>();
+  for (const file of cjsFiles) {
+    const src = readFileSync(path.join(coreDir, file), "utf8");
+    const edges: string[] = [];
+    for (const m of src.matchAll(/require\(["'](\.\/[^"']+\.cjs)["']\)/g)) {
+      edges.push(path.basename(m[1]!));
+    }
+    deps.set(file, edges);
+  }
+  const cjsCycles: string[][] = [];
+  const state = new Map<string, number>();
+  const stack: string[] = [];
+  const visit = (node: string) => {
+    state.set(node, 1);
+    stack.push(node);
+    for (const next of deps.get(node) ?? []) {
+      const s = state.get(next) ?? 0;
+      if (s === 1) cjsCycles.push([...stack.slice(stack.indexOf(next)), next]);
+      else if (s === 0 && deps.has(next)) visit(next);
+    }
+    stack.pop();
+    state.set(node, 2);
+  };
+  for (const file of cjsFiles) {
+    if (!state.get(file)) visit(file);
+  }
+  expect(cjsCycles).toEqual([]);
 });
 
 describe("CJS lazy locale loading (#6781)", () => {

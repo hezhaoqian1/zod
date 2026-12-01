@@ -1,7 +1,6 @@
 import type * as errors from "./errors.js";
 import type * as schemas from "./schemas.js";
 import type { Class, ProtoOf } from "./util.js";
-import { members as installMembers } from "./util.js";
 import { version } from "./versions.js";
 //////////////////////////////   CONSTRUCTORS   ///////////////////////////////////////
 
@@ -22,7 +21,7 @@ export const NEVER: never = /*@__PURE__*/ Object.freeze({
 
 /* Shared descriptor for installing `_zod`; defineProperty reads it
  * synchronously, so reusing one object avoids a per-instance allocation. */
-const _zodDesc: PropertyDescriptor = { value: undefined, enumerable: false };
+const _zodDesc: PropertyDescriptor = { value: undefined };
 
 // null where suppressing the capture would be unrecoverable: `parse()` puts the frames back with `captureStackTrace`, so without it the throw would lose its stack. also latched to null once `stackTraceLimit` proves unassignable, which a realm can do at any point by hardening Error
 let _E: (ErrorConstructor & { stackTraceLimit?: number }) | null = "captureStackTrace" in Error ? Error : null;
@@ -30,23 +29,39 @@ let _E: (ErrorConstructor & { stackTraceLimit?: number }) | null = "captureStack
 // v8 captures a stack trace inside the Error constructor, which dominates a failed parse; costs only the frames, and parse() restores those. the constructor must RUN: Object.create is cheaper and passes instanceof, but Error.isError and util.types.isNativeError check an internal slot
 function newError(Definition: new () => any): any {
   const E = _E;
-  if (E) {
-    const saved = E.stackTraceLimit;
-    if (typeof saved === "number") {
-      try {
-        E.stackTraceLimit = 0;
-      } catch {
-        _E = null;
-        return new Definition();
-      }
-      try {
-        return new Definition();
-      } finally {
-        E.stackTraceLimit = saved;
-      }
+  const saved = E?.stackTraceLimit;
+  if (typeof saved === "number") {
+    try {
+      E!.stackTraceLimit = 0;
+    } catch {
+      _E = null;
+      return new Definition();
+    }
+    try {
+      return new Definition();
+    } finally {
+      E!.stackTraceLimit = saved;
     }
   }
   return new Definition();
+}
+
+function defineOwn<T>(inst: object, key: PropertyKey, value: T, enumerable = true): T {
+  Object.defineProperty(inst, key, { configurable: true, writable: true, enumerable, value });
+  return value;
+}
+
+function defineBound(proto: object, key: PropertyKey, fn: (...args: any[]) => any): void {
+  Object.defineProperty(proto, key, {
+    configurable: true,
+    get(this: any) {
+      // vitest's spyOn calls a prototype getter bare to find the function it wraps, so a nullish receiver answers the raw method
+      return this == null ? fn : defineOwn(this, key, fn.bind(this));
+    },
+    set(this: any, value: unknown) {
+      defineOwn(this, key, value);
+    },
+  });
 }
 
 export /*@__NO_SIDE_EFFECTS__*/ function $constructor<T extends ZodTrait, D = T["_zod"]["def"]>(
@@ -96,15 +111,19 @@ export /*@__NO_SIDE_EFFECTS__*/ function $constructor<T extends ZodTrait, D = T[
       const target = up ?? own;
       if (!initialized.has(target)) {
         initialized.add(target);
-        installMembers(target, proto!);
+        // kept local to break the core.js <-> util.js import cycle without altering exports (#6724)
+        for (const key in proto) {
+          const desc = Object.getOwnPropertyDescriptor(proto, key)!;
+          if (desc.get) Object.defineProperty(target, key, { ...desc, enumerable: false });
+          else defineBound(target, key, desc.value);
+        }
       }
     }
 
     // support prototype modifications; for-in avoids the array allocation of Object.keys on the (usually empty) prototype
     const p = _.prototype;
     for (const k in p) {
-      if (!Object.prototype.hasOwnProperty.call(p, k)) continue;
-      if (!(k in inst)) {
+      if (Object.prototype.hasOwnProperty.call(p, k) && !(k in inst)) {
         (inst as any)[k] = p[k].bind(inst);
       }
     }
@@ -137,10 +156,7 @@ export /*@__NO_SIDE_EFFECTS__*/ function $constructor<T extends ZodTrait, D = T[
 
   Object.defineProperty(_, "init", { value: init });
   Object.defineProperty(_, Symbol.hasInstance, {
-    value: (inst: any) => {
-      if (Parent && inst instanceof Parent) return true;
-      return inst?._zod?.traits?.has(name);
-    },
+    value: (inst: any) => (Parent && inst instanceof Parent) || inst?._zod?.traits?.has(name),
   });
   Object.defineProperty(_, "name", { value: name });
   return _ as any;
