@@ -203,12 +203,73 @@ export interface $ZodType<
 export interface _$ZodType<T extends $ZodTypeInternals = $ZodTypeInternals>
   extends $ZodType<T["output"], T["input"], T> {}
 
+function runChecks(
+  inst: $ZodType,
+  checks: checks.$ZodCheck<never>[],
+  payload: ParsePayload,
+  ctx?: ParseContextInternal | undefined,
+  start = 0,
+  isAborted = util.aborted(payload)
+): util.MaybeAsync<ParsePayload> {
+  if (payload.memo) return payload;
+
+  for (let i = start; i < checks.length; i++) {
+    const ch = checks[i]!;
+    if (ch._zod.def.when) {
+      if (util.explicitlyAborted(payload) || !ch._zod.def.when(payload)) continue;
+    } else if (isAborted) {
+      continue;
+    }
+    const currLen = payload.issues.length;
+    const runCheck = (ch._zod as any)._run;
+    const _ = runCheck ? runCheck(payload, ctx) : ch._zod.check(payload as any);
+
+    if (_ instanceof Promise) {
+      if (ctx?.async === false) core.throwAsync(_);
+      // continue remaining checks after this promise settles so abort, when(), mutations, and issue order stay sequential
+      return _.then(() => {
+        if (payload.issues.length !== currLen) {
+          util.attachSchema(payload.issues, currLen, inst);
+          if (!isAborted) isAborted = util.aborted(payload, currLen);
+        }
+        return runChecks(inst, checks, payload, ctx, i + 1, isAborted);
+      });
+    }
+    if (payload.issues.length !== currLen) {
+      util.attachSchema(payload.issues, currLen, inst);
+      if (!isAborted) isAborted = util.aborted(payload, currLen);
+    }
+  }
+
+  return payload;
+}
+
+function handleCanaryResult(
+  inst: $ZodType,
+  checks: checks.$ZodCheck<never>[],
+  canary: ParsePayload,
+  payload: ParsePayload,
+  ctx: ParseContextInternal
+) {
+  // abort if the canary is aborted
+  if (util.aborted(canary)) return canary;
+
+  // run checks first, then
+  const checkResult = runChecks(inst, checks, payload, ctx);
+  if (checkResult instanceof Promise) {
+    return checkResult.then((checkResult) =>
+      util.aborted(checkResult) ? checkResult : inst._zod.parse(checkResult, ctx)
+    );
+  }
+  return util.aborted(checkResult) ? checkResult : inst._zod.parse(checkResult, ctx);
+}
+
 export const $ZodType: core.$constructor<$ZodType> = /*@__PURE__*/ core.$constructor<$ZodType>(
   "$ZodType",
   (inst, def) => {
     const zod = inst._zod;
     zod.def = def;
-    zod.bag ||= {};
+    if (!("bag" in zod)) (zod as { bag: Record<string, unknown> }).bag = {};
 
     const defChecks = def.checks;
     // if inst is itself a checks.$ZodCheck, run it as a check
@@ -225,85 +286,24 @@ export const $ZodType: core.$constructor<$ZodType> = /*@__PURE__*/ core.$constru
         }
       }
 
-      const runChecks = (
-        payload: ParsePayload,
-        ctx?: ParseContextInternal | undefined,
-        start = 0,
-        isAborted = util.aborted(payload)
-      ): util.MaybeAsync<ParsePayload> => {
-        if (payload.memo) return payload;
-
-        for (let i = start; i < checks.length; i++) {
-          const ch = checks[i]!;
-          if (ch._zod.def.when) {
-            if (util.explicitlyAborted(payload) || !ch._zod.def.when(payload)) continue;
-          } else if (isAborted) {
-            continue;
-          }
-          const currLen = payload.issues.length;
-          const runCheck = (ch._zod as any)._run;
-          const _ = runCheck ? runCheck(payload, ctx) : ch._zod.check(payload as any);
-
-          if (_ instanceof Promise) {
-            if (ctx?.async === false) core.throwAsync(_);
-            // continue remaining checks after this promise settles so abort, when(), mutations, and issue order stay sequential
-            return _.then(() => {
-              if (payload.issues.length !== currLen) {
-                util.attachSchema(payload.issues, currLen, inst);
-                if (!isAborted) isAborted = util.aborted(payload, currLen);
-              }
-              return runChecks(payload, ctx, i + 1, isAborted);
-            });
-          }
-          if (payload.issues.length !== currLen) {
-            util.attachSchema(payload.issues, currLen, inst);
-            if (!isAborted) isAborted = util.aborted(payload, currLen);
-          }
-        }
-
-        return payload;
-      };
-
-      const handleCanaryResult = (canary: ParsePayload, payload: ParsePayload, ctx: ParseContextInternal) => {
-        // abort if the canary is aborted
-        if (util.aborted(canary)) return canary;
-
-        // run checks first, then
-        const checkResult = runChecks(payload, ctx);
-        if (checkResult instanceof Promise) {
-          return checkResult.then((checkResult) =>
-            util.aborted(checkResult) ? checkResult : inst._zod.parse(checkResult, ctx)
-          );
-        }
-        return util.aborted(checkResult) ? checkResult : inst._zod.parse(checkResult, ctx);
-      };
-
       zod.run = (payload, ctx) => {
-        if (ctx.skipChecks) {
-          return inst._zod.parse(payload, ctx);
-        }
+        if (ctx.skipChecks) return inst._zod.parse(payload, ctx);
         if (ctx.direction === "backward") {
           // run canary initial pass (no checks)
           const canary = inst._zod.parse({ value: payload.value, issues: [] }, { ...ctx, skipChecks: true });
-
           if (canary instanceof Promise) {
             if (ctx.async === false) core.throwAsync(canary);
-            return canary.then((canary) => {
-              return handleCanaryResult(canary, payload, ctx);
-            });
+            return canary.then((canary) => handleCanaryResult(inst, checks, canary, payload, ctx));
           }
-
-          return handleCanaryResult(canary, payload, ctx);
+          return handleCanaryResult(inst, checks, canary, payload, ctx);
         }
-
         // forward
         const result = inst._zod.parse(payload, ctx);
         if (result instanceof Promise) {
           if (ctx.async === false) core.throwAsync(result);
-          return result.then((result) => runChecks(result, ctx));
+          return result.then((result) => runChecks(inst, checks, result, ctx));
         }
-
-        return runChecks(result, ctx);
+        return runChecks(inst, checks, result, ctx);
       };
     }
   },

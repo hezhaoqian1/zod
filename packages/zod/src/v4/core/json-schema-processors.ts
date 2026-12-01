@@ -143,7 +143,9 @@ export function aggregateChecks<N extends Bound = Bound>(
     bag = stub?._zod.bag;
   } else {
     for (const ch of list) contributors[ch._zod.def.check]?.(agg, ch._zod.def, ch);
-    bag = schema._zod.bag as Omit<CheckAggregate, "multipleOf"> & { multipleOf?: number };
+    bag = Object.prototype.hasOwnProperty.call(schema._zod, "bag")
+      ? (schema._zod.bag as Omit<CheckAggregate, "multipleOf"> & { multipleOf?: number })
+      : undefined;
   }
 
   // reconcile with the bag so third-party onattach contributions still land; first-party residue is never tighter than the fold, so merging it back is idempotent for one and additive for the other

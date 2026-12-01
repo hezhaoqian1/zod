@@ -386,3 +386,50 @@ test("remaining classic builders and wrappers keep stateless members on prototyp
   (cat as any).removeCatch = () => "custom";
   expect((cat as any).removeCatch()).toBe("custom");
 });
+
+test("_zod.bag materializes lazily and ignores Object.prototype pollution", () => {
+  const hasOwn = (obj: object, key: string) => Object.prototype.hasOwnProperty.call(obj, key);
+  const s1 = z.string();
+  const s2 = z.string();
+  const ms = zm.string();
+  const checked = z.string().min(1);
+
+  expect(hasOwn(s1._zod, "bag")).toBe(false);
+  expect(hasOwn(ms._zod, "bag")).toBe(false);
+  expect(hasOwn(checked._zod, "bag")).toBe(false);
+
+  // toJSONSchema does not materialize empty bag
+  expect(z.toJSONSchema(checked)).toMatchObject({ type: "string", minLength: 1 });
+  expect(hasOwn(checked._zod, "bag")).toBe(false);
+
+  // prototype and bare getter reads return undefined without polluting the prototype
+  const zodProto = Object.getPrototypeOf(s1._zod);
+  const baseProto = Object.getPrototypeOf(zodProto);
+  expect(zodProto.bag).toBeUndefined();
+  expect(Object.getOwnPropertyDescriptor(baseProto, "bag")!.get!.call(undefined)).toBeUndefined();
+
+  // first read materializes distinct own enumerable bags, assignment and delete work
+  expect(s1._zod.bag).toEqual({});
+  expect(s2._zod.bag).toEqual({});
+  expect(s1._zod.bag).not.toBe(s2._zod.bag);
+  expect(hasOwn(s1._zod, "bag")).toBe(true);
+  expect(Object.getOwnPropertyDescriptor(s1._zod, "bag")).toMatchObject({
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+  s1._zod.bag = { custom: 1 };
+  expect(s1._zod.bag.custom).toBe(1);
+  delete (s1._zod as any).bag;
+  expect(s1._zod.bag).toEqual({});
+
+  // Object.prototype.bag pollution does not leak into schemas or toJSONSchema
+  (Object.prototype as any).bag = { minimum: 999 };
+  try {
+    const clean = z.string().min(1);
+    expect(clean._zod.bag).toEqual({});
+    expect(z.toJSONSchema(clean)).toMatchObject({ type: "string", minLength: 1 });
+  } finally {
+    delete (Object.prototype as any).bag;
+  }
+});

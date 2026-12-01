@@ -1,7 +1,7 @@
 import type * as errors from "./errors.js";
 import type * as schemas from "./schemas.js";
 import type { Class, ProtoOf } from "./util.js";
-import { members as installMembers } from "./util.js";
+import { members as installMembers, own } from "./util.js";
 import { version } from "./versions.js";
 //////////////////////////////   CONSTRUCTORS   ///////////////////////////////////////
 
@@ -47,6 +47,17 @@ function newError(Definition: new () => any): any {
   return new Definition();
 }
 
+// shared base prototype for `_zod` internals so `bag` materializes only when read or written
+const baseZodProto = {
+  version,
+  get bag(): Record<string, unknown> {
+    return (this as any)?.def ? own(this, "bag", {}) : (undefined as any);
+  },
+  set bag(v: Record<string, unknown>) {
+    own(this, "bag", v);
+  },
+};
+
 export /*@__NO_SIDE_EFFECTS__*/ function $constructor<T extends ZodTrait, D = T["_zod"]["def"]>(
   name: string,
   initializer: (inst: T, def: D) => void,
@@ -54,8 +65,8 @@ export /*@__NO_SIDE_EFFECTS__*/ function $constructor<T extends ZodTrait, D = T[
   proto?: ProtoOf<T>,
   params?: $constructorParams
 ): $constructor<T, D> {
-  // prototype for this constructor's `_zod` internals: version and lazy fields live here once per constructor
-  const zodProto: any = { version };
+  // prototype for this constructor's `_zod` internals: inherits version and lazy bag, holds per-constructor lazy fields
+  const zodProto: any = Object.create(baseZodProto);
 
   // Assigning the fields in the constructor body is what gives instances in-object slots; building the object literally and reparenting it costs a second allocation and a generic property copy.
   function Internals(this: any, def: D) {
