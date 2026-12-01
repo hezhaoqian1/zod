@@ -273,3 +273,70 @@ test("mergeDefs preserves descriptors, symbols, __proto__, and overrides without
   expect(boom).toBe(0);
   expect(over.x).toBe(2);
 });
+
+test("detached methods on enum, date, map, set, file, and wrappers work without `this` binding", () => {
+  const en = z.enum(["a", "b", "c"]);
+  const { extract, exclude } = en;
+  expect(extract(["a"]).options).toEqual(["a"]);
+  expect(exclude(["c"]).options).toEqual(["a", "b"]);
+
+  const d0 = new Date("2020-01-01");
+  const d1 = new Date("2025-01-01");
+  const dateSchema = z.date();
+  const { min: dateMin, max: dateMax } = dateSchema;
+  expect(dateMin(d0).safeParse(d1).success).toBe(true);
+  expect(dateMax(d0).safeParse(d1).success).toBe(false);
+  const chainedDate = z.date().min(d0).max(d1);
+  expect(Object.prototype.hasOwnProperty.call(chainedDate._zod.parent!, "check")).toBe(false);
+
+  const { min: setMin, nonempty: setNonempty, max: setMax, size: setSize } = z.set(z.string());
+  expect(setMin(1).safeParse(new Set()).success).toBe(false);
+  expect(setNonempty().safeParse(new Set(["a"])).success).toBe(true);
+  expect(setMax(1).safeParse(new Set(["a", "b"])).success).toBe(false);
+  expect(setSize(1).safeParse(new Set(["a"])).success).toBe(true);
+  const chainedSet = z.set(z.string()).min(1).max(3);
+  expect(Object.prototype.hasOwnProperty.call(chainedSet._zod.parent!, "check")).toBe(false);
+
+  const { min: mapMin, nonempty: mapNonempty, max: mapMax, size: mapSize } = z.map(z.string(), z.number());
+  expect(mapMin(1).safeParse(new Map()).success).toBe(false);
+  expect(mapNonempty().safeParse(new Map([["a", 1]])).success).toBe(true);
+  expect(
+    mapMax(1).safeParse(
+      new Map([
+        ["a", 1],
+        ["b", 2],
+      ])
+    ).success
+  ).toBe(false);
+  expect(mapSize(1).safeParse(new Map([["a", 1]])).success).toBe(true);
+
+  const { min: fileMin, max: fileMax, mime: fileMime } = z.file();
+  expect(fileMin(1).def.checks?.length).toBe(1);
+  expect(fileMax(10).def.checks?.length).toBe(1);
+  expect(fileMime("text/plain").def.checks?.length).toBe(1);
+  const chainedFile = z.file().min(1).max(10);
+  expect(Object.prototype.hasOwnProperty.call(chainedFile._zod.parent!, "check")).toBe(false);
+
+  const inner = z.string();
+  const wrappers = [
+    inner.optional(),
+    inner.exactOptional(),
+    inner.nullable(),
+    inner.default("x"),
+    inner.prefault("x"),
+    inner.optional().nonoptional(),
+    z.success(inner),
+    inner.catch("x"),
+    inner.readonly(),
+    z.lazy(() => inner),
+    z.promise(inner),
+  ];
+  for (const w of wrappers) {
+    const { unwrap } = w;
+    expect(unwrap()).toBeInstanceOf(z.ZodType);
+  }
+  const { removeDefault } = inner.default("x");
+  expect(removeDefault()).toBe(inner);
+  const { removeCatch } = inner.catch("x");
+  expect(removeCatch()).toBe(inner);
+});

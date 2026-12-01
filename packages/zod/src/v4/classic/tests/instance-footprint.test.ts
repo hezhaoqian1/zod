@@ -317,3 +317,71 @@ test("a self-referential shape getter breaks the cycle instead of recursing", ()
   });
   expect(Object.keys(Mini.shape)).toEqual(["a", "b"]);
 });
+
+test("remaining classic builders and wrappers keep stateless members on prototypes", () => {
+  const own = (obj: object, key: string) => Object.prototype.hasOwnProperty.call(obj, key);
+  const cases: Array<[object, string[]]> = [
+    [z.date(), ["min", "max"]],
+    [z.map(z.string(), z.string()), ["min", "nonempty", "max", "size"]],
+    [z.set(z.string()), ["min", "nonempty", "max", "size"]],
+    [z.file(), ["min", "max", "mime"]],
+    [z.enum(["a", "b"]), ["options", "extract", "exclude"]],
+    [z.literal("a"), ["values", "value"]],
+    [z.string().optional(), ["unwrap"]],
+    [z.string().exactOptional(), ["unwrap"]],
+    [z.string().nullable(), ["unwrap"]],
+    [z.string().default("x"), ["unwrap", "removeDefault"]],
+    [z.string().prefault("x"), ["unwrap"]],
+    [z.string().optional().nonoptional(), ["unwrap"]],
+    [z.success(z.string()), ["unwrap"]],
+    [z.string().catch("x"), ["unwrap", "removeCatch"]],
+    [z.string().readonly(), ["unwrap"]],
+    [z.lazy(() => z.string()), ["unwrap"]],
+    [z.promise(z.string()), ["unwrap"]],
+  ];
+  for (const [schema, keys] of cases) {
+    for (const k of keys) expect(own(schema, k)).toBe(false);
+  }
+
+  // ZodLiteral.value stays read-only, non-enumerable, and safe on bare getter calls
+  const lit = z.literal("a");
+  const litProto = Object.getPrototypeOf(lit);
+  const valDesc = Object.getOwnPropertyDescriptor(litProto, "value")!;
+  expect(valDesc.enumerable).toBe(false);
+  expect(valDesc.get!.call(undefined)).toBeUndefined();
+  expect(() => {
+    (lit as any).value = "b";
+  }).toThrow(TypeError);
+  expect(lit.value).toBe("a");
+  expect(() => z.literal(["a", "b"]).value).toThrow();
+
+  // derived values/options accept assignment and recompute after delete
+  const lit2: any = z.literal("a");
+  lit2.values = new Set(["z"]);
+  expect([...lit2.values]).toEqual(["z"]);
+  delete lit2.values;
+  expect([...lit2.values]).toEqual(["a"]);
+
+  const en: any = z.enum(["a", "b"]);
+  en.options = ["z"];
+  expect(en.options).toEqual(["z"]);
+  delete en.options;
+  expect(en.options).toEqual(["a", "b"]);
+
+  // removeDefault / removeCatch preserve alias identity, bare getter safety, and assignment
+  const def = z.string().default("x");
+  expect(
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(def), "removeDefault")!.get!.call(undefined)
+  ).toBeUndefined();
+  expect(def.removeDefault).toBe(def.unwrap);
+  (def as any).removeDefault = () => "custom";
+  expect((def as any).removeDefault()).toBe("custom");
+
+  const cat = z.string().catch("x");
+  expect(
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(cat), "removeCatch")!.get!.call(undefined)
+  ).toBeUndefined();
+  expect(cat.removeCatch).toBe(cat.unwrap);
+  (cat as any).removeCatch = () => "custom";
+  expect((cat as any).removeCatch()).toBe("custom");
+});

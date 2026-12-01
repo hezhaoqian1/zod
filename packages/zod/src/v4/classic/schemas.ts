@@ -1535,9 +1535,6 @@ export const ZodDate: core.$constructor<ZodDate> = /*@__PURE__*/ core.$construct
     core.$ZodDate.init(inst, def);
     ZodType.init(inst, def);
     _setJSONSchemaProcessor(inst, processors.dateProcessor);
-
-    inst.min = (value, params) => inst.check(checks.gte(value, params));
-    inst.max = (value, params) => inst.check(checks.lte(value, params));
   },
   /*@__PURE__*/ util.derived<ZodDate>(
     {
@@ -1550,7 +1547,14 @@ export const ZodDate: core.$constructor<ZodDate> = /*@__PURE__*/ core.$construct
         return maximum ? new Date(maximum) : null;
       },
     },
-    {}
+    {
+      min(value, params) {
+        return _addCheck(this, checks.gte(value, params));
+      },
+      max(value, params) {
+        return _addCheck(this, checks.lte(value, params));
+      },
+    }
   )
 );
 
@@ -2077,18 +2081,33 @@ export interface ZodMap<Key extends core.SomeType = core.$ZodType, Value extends
   max(maxSize: number, params?: string | core.$ZodCheckMaxSizeParams): this;
   size(size: number, params?: string | core.$ZodCheckSizeEqualsParams): this;
 }
-export const ZodMap: core.$constructor<ZodMap> = /*@__PURE__*/ core.$constructor("ZodMap", (inst, def) => {
-  _ensureDefaultMemoizer();
-  core.$ZodMap.init(inst, def);
-  ZodType.init(inst, def);
-  _setJSONSchemaProcessor(inst, processors.mapProcessor);
-  inst.keyType = def.keyType;
-  inst.valueType = def.valueType;
-  inst.min = (...args) => inst.check(core._minSize(...args));
-  inst.nonempty = (params) => inst.check(core._minSize(1, params));
-  inst.max = (...args) => inst.check(core._maxSize(...args));
-  inst.size = (...args) => inst.check(core._size(...args));
-});
+const _sizeProto = {
+  min(this: any, minSize: number, params?: string | core.$ZodCheckMinSizeParams) {
+    return _addCheck(this, core._minSize(minSize, params));
+  },
+  nonempty(this: any, params?: string | core.$ZodCheckMinSizeParams) {
+    return _addCheck(this, core._minSize(1, params));
+  },
+  max(this: any, maxSize: number, params?: string | core.$ZodCheckMaxSizeParams) {
+    return _addCheck(this, core._maxSize(maxSize, params));
+  },
+  size(this: any, size: number, params?: string | core.$ZodCheckSizeEqualsParams) {
+    return _addCheck(this, core._size(size, params));
+  },
+};
+
+export const ZodMap: core.$constructor<ZodMap> = /*@__PURE__*/ core.$constructor<ZodMap>(
+  "ZodMap",
+  (inst, def) => {
+    _ensureDefaultMemoizer();
+    core.$ZodMap.init(inst, def);
+    ZodType.init(inst, def);
+    _setJSONSchemaProcessor(inst, processors.mapProcessor);
+    inst.keyType = def.keyType;
+    inst.valueType = def.valueType;
+  },
+  _sizeProto
+);
 
 export function map<Key extends core.SomeType, Value extends core.SomeType>(
   keyType: Key,
@@ -2113,17 +2132,16 @@ export interface ZodSet<T extends core.SomeType = core.$ZodType>
   max(maxSize: number, params?: string | core.$ZodCheckMaxSizeParams): this;
   size(size: number, params?: string | core.$ZodCheckSizeEqualsParams): this;
 }
-export const ZodSet: core.$constructor<ZodSet> = /*@__PURE__*/ core.$constructor("ZodSet", (inst, def) => {
-  _ensureDefaultMemoizer();
-  core.$ZodSet.init(inst, def);
-  ZodType.init(inst, def);
-  _setJSONSchemaProcessor(inst, processors.setProcessor);
-
-  inst.min = (...args) => inst.check(core._minSize(...args));
-  inst.nonempty = (params) => inst.check(core._minSize(1, params));
-  inst.max = (...args) => inst.check(core._maxSize(...args));
-  inst.size = (...args) => inst.check(core._size(...args));
-});
+export const ZodSet: core.$constructor<ZodSet> = /*@__PURE__*/ core.$constructor<ZodSet>(
+  "ZodSet",
+  (inst, def) => {
+    _ensureDefaultMemoizer();
+    core.$ZodSet.init(inst, def);
+    ZodType.init(inst, def);
+    _setJSONSchemaProcessor(inst, processors.setProcessor);
+  },
+  _sizeProto
+);
 
 export function set<Value extends core.SomeType>(
   valueType: Value,
@@ -2161,48 +2179,57 @@ function assertEnumKey(entries: util.EnumLike, key: unknown): asserts key is str
   }
 }
 
-export const ZodEnum: core.$constructor<ZodEnum> = /*@__PURE__*/ core.$constructor("ZodEnum", (inst, def) => {
-  core.$ZodEnum.init(inst, def);
-  ZodType.init(inst, def);
-  _setJSONSchemaProcessor(inst, processors.enumProcessor);
+export const ZodEnum: core.$constructor<ZodEnum> = /*@__PURE__*/ core.$constructor<ZodEnum>(
+  "ZodEnum",
+  (inst, def) => {
+    core.$ZodEnum.init(inst, def);
+    ZodType.init(inst, def);
+    _setJSONSchemaProcessor(inst, processors.enumProcessor);
 
-  inst.enum = def.entries;
-  // derive options from entries rather than _zod.values so aliases and -0 survive while numeric reverse mappings stay out
-  inst.options = util.getEnumValues(def.entries);
-
-  inst.extract = (values, params) => {
-    const newEntries: Record<string, any> = {};
-    for (const value of values) {
-      assertEnumKey(def.entries, value);
-      util.own(newEntries, value, def.entries[value]);
+    inst.enum = def.entries;
+  },
+  /*@__PURE__*/ util.derived<ZodEnum>(
+    {
+      // derive options from entries rather than _zod.values so aliases and -0 survive while numeric reverse mappings stay out
+      options: (inst) => util.getEnumValues(inst._zod.def.entries),
+    },
+    {
+      extract(values, params) {
+        const def = this._zod.def;
+        const newEntries: Record<string, any> = {};
+        for (const value of values) {
+          assertEnumKey(def.entries, value);
+          util.own(newEntries, value, def.entries[value]);
+        }
+        return new ZodEnum({
+          ...def,
+          checks: [],
+          ...util.normalizeParams(params),
+          entries: newEntries,
+        }) as any;
+      },
+      exclude(values, params) {
+        const def = this._zod.def;
+        const newEntries: Record<string, any> = { ...def.entries };
+        for (const value of values) {
+          assertEnumKey(def.entries, value);
+          const v = newEntries[value];
+          delete newEntries[value];
+          // strip matching TS numeric enum reverse-mapping entry so excluded names do not leak as valid values
+          if (typeof v === "number" && !Number.isNaN(v) && newEntries[v] === value) {
+            delete newEntries[v];
+          }
+        }
+        return new ZodEnum({
+          ...def,
+          checks: [],
+          ...util.normalizeParams(params),
+          entries: newEntries,
+        }) as any;
+      },
     }
-    return new ZodEnum({
-      ...def,
-      checks: [],
-      ...util.normalizeParams(params),
-      entries: newEntries,
-    }) as any;
-  };
-
-  inst.exclude = (values, params) => {
-    const newEntries: Record<string, any> = { ...def.entries };
-    for (const value of values) {
-      assertEnumKey(def.entries, value);
-      const v = newEntries[value];
-      delete newEntries[value];
-      // strip matching TS numeric enum reverse-mapping entry so excluded names do not leak as valid values
-      if (typeof v === "number" && !Number.isNaN(v) && newEntries[v] === value) {
-        delete newEntries[v];
-      }
-    }
-    return new ZodEnum({
-      ...def,
-      checks: [],
-      ...util.normalizeParams(params),
-      entries: newEntries,
-    }) as any;
-  };
-});
+  )
+);
 
 function _enum<const T extends readonly string[]>(
   values: T,
@@ -2244,20 +2271,29 @@ export interface ZodLiteral<T extends util.Literal = util.Literal>
   /** @legacy Use `.values` instead. Accessing this property will throw an error if the literal accepts multiple values. */
   value: T;
 }
-export const ZodLiteral: core.$constructor<ZodLiteral> = /*@__PURE__*/ core.$constructor("ZodLiteral", (inst, def) => {
-  core.$ZodLiteral.init(inst, def);
-  ZodType.init(inst, def);
-  _setJSONSchemaProcessor(inst, processors.literalProcessor);
-  inst.values = new Set(def.values);
-  Object.defineProperty(inst, "value", {
-    get() {
-      if (def.values.length > 1) {
-        throw new Error("This schema contains multiple valid literal values. Use `.values` instead.");
-      }
-      return def.values[0];
+export const ZodLiteral: core.$constructor<ZodLiteral> = /*@__PURE__*/ core.$constructor<ZodLiteral>(
+  "ZodLiteral",
+  (inst, def) => {
+    core.$ZodLiteral.init(inst, def);
+    ZodType.init(inst, def);
+    _setJSONSchemaProcessor(inst, processors.literalProcessor);
+  },
+  /*@__PURE__*/ util.derived<ZodLiteral>(
+    {
+      values: (inst) => new Set(inst._zod.def.values),
     },
-  });
-});
+    {
+      get value() {
+        const vals = this?._zod.def.values;
+        if (!vals) return undefined as any;
+        if (vals.length > 1) {
+          throw new Error("This schema contains multiple valid literal values. Use `.values` instead.");
+        }
+        return vals[0];
+      },
+    }
+  )
+);
 
 export function literal<const T extends ReadonlyArray<util.Literal>>(
   value: T,
@@ -2282,15 +2318,25 @@ export interface ZodFile extends ZodType<any, any, core.$ZodFileInternals>, core
   max(size: number, params?: string | core.$ZodCheckMaxSizeParams): this;
   mime(types: util.MimeTypes | Array<util.MimeTypes>, params?: string | core.$ZodCheckMimeTypeParams): this;
 }
-export const ZodFile: core.$constructor<ZodFile> = /*@__PURE__*/ core.$constructor("ZodFile", (inst, def) => {
-  core.$ZodFile.init(inst, def);
-  ZodType.init(inst, def);
-  _setJSONSchemaProcessor(inst, processors.fileProcessor);
-
-  inst.min = (size, params) => inst.check(core._minSize(size, params));
-  inst.max = (size, params) => inst.check(core._maxSize(size, params));
-  inst.mime = (types, params) => inst.check(core._mime(Array.isArray(types) ? types : [types], params));
-});
+export const ZodFile: core.$constructor<ZodFile> = /*@__PURE__*/ core.$constructor<ZodFile>(
+  "ZodFile",
+  (inst, def) => {
+    core.$ZodFile.init(inst, def);
+    ZodType.init(inst, def);
+    _setJSONSchemaProcessor(inst, processors.fileProcessor);
+  },
+  {
+    min(size, params) {
+      return _addCheck(this, core._minSize(size, params));
+    },
+    max(size, params) {
+      return _addCheck(this, core._maxSize(size, params));
+    },
+    mime(types, params) {
+      return _addCheck(this, core._mime(Array.isArray(types) ? types : [types], params));
+    },
+  }
+);
 
 export function file(params?: string | core.$ZodFileParams): ZodFile {
   return core._file(ZodFile, params) as any;
@@ -2364,15 +2410,20 @@ export interface ZodOptional<out T extends core.SomeType = core.$ZodType>
   "~standard": ZodStandardSchemaWithJSON<this>;
   unwrap(): T;
 }
-export const ZodOptional: core.$constructor<ZodOptional> = /*@__PURE__*/ core.$constructor(
+const _unwrapProto = {
+  unwrap(this: any) {
+    return this._zod.def.innerType;
+  },
+};
+
+export const ZodOptional: core.$constructor<ZodOptional> = /*@__PURE__*/ core.$constructor<ZodOptional>(
   "ZodOptional",
   (inst, def) => {
     core.$ZodOptional.init(inst, def);
     ZodType.init(inst, def);
     _setJSONSchemaProcessor(inst, processors.optionalProcessor);
-
-    inst.unwrap = () => inst._zod.def.innerType;
-  }
+  },
+  _unwrapProto
 );
 
 export function optional<T extends core.SomeType>(innerType: T): ZodOptional<T> {
@@ -2389,15 +2440,14 @@ export interface ZodExactOptional<out T extends core.SomeType = core.$ZodType>
   "~standard": ZodStandardSchemaWithJSON<this>;
   unwrap(): T;
 }
-export const ZodExactOptional: core.$constructor<ZodExactOptional> = /*@__PURE__*/ core.$constructor(
+export const ZodExactOptional: core.$constructor<ZodExactOptional> = /*@__PURE__*/ core.$constructor<ZodExactOptional>(
   "ZodExactOptional",
   (inst, def) => {
     core.$ZodExactOptional.init(inst, def);
     ZodType.init(inst, def);
     _setJSONSchemaProcessor(inst, processors.optionalProcessor);
-
-    inst.unwrap = () => inst._zod.def.innerType;
-  }
+  },
+  _unwrapProto
 );
 
 export function exactOptional<T extends core.SomeType>(innerType: T): ZodExactOptional<T> {
@@ -2414,15 +2464,14 @@ export interface ZodNullable<out T extends core.SomeType = core.$ZodType>
   "~standard": ZodStandardSchemaWithJSON<this>;
   unwrap(): T;
 }
-export const ZodNullable: core.$constructor<ZodNullable> = /*@__PURE__*/ core.$constructor(
+export const ZodNullable: core.$constructor<ZodNullable> = /*@__PURE__*/ core.$constructor<ZodNullable>(
   "ZodNullable",
   (inst, def) => {
     core.$ZodNullable.init(inst, def);
     ZodType.init(inst, def);
     _setJSONSchemaProcessor(inst, processors.nullableProcessor);
-
-    inst.unwrap = () => inst._zod.def.innerType;
-  }
+  },
+  _unwrapProto
 );
 
 export function nullable<T extends core.SomeType>(innerType: T): ZodNullable<T> {
@@ -2446,14 +2495,26 @@ export interface ZodDefault<out T extends core.SomeType = core.$ZodType>
   /** @deprecated Use `.unwrap()` instead. */
   removeDefault(): T;
 }
-export const ZodDefault: core.$constructor<ZodDefault> = /*@__PURE__*/ core.$constructor("ZodDefault", (inst, def) => {
-  core.$ZodDefault.init(inst, def);
-  ZodType.init(inst, def);
-  _setJSONSchemaProcessor(inst, processors.defaultProcessor);
-
-  inst.unwrap = () => inst._zod.def.innerType;
-  inst.removeDefault = inst.unwrap;
-});
+export const ZodDefault: core.$constructor<ZodDefault> = /*@__PURE__*/ core.$constructor<ZodDefault>(
+  "ZodDefault",
+  (inst, def) => {
+    core.$ZodDefault.init(inst, def);
+    ZodType.init(inst, def);
+    _setJSONSchemaProcessor(inst, processors.defaultProcessor);
+  },
+  {
+    unwrap() {
+      return this._zod.def.innerType;
+    },
+    // alias: same bound function object as `unwrap`, as before
+    get removeDefault(): ZodDefault["unwrap"] {
+      return this?.unwrap;
+    },
+    set removeDefault(value: ZodDefault["unwrap"]) {
+      util.own(this, "removeDefault", value);
+    },
+  }
+);
 
 export function _default<T extends core.SomeType>(
   innerType: T,
@@ -2475,14 +2536,14 @@ export interface ZodPrefault<out T extends core.SomeType = core.$ZodType>
   "~standard": ZodStandardSchemaWithJSON<this>;
   unwrap(): T;
 }
-export const ZodPrefault: core.$constructor<ZodPrefault> = /*@__PURE__*/ core.$constructor(
+export const ZodPrefault: core.$constructor<ZodPrefault> = /*@__PURE__*/ core.$constructor<ZodPrefault>(
   "ZodPrefault",
   (inst, def) => {
     core.$ZodPrefault.init(inst, def);
     ZodType.init(inst, def);
     _setJSONSchemaProcessor(inst, processors.prefaultProcessor);
-    inst.unwrap = () => inst._zod.def.innerType;
-  }
+  },
+  _unwrapProto
 );
 
 export function prefault<T extends core.SomeType>(
@@ -2505,15 +2566,14 @@ export interface ZodNonOptional<out T extends core.SomeType = core.$ZodType>
   "~standard": ZodStandardSchemaWithJSON<this>;
   unwrap(): T;
 }
-export const ZodNonOptional: core.$constructor<ZodNonOptional> = /*@__PURE__*/ core.$constructor(
+export const ZodNonOptional: core.$constructor<ZodNonOptional> = /*@__PURE__*/ core.$constructor<ZodNonOptional>(
   "ZodNonOptional",
   (inst, def) => {
     core.$ZodNonOptional.init(inst, def);
     ZodType.init(inst, def);
     _setJSONSchemaProcessor(inst, processors.nonoptionalProcessor);
-
-    inst.unwrap = () => inst._zod.def.innerType;
-  }
+  },
+  _unwrapProto
 );
 
 export function nonoptional<T extends core.SomeType>(
@@ -2534,13 +2594,15 @@ export interface ZodSuccess<T extends core.SomeType = core.$ZodType>
   "~standard": ZodStandardSchemaWithJSON<this>;
   unwrap(): T;
 }
-export const ZodSuccess: core.$constructor<ZodSuccess> = /*@__PURE__*/ core.$constructor("ZodSuccess", (inst, def) => {
-  core.$ZodSuccess.init(inst, def);
-  ZodType.init(inst, def);
-  _setJSONSchemaProcessor(inst, processors.successProcessor);
-
-  inst.unwrap = () => inst._zod.def.innerType;
-});
+export const ZodSuccess: core.$constructor<ZodSuccess> = /*@__PURE__*/ core.$constructor<ZodSuccess>(
+  "ZodSuccess",
+  (inst, def) => {
+    core.$ZodSuccess.init(inst, def);
+    ZodType.init(inst, def);
+    _setJSONSchemaProcessor(inst, processors.successProcessor);
+  },
+  _unwrapProto
+);
 
 export function success<T extends core.SomeType>(innerType: T): ZodSuccess<T> {
   return new ZodSuccess({
@@ -2558,14 +2620,26 @@ export interface ZodCatch<out T extends core.SomeType = core.$ZodType>
   /** @deprecated Use `.unwrap()` instead. */
   removeCatch(): T;
 }
-export const ZodCatch: core.$constructor<ZodCatch> = /*@__PURE__*/ core.$constructor("ZodCatch", (inst, def) => {
-  core.$ZodCatch.init(inst, def);
-  ZodType.init(inst, def);
-  _setJSONSchemaProcessor(inst, processors.catchProcessor);
-
-  inst.unwrap = () => inst._zod.def.innerType;
-  inst.removeCatch = inst.unwrap;
-});
+export const ZodCatch: core.$constructor<ZodCatch> = /*@__PURE__*/ core.$constructor<ZodCatch>(
+  "ZodCatch",
+  (inst, def) => {
+    core.$ZodCatch.init(inst, def);
+    ZodType.init(inst, def);
+    _setJSONSchemaProcessor(inst, processors.catchProcessor);
+  },
+  {
+    unwrap() {
+      return this._zod.def.innerType;
+    },
+    // alias: same bound function object as `unwrap`, as before
+    get removeCatch(): ZodCatch["unwrap"] {
+      return this?.unwrap;
+    },
+    set removeCatch(value: ZodCatch["unwrap"]) {
+      util.own(this, "removeCatch", value);
+    },
+  }
+);
 
 function _catch<T extends core.SomeType>(
   innerType: T,
@@ -2689,15 +2763,14 @@ export interface ZodReadonly<out T extends core.SomeType = core.$ZodType>
   "~standard": ZodStandardSchemaWithJSON<this>;
   unwrap(): T;
 }
-export const ZodReadonly: core.$constructor<ZodReadonly> = /*@__PURE__*/ core.$constructor(
+export const ZodReadonly: core.$constructor<ZodReadonly> = /*@__PURE__*/ core.$constructor<ZodReadonly>(
   "ZodReadonly",
   (inst, def) => {
     core.$ZodReadonly.init(inst, def);
     ZodType.init(inst, def);
     _setJSONSchemaProcessor(inst, processors.readonlyProcessor);
-
-    inst.unwrap = () => inst._zod.def.innerType;
-  }
+  },
+  _unwrapProto
 );
 
 export function readonly<T extends core.SomeType>(innerType: T): ZodReadonly<T> {
@@ -2740,13 +2813,19 @@ export interface ZodLazy<T extends core.SomeType = core.$ZodType>
   "~standard": ZodStandardSchemaWithJSON<this>;
   unwrap(): T;
 }
-export const ZodLazy: core.$constructor<ZodLazy> = /*@__PURE__*/ core.$constructor("ZodLazy", (inst, def) => {
-  core.$ZodLazy.init(inst, def);
-  ZodType.init(inst, def);
-  _setJSONSchemaProcessor(inst, processors.lazyProcessor);
-
-  inst.unwrap = () => inst._zod.def.getter();
-});
+export const ZodLazy: core.$constructor<ZodLazy> = /*@__PURE__*/ core.$constructor<ZodLazy>(
+  "ZodLazy",
+  (inst, def) => {
+    core.$ZodLazy.init(inst, def);
+    ZodType.init(inst, def);
+    _setJSONSchemaProcessor(inst, processors.lazyProcessor);
+  },
+  {
+    unwrap() {
+      return this._zod.def.getter();
+    },
+  }
+);
 
 export function lazy<T extends core.SomeType>(getter: () => T): ZodLazy<T> {
   return new ZodLazy({
@@ -2762,13 +2841,15 @@ export interface ZodPromise<T extends core.SomeType = core.$ZodType>
   "~standard": ZodStandardSchemaWithJSON<this>;
   unwrap(): T;
 }
-export const ZodPromise: core.$constructor<ZodPromise> = /*@__PURE__*/ core.$constructor("ZodPromise", (inst, def) => {
-  core.$ZodPromise.init(inst, def);
-  ZodType.init(inst, def);
-  _setJSONSchemaProcessor(inst, processors.promiseProcessor);
-
-  inst.unwrap = () => inst._zod.def.innerType;
-});
+export const ZodPromise: core.$constructor<ZodPromise> = /*@__PURE__*/ core.$constructor<ZodPromise>(
+  "ZodPromise",
+  (inst, def) => {
+    core.$ZodPromise.init(inst, def);
+    ZodType.init(inst, def);
+    _setJSONSchemaProcessor(inst, processors.promiseProcessor);
+  },
+  _unwrapProto
+);
 
 export function promise<T extends core.SomeType>(innerType: T): ZodPromise<T> {
   return new ZodPromise({
