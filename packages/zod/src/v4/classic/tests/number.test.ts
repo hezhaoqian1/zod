@@ -49,6 +49,44 @@ test("z.number() basic validation", () => {
 test("NaN validation", () => {
   const schema = z.number();
   expect(() => schema.parse(Number.NaN)).toThrow();
+  const res = schema.safeParse(Number.NaN);
+  expect(res.success).toBe(false);
+  if (!res.success) {
+    expect(res.error.issues[0]).toMatchObject({
+      expected: "number",
+      code: "invalid_type",
+      received: "NaN",
+    });
+  }
+});
+
+test("z.number() rejects non-number and boxed Number edge cases without received override (#6604)", () => {
+  const schema = z.number();
+  const compiled = z.compile(schema);
+  for (const valid of [0, -0, 1, -42.5, Number.MAX_VALUE, Number.MIN_VALUE]) {
+    expect(schema.safeParse(valid).success).toBe(true);
+    expect(compiled.safeParse(valid).success).toBe(true);
+  }
+  for (const invalid of ["42", null, undefined, true, 42n, Symbol("x"), {}, new Number(42)]) {
+    const r = schema.safeParse(invalid);
+    expect(r.success).toBe(false);
+    if (!r.success) {
+      expect("received" in r.error.issues[0]!).toBe(false);
+    }
+    expect(compiled.safeParse(invalid).success).toBe(false);
+  }
+  for (const [val, expectedReceived] of [
+    [Number.NaN, "NaN"],
+    [Number.POSITIVE_INFINITY, "Infinity"],
+    [Number.NEGATIVE_INFINITY, "-Infinity"],
+  ] as const) {
+    const r = schema.safeParse(val);
+    expect(r.success).toBe(false);
+    if (!r.success) {
+      expect(r.error.issues[0]).toMatchObject({ code: "invalid_type", expected: "number", received: expectedReceived });
+    }
+    expect(compiled.safeParse(val).success).toBe(false);
+  }
 });
 
 test("Infinity validation", () => {
