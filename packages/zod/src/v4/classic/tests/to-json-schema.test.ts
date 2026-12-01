@@ -5708,4 +5708,40 @@ test("toJSONSchema flattens bare nested anyOf unions while preserving metadata, 
   }
   expect(anyOut).toEqual({ $schema: "https://json-schema.org/draft/2020-12/schema" });
   expect(unionOut).toEqual([{}, { type: "string" }]);
+
+  // distributed intersection unions and openapi-3.0 tuple items also flatten bare nested anyOf
+  const A = z.object({ a: z.string() });
+  const B = z.object({ b: z.number() });
+  const C = z.object({ c: z.boolean() });
+  const distNullable = z.toJSONSchema(z.intersection(A, z.union([B, C])).nullable());
+  expect(distNullable.anyOf).toHaveLength(3);
+  expect(distNullable.anyOf![2]).toEqual({ type: "null" });
+
+  const distUnion = z.toJSONSchema(z.union([z.intersection(A, z.union([B, C])), Team]));
+  expect(distUnion.anyOf).toHaveLength(3);
+
+  const oaTuple = z.toJSONSchema(z.tuple([z.union([Person, Company]), Team]), { target: "openapi-3.0" });
+  expect((oaTuple.items as any).anyOf).toHaveLength(3);
+
+  // cyclic override anyOf does not stack-overflow in flattenAnyOf or compactTypeUnion
+  const cycUnion = z.union([z.string(), z.number()]);
+  expect(() =>
+    z.toJSONSchema(cycUnion, {
+      override({ zodSchema, jsonSchema }) {
+        if (zodSchema === cycUnion) jsonSchema.anyOf = [jsonSchema];
+      },
+    })
+  ).toThrow("Error converting schema to JSON.");
+
+  const cyc2 = z.union([z.string(), z.number()]);
+  expect(() =>
+    z.toJSONSchema(cyc2, {
+      override({ zodSchema, jsonSchema }) {
+        if (zodSchema === cyc2) {
+          const other: Record<string, unknown> = { anyOf: [jsonSchema] };
+          jsonSchema.anyOf = [other];
+        }
+      },
+    })
+  ).toThrow("Error converting schema to JSON.");
 });

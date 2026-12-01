@@ -490,7 +490,8 @@ function flattenAnyOf(schema: JSONSchema.BaseSchema, visiting?: Set<JSONSchema.B
         const keys = Object.keys(inner);
         if (keys.length === 1 && keys[0] === "anyOf") {
           if (!flat) flat = options.slice(0, i);
-          flat.push(...inner.anyOf!);
+          const nested = inner.anyOf!;
+          for (let j = 0; j < nested.length; j++) flat.push(nested[j]!);
           continue;
         }
       }
@@ -500,16 +501,40 @@ function flattenAnyOf(schema: JSONSchema.BaseSchema, visiting?: Set<JSONSchema.B
   if (flat) schema.anyOf = flat;
 }
 
+function flattenAllAnyOf(ctx: ToJSONSchemaContext): void {
+  const isOA30 = ctx.target === "openapi-3.0";
+  for (const seen of ctx.seen.values()) {
+    const target = seen.def ?? seen.schema;
+    flattenAnyOf(target);
+    if (
+      isOA30 &&
+      hasOwn(target, "items") &&
+      target.items &&
+      typeof target.items === "object" &&
+      !Array.isArray(target.items)
+    ) {
+      flattenAnyOf(target.items as JSONSchema.BaseSchema);
+    }
+  }
+}
+
 /** Rewrites `anyOf: [{type: "a"}, {type: "b"}]` to `type: ["a", "b"]`, which every JSON Schema draft treats as equivalent and most consumers render far better for the nullable case. Only branches that are a bare type assertion qualify — anything carrying a constraint, `$ref`, `const` or metadata is left alone. Runs after `flattenRef`, so a branch an override decorated or `$defs` extraction turned into a `$ref` is no longer bare and correctly stays in `anyOf`. `oneOf` is excluded: `integer` and `number` overlap, so "exactly one" and "at least one" are not the same there. OpenAPI 3.0 is excluded: its `type` must be a single string. */
-function compactTypeUnion(schema: JSONSchema.BaseSchema): void {
+function compactTypeUnion(schema: JSONSchema.BaseSchema, visiting?: Set<JSONSchema.BaseSchema>): void {
   const options = hasOwn(schema, "anyOf") ? schema.anyOf : undefined;
   if (!Array.isArray(options) || options.length === 0 || (hasOwn(schema, "type") && schema.type !== undefined)) return;
 
+  let seen = visiting;
   const types: JSONSchema.SchemaType[] = [];
   for (const option of options) {
     if (!option || typeof option !== "object") return;
     // A branch that is itself a compactible union folds into this one — nested `anyOf` and a flat `type` array say the same thing. Compacting it first also makes the result independent of the order this pass walks the seen map in.
-    compactTypeUnion(option as JSONSchema.BaseSchema);
+    if (hasOwn(option, "anyOf")) {
+      if (!seen) seen = new Set([schema]);
+      if (seen.has(option as JSONSchema.BaseSchema)) return;
+      seen.add(option as JSONSchema.BaseSchema);
+      compactTypeUnion(option as JSONSchema.BaseSchema, seen);
+      seen.delete(option as JSONSchema.BaseSchema);
+    }
     const keys = Object.keys(option);
     if (keys.length !== 1 || keys[0] !== "type") return;
     const type = (option as JSONSchema.BaseSchema).type;
@@ -996,13 +1021,11 @@ export function finalize<T extends schemas.$ZodType>(
       flattenRef(entry[0]);
     }
 
-    for (const entry of ctx.seen.entries()) {
-      flattenAnyOf(entry[1].def ?? entry[1].schema);
-    }
+    flattenAllAnyOf(ctx);
 
     if (ctx.target !== "openapi-3.0") {
-      for (const entry of ctx.seen.entries()) {
-        compactTypeUnion(entry[1].def ?? entry[1].schema);
+      for (const seen of ctx.seen.values()) {
+        compactTypeUnion(seen.def ?? seen.schema);
       }
     }
 
@@ -1021,13 +1044,19 @@ export function finalize<T extends schemas.$ZodType>(
         }
       }
       const declined: DeclinedEntry[] = [];
+      let folded = false;
       for (const allOf of ctx.intersections) {
         const targets = carriers.get(allOf);
         if (!targets) continue;
-        const openTargets = targets.filter((json) => !foldIntersection(json, declined));
+        const openTargets: JSONSchema.BaseSchema[] = [];
+        for (const json of targets) {
+          if (foldIntersection(json, declined)) folded = true;
+          else openTargets.push(json);
+        }
         if (openTargets.length) declined.push([allOf, openTargets]);
       }
       if (declined.length) openDeclinedIntersections(ctx, root, declined);
+      if (folded) flattenAllAnyOf(ctx);
     }
   }
 
