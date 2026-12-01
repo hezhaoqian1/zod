@@ -472,3 +472,69 @@ test("_zod.bag materializes lazily and ignores Object.prototype pollution", () =
   z.ZodString.init(existing, { type: "string" } as any);
   expect(existing._zod.bag).toBe(keepBag);
 });
+
+test("object def.shape uses shared lazy accessor without leaking keys or stale raw shapes", () => {
+  const raw: Record<string, z.ZodType> = { a: z.string() };
+  const s1 = z.object(raw);
+  const s2 = z.object({ b: z.number() });
+  const m1 = zm.object({ c: zm.string() });
+
+  // every object shares one getter function and exposes only standard own property names
+  const d1 = Object.getOwnPropertyDescriptor(s1._zod.def, "shape")!;
+  const d2 = Object.getOwnPropertyDescriptor(s2._zod.def, "shape")!;
+  const dm = Object.getOwnPropertyDescriptor(m1._zod.def, "shape")!;
+  expect(d1.get).toBe(d2.get);
+  expect(d1.get).toBe(dm.get);
+  expect(d1).toMatchObject({ enumerable: true, configurable: true });
+  expect(Object.keys(s1._zod.def)).toEqual(["type", "shape"]);
+  expect(Object.getOwnPropertyNames(s1._zod.def)).toEqual(["type", "shape"]);
+
+  // clones before first read preserve lazy raw shape; mutations before read apply, after read do not
+  const refined = s1.refine(() => true);
+  const miniChecked = m1.check(zm.refine(() => true));
+  const extended = s1.extend({ extra: z.boolean() });
+  expect(Object.keys(core.util.rawShape(extended._zod.def)!)).toEqual(["a", "extra"]);
+  raw.late = z.number();
+  expect(Object.keys(s1.shape)).toEqual(["a", "late"]);
+  expect(Object.keys(refined.shape)).toEqual(["a", "late"]);
+  expect(Object.keys(miniChecked.shape)).toEqual(["c"]);
+  expect(Object.getOwnPropertyDescriptor(s1._zod.def, "shape")).toMatchObject({
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+  raw.after = z.boolean();
+  expect(Object.keys(s1.shape)).toEqual(["a", "late"]);
+  expect(core.util.rawShape(s1._zod.def)).toBe(s1._zod.def.shape);
+
+  // throwing getter retries cleanly without locking in an empty shape
+  let ready = false;
+  const retry = z.object({
+    get x() {
+      if (!ready) throw new Error("not ready");
+      return z.string();
+    },
+  });
+  expect(() => retry.shape).toThrow("not ready");
+  ready = true;
+  expect(retry.parse({ x: "ok" })).toEqual({ x: "ok" });
+
+  // custom non-ShapeGetter getter on def.shape stays intact and detached shared getter does not stamp symbols
+  const customDef: any = { type: "object" };
+  const customGet = () => ({ k: z.string() });
+  Object.defineProperty(customDef, "shape", { get: customGet, enumerable: true, configurable: true });
+  const customObj = new z.ZodObject(customDef);
+  expect(Object.getOwnPropertyDescriptor(customObj._zod.def, "shape")?.get).toBe(customGet);
+  expect(core.util.rawShape(customObj._zod.def)).toBeUndefined();
+  const foreign: any = {};
+  expect(d1.get!.call(foreign)).toEqual({});
+  expect(Object.getOwnPropertySymbols(foreign)).toEqual([]);
+
+  // shared parseObject fallback handles non-objects, jitless, encode, and Object.prototype keys
+  const protoObj = z.object({ toString: z.string(), a: z.coerce.number() });
+  expect(protoObj.safeParse("nope").success).toBe(false);
+  expect(protoObj.parse({ toString: "hi", a: "42" }, { jitless: true })).toEqual({ toString: "hi", a: 42 });
+  expect(protoObj.parse({ toString: "hi", a: "42" })).toEqual({ toString: "hi", a: 42 });
+  const codecObj = z.object({ n: z.codec(z.string(), z.number(), { decode: Number, encode: String }) });
+  expect(z.encode(codecObj, { n: 7 })).toEqual({ n: "7" });
+});

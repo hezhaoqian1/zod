@@ -1783,12 +1783,15 @@ export function object<T extends core.$ZodLooseShape = Partial<Record<never, cor
   shape?: T,
   params?: string | core.$ZodObjectParams
 ): ZodObject<util.Writeable<T>, core.$strip> {
-  const def: core.$ZodObjectDef = {
-    type: "object",
-    shape: shape ?? {},
-    ...util.normalizeParams(params),
-  };
-  return new ZodObject(def) as any;
+  return new ZodObject(
+    util.initShape(
+      {
+        type: "object",
+        ...util.normalizeParams(params),
+      },
+      shape ?? {}
+    ) as any
+  ) as any;
 }
 
 // strictObject
@@ -1797,12 +1800,16 @@ export function strictObject<T extends core.$ZodLooseShape>(
   shape: T,
   params?: string | core.$ZodObjectParams
 ): ZodObject<util.Writeable<T>, core.$strict> {
-  return new ZodObject({
-    type: "object",
-    shape,
-    catchall: never(),
-    ...util.normalizeParams(params),
-  }) as any;
+  return new ZodObject(
+    util.initShape(
+      {
+        type: "object",
+        catchall: never(),
+        ...util.normalizeParams(params),
+      },
+      shape ?? {}
+    ) as any
+  ) as any;
 }
 
 // looseObject
@@ -1811,12 +1818,16 @@ export function looseObject<T extends core.$ZodLooseShape>(
   shape: T,
   params?: string | core.$ZodObjectParams
 ): ZodObject<util.Writeable<T>, core.$loose> {
-  return new ZodObject({
-    type: "object",
-    shape,
-    catchall: unknown(),
-    ...util.normalizeParams(params),
-  }) as any;
+  return new ZodObject(
+    util.initShape(
+      {
+        type: "object",
+        catchall: unknown(),
+        ...util.normalizeParams(params),
+      },
+      shape ?? {}
+    ) as any
+  ) as any;
 }
 
 // ZodUnion

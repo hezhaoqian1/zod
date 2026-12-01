@@ -465,6 +465,27 @@ export interface ShapeGetter {
   raw: Record<PropertyKey, any>;
 }
 
+const RAW_SHAPE: unique symbol = /*@__PURE__*/ Symbol();
+
+export function shapeGetter(this: any): Record<PropertyKey, any> {
+  const sh = { ...this[RAW_SHAPE] };
+  if (this[RAW_SHAPE]) this[RAW_SHAPE] = undefined;
+  return own(this, "shape", sh);
+}
+
+const SHAPE_DESC: PropertyDescriptor = {
+  configurable: true,
+  enumerable: true,
+  get: shapeGetter,
+};
+
+/** Installs a shared lazy `shape` accessor on `def` before `"shape"` exists as a data property, keeping `def` in V8 fast mode. */
+export function initShape<T extends object>(def: T, sh: Record<PropertyKey, any>): T {
+  hide(def, RAW_SHAPE, sh);
+  Object.defineProperty(def, "shape", SHAPE_DESC);
+  return def;
+}
+
 /**
  * Whichever object a def's `shape` currently answers from: the one the caller passed until the first read, the frozen copy after it.
  *
@@ -472,7 +493,7 @@ export interface ShapeGetter {
  */
 export function rawShape(def: any): Record<PropertyKey, any> | undefined {
   const desc = Object.getOwnPropertyDescriptor(def, "shape");
-  return desc?.get ? (desc.get as ShapeGetter).raw : desc?.value;
+  return desc?.get ? (desc.get === shapeGetter ? def[RAW_SHAPE] : (desc.get as ShapeGetter).raw) : desc?.value;
 }
 
 // where a builder reads its source's keys and descriptors, resolving only a shape a def answers for itself. A shape resolves by object spread, so only its enumerable keys are ever part of it.
