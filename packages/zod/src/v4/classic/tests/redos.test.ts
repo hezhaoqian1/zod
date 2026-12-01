@@ -113,4 +113,52 @@ test("emoji rejects long non-emoji and component-only payloads without lookahead
   const compiledCustom = z.compile(custom);
   expect(z.safeParse(compiledCustom, "OK").success).toBe(true);
   expect(z.safeParse(compiledCustom, "😀").success).toBe(false);
+
+  // mutating def.pattern post-construction stays consistent across runtime, validate, and compile
+  const mutated = z.emoji();
+  mutated._zod.def.pattern = /^OK$/g;
+  expect(mutated.safeParse("OK").success).toBe(true);
+  expect(mutated.safeParse("OK").success).toBe(true);
+  const mutatedFail = mutated.safeParse("😀");
+  expect(mutatedFail.success).toBe(false);
+  if (!mutatedFail.success) {
+    expect(mutatedFail.error.issues[0]).toMatchObject({ pattern: "/^OK$/g" });
+  }
+  const compiledMutated = z.compile(mutated);
+  expect(compiledMutated.safeParse("OK").success).toBe(true);
+  expect(z.validate(compiledMutated, "😀")).toBe(false);
+  expect(compiledMutated.safeParse("😀").success).toBe(false);
+
+  // clearing def.pattern post-construction falls back to no-op in runtime and compile
+  const cleared = z.emoji();
+  cleared._zod.def.pattern = undefined;
+  expect(cleared.safeParse("hello").success).toBe(true);
+  expect(z.compile(cleared).safeParse("hello").success).toBe(true);
+
+  // accessor-backed def.pattern is read live in runtime mode
+  const prevPost = z.core.globalConfig.postProcessor;
+  z.core.globalConfig.postProcessor = undefined;
+  try {
+    const live = z.emoji();
+    let useOk = true;
+    Object.defineProperty(live._zod.def, "pattern", {
+      get: () => (useOk ? /^OK$/ : /^NO$/),
+      configurable: true,
+    });
+    expect(live.safeParse("OK").success).toBe(true);
+    expect(live.safeParse("NO").success).toBe(false);
+    useOk = false;
+    expect(live.safeParse("NO").success).toBe(true);
+    expect(live.safeParse("OK").success).toBe(false);
+  } finally {
+    z.core.globalConfig.postProcessor = prevPost;
+  }
+
+  // patternless string_format:"emoji" check stays a no-op in runtime, validate, compile, and unions
+  const patternless = z.string().check(new z.core.$ZodCheckStringFormat({ check: "string_format", format: "emoji" }));
+  const compiledPatternless = z.compile(patternless);
+  expect(z.validate(patternless, "hello")).toBe(true);
+  expect(z.validate(compiledPatternless, "hello")).toBe(true);
+  const compiledUnion = z.compile(z.union([patternless, z.literal("hello").transform(() => "wrong")]));
+  expect(compiledUnion.parse("hello")).toBe("hello");
 });

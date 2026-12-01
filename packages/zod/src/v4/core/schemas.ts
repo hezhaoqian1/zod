@@ -673,7 +673,7 @@ export function isValidEmoji(data: string): boolean {
 let defaultEmojiSource: string | undefined;
 /** @internal */
 export function isDefaultEmojiPattern(pattern: RegExp | undefined): boolean {
-  if (!pattern) return true;
+  if (!pattern) return false;
   if (!defaultEmojiSource) defaultEmojiSource = regexes.emoji().source;
   return pattern.flags === "u" && pattern.source === defaultEmojiSource;
 }
@@ -688,18 +688,27 @@ export interface $ZodEmoji extends $ZodType {
 export const $ZodEmoji: core.$constructor<$ZodEmoji> = /*@__PURE__*/ core.$constructor(
   "$ZodEmoji",
   (inst, def): void => {
-    const isDefault = isDefaultEmojiPattern(def.pattern);
-    if (!def.pattern) def.pattern = regexes.emoji();
+    const isFreshDefault = !def.pattern;
+    if (isFreshDefault) def.pattern = regexes.emoji();
+    const defaultPattern = def.pattern;
     $ZodStringFormat.init(inst, def);
-    if (isDefault) {
+    if (isFreshDefault || isDefaultEmojiPattern(defaultPattern)) {
       inst._zod.check = (payload) => {
-        if (isValidEmoji(payload.value)) return;
+        const p = def.pattern;
+        if (p === defaultPattern) {
+          if (isValidEmoji(payload.value)) return;
+        } else if (!p) {
+          return;
+        } else {
+          p.lastIndex = 0;
+          if (p.test(payload.value)) return;
+        }
         payload.issues.push({
           origin: "string",
           code: "invalid_format",
           format: "emoji",
           input: payload.value,
-          pattern: def.pattern!.toString(),
+          ...(p ? { pattern: p.toString() } : {}),
           inst,
           continue: !def.abort,
         });

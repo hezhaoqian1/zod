@@ -86,4 +86,13 @@ test("every locale preserves Infinity and -Infinity in invalid_type messages (#6
   });
 
   expect(misses).toEqual([]);
+
+  // ckb skips Kurdish suffixes for both Infinity and -Infinity
+  const ckb = locales.ckb!().localeError as (iss: unknown) => string | undefined;
+  expect(String(ckb({ code: "invalid_type", expected: "string", input: Number.POSITIVE_INFINITY, path: [] }))).toMatch(
+    / Infinity$/
+  );
+  expect(String(ckb({ code: "invalid_type", expected: "string", input: Number.NEGATIVE_INFINITY, path: [] }))).toMatch(
+    / -Infinity$/
+  );
 });
