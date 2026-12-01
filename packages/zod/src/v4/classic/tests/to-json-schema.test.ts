@@ -5628,3 +5628,84 @@ test("toJSONSchema({ unrepresentable: 'any' }) drops unsafe-integer bigint liter
     type: "string",
   });
 });
+
+test("toJSONSchema flattens bare nested anyOf unions while preserving metadata, $ref, and oneOf (#6673)", () => {
+  const Person = z.object({ name: z.string() });
+  const Company = z.object({ company: z.string() });
+  const Team = z.object({ team: z.string() });
+
+  // union.nullable() and union-of-unions flatten into a single anyOf
+  const nullableUnion = z.toJSONSchema(z.union([Person, Company]).nullable());
+  expect(nullableUnion.anyOf).toHaveLength(3);
+  expect(nullableUnion.anyOf![0]).toMatchObject({ type: "object", required: ["name"] });
+  expect(nullableUnion.anyOf![1]).toMatchObject({ type: "object", required: ["company"] });
+  expect(nullableUnion.anyOf![2]).toEqual({ type: "null" });
+
+  const nestedUnion = z.toJSONSchema(z.union([z.union([Person, Company]), Team]));
+  expect(nestedUnion.anyOf).toHaveLength(3);
+  expect(nestedUnion.anyOf!.map((o: any) => o.required?.[0])).toEqual(["name", "company", "team"]);
+
+  // multi-level nesting flattens transitively
+  const deep = z.toJSONSchema(z.union([z.union([Person, Company]).nullable(), Team]));
+  expect(deep.anyOf).toHaveLength(4);
+  expect(deep.anyOf![2]).toEqual({ type: "null" });
+  expect(deep.anyOf![3]).toMatchObject({ required: ["team"] });
+
+  // openapi-3.0 flattens bare nested anyOf but preserves inner nullable: true
+  const oaFlat = z.toJSONSchema(z.union([z.union([Person, Company]), Team]), { target: "openapi-3.0" });
+  expect(oaFlat.anyOf).toHaveLength(3);
+  const oaNullable = z.toJSONSchema(z.union([z.union([Person, Company]).nullable(), Team]), { target: "openapi-3.0" });
+  expect(oaNullable.anyOf).toHaveLength(2);
+  expect(oaNullable.anyOf![0]).toMatchObject({ nullable: true });
+  expect((oaNullable.anyOf![0] as any).anyOf).toHaveLength(2);
+
+  // inner metadata or $ref keeps the nested structure intact
+  const described = z.toJSONSchema(z.union([Person, Company]).describe("entity").nullable());
+  expect(described.anyOf).toHaveLength(2);
+  expect(described.anyOf![0]).toMatchObject({ description: "entity" });
+  expect((described.anyOf![0] as any).anyOf).toHaveLength(2);
+
+  const idRef = z.toJSONSchema(z.union([Person, Company]).meta({ id: "Entity" }).nullable());
+  expect(idRef.anyOf).toEqual([{ $ref: "#/$defs/Entity" }, { type: "null" }]);
+
+  const shared = z.union([Person, Company]);
+  const reusedRef = z.toJSONSchema(z.object({ a: shared, b: shared.nullable() }), { reused: "ref" });
+  expect((reusedRef.properties!.b as any).anyOf).toEqual([{ $ref: "#/$defs/__schema0" }, { type: "null" }]);
+
+  // oneOf is never flattened because nested exclusive-or is not associative
+  const xorNested = z.toJSONSchema(z.xor([z.xor([Person, Company]), Team]));
+  expect(xorNested.oneOf).toHaveLength(2);
+  expect((xorNested.oneOf![0] as any).oneOf).toHaveLength(2);
+
+  const anyOfWrappingXor = z.toJSONSchema(z.union([z.xor([Person, Company]), Team]));
+  expect(anyOfWrappingXor.anyOf).toHaveLength(2);
+  expect((anyOfWrappingXor.anyOf![0] as any).oneOf).toHaveLength(2);
+
+  const xorWrappingAnyOf = z.toJSONSchema(z.xor([z.union([Person, Company]), Team]));
+  expect(xorWrappingAnyOf.oneOf).toHaveLength(2);
+  expect((xorWrappingAnyOf.oneOf![0] as any).anyOf).toHaveLength(2);
+
+  // outer metadata survives while inner bare union still flattens
+  const outerDesc = z.toJSONSchema(z.union([Person, Company]).nullable().describe("outer"));
+  expect(outerDesc.description).toBe("outer");
+  expect(outerDesc.anyOf).toHaveLength(3);
+
+  // primitive inner union flattens associatively when paired with an object branch
+  const mixed = z.toJSONSchema(z.union([z.union([z.string(), z.number()]), Person]));
+  expect(mixed.anyOf).toHaveLength(3);
+  expect(mixed.anyOf![0]).toEqual({ type: "string" });
+  expect(mixed.anyOf![1]).toEqual({ type: "number" });
+
+  // inherited Object.prototype.anyOf cannot hijack non-union schemas or empty union options
+  (Object.prototype as any).anyOf = [{ type: "boolean" }];
+  let anyOut: unknown;
+  let unionOut: unknown;
+  try {
+    anyOut = z.toJSONSchema(z.any());
+    unionOut = z.toJSONSchema(z.union([z.any(), z.string()])).anyOf;
+  } finally {
+    delete (Object.prototype as any).anyOf;
+  }
+  expect(anyOut).toEqual({ $schema: "https://json-schema.org/draft/2020-12/schema" });
+  expect(unionOut).toEqual([{}, { type: "string" }]);
+});

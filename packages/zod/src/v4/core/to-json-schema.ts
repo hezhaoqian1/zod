@@ -471,10 +471,39 @@ export function extractDefs<T extends schemas.$ZodType>(
   if (ctx.external) ctx.sharedDefsExtractedFor = ctx.external;
 }
 
+// splices bare nested `anyOf` branches into the parent `anyOf` (#6673)
+function flattenAnyOf(schema: JSONSchema.BaseSchema, visiting?: Set<JSONSchema.BaseSchema>): void {
+  const options = hasOwn(schema, "anyOf") ? schema.anyOf : undefined;
+  if (!Array.isArray(options) || !options.length) return;
+
+  let seen = visiting;
+  let flat: JSONSchema.JSONSchema[] | undefined;
+  for (let i = 0; i < options.length; i++) {
+    const opt = options[i]!;
+    if (opt && typeof opt === "object" && hasOwn(opt, "anyOf") && Array.isArray((opt as JSONSchema.BaseSchema).anyOf)) {
+      const inner = opt as JSONSchema.BaseSchema;
+      if (!seen) seen = new Set([schema]);
+      if (!seen.has(inner)) {
+        seen.add(inner);
+        flattenAnyOf(inner, seen);
+        seen.delete(inner);
+        const keys = Object.keys(inner);
+        if (keys.length === 1 && keys[0] === "anyOf") {
+          if (!flat) flat = options.slice(0, i);
+          flat.push(...inner.anyOf!);
+          continue;
+        }
+      }
+    }
+    if (flat) flat.push(opt);
+  }
+  if (flat) schema.anyOf = flat;
+}
+
 /** Rewrites `anyOf: [{type: "a"}, {type: "b"}]` to `type: ["a", "b"]`, which every JSON Schema draft treats as equivalent and most consumers render far better for the nullable case. Only branches that are a bare type assertion qualify — anything carrying a constraint, `$ref`, `const` or metadata is left alone. Runs after `flattenRef`, so a branch an override decorated or `$defs` extraction turned into a `$ref` is no longer bare and correctly stays in `anyOf`. `oneOf` is excluded: `integer` and `number` overlap, so "exactly one" and "at least one" are not the same there. OpenAPI 3.0 is excluded: its `type` must be a single string. */
 function compactTypeUnion(schema: JSONSchema.BaseSchema): void {
-  const options = schema.anyOf;
-  if (!Array.isArray(options) || options.length === 0 || schema.type !== undefined) return;
+  const options = hasOwn(schema, "anyOf") ? schema.anyOf : undefined;
+  if (!Array.isArray(options) || options.length === 0 || (hasOwn(schema, "type") && schema.type !== undefined)) return;
 
   const types: JSONSchema.SchemaType[] = [];
   for (const option of options) {
@@ -965,6 +994,10 @@ export function finalize<T extends schemas.$ZodType>(
   if (!ctx.external || ctx.sharedEmitDoneFor !== ctx.external) {
     for (const entry of [...ctx.seen.entries()].reverse()) {
       flattenRef(entry[0]);
+    }
+
+    for (const entry of ctx.seen.entries()) {
+      flattenAnyOf(entry[1].def ?? entry[1].schema);
     }
 
     if (ctx.target !== "openapi-3.0") {
