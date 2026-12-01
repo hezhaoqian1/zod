@@ -174,7 +174,13 @@ function isRecursive(inst: $ZodType, stack: Set<object>, resolve: boolean): Answ
       // an object resolves its shape by spread, so a key it does not enumerate is never parsed; `z.properties` reads every own key and so keeps them all
       if (spread && !desc.enumerable) continue;
       // resolving runs user code, and a factory mints a fresh subtree per read, so an edge the walk can't follow counts as a cycle
-      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve) : NONE;
+      const child = Object.prototype.hasOwnProperty.call(desc, "get")
+        ? desc.get
+          ? ASSUMED
+          : NONE
+        : desc.value?._zod
+          ? isRecursive(desc.value, stack, resolve)
+          : NONE;
       if (child > answer) answer = child;
     }
     return answer;
@@ -271,7 +277,7 @@ function isRecursive(inst: $ZodType, stack: Set<object>, resolve: boolean): Answ
       // a user-defined kind can still hold children, and only its author knows where, so fall back to scanning the def — skipping accessors, since reading one can run user code
       for (const key in def) {
         const desc = Object.getOwnPropertyDescriptor(def, key);
-        if (!desc || desc.get) continue;
+        if (!desc || Object.prototype.hasOwnProperty.call(desc, "get")) continue;
         const value = desc.value;
         if (!value || typeof value !== "object") continue;
         if (value._zod) check(value);

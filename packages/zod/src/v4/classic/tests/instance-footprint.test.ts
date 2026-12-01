@@ -560,23 +560,38 @@ test("Object.prototype descriptor keys do not break schema construction, cloning
         },
         {
           ping() {
-            return "pong";
+            return this._zod.def.type;
           },
         }
       );
       const fresh = new Fresh({ type: "custom" });
+      const { ping } = fresh;
       const s = z.string();
       const sKeysBefore = Object.keys(s);
       const stdVendor = s["~standard"].vendor;
       const sKeysAfter = Object.keys(s);
       s._zod.bag.tag = 1;
       const o = z.object({ a: z.string() });
+      const oRecursive = z.core.isRecursiveSchema(o);
+      const oShape = o.shape;
+      const oRawAfterRead = core.util.rawShape(o._zod.def);
+      const ext = o.extend({ b: z.number() });
+      const extShapeGet = core.util.ownGet(Object.getOwnPropertyDescriptor(ext._zod.def, "shape"));
+      const extFieldGet = core.util.ownGet(Object.getOwnPropertyDescriptor(ext._zod.def.shape, "b"));
+      const setterDef: any = {};
+      Object.defineProperty(setterDef, "shape", {
+        __proto__: null,
+        set() {},
+        enumerable: true,
+        configurable: true,
+      } as PropertyDescriptor);
+      const setterRaw = core.util.rawShape(setterDef);
       const mo = zm.object({ a: zm.string() }).check(zm.refine(() => true));
       const r = z.string().safeParse(123);
       const fn = z.function({ input: [z.string()], output: z.number() }).implement((x) => x.length);
       const js = z.toJSONSchema(z.string());
       snap = {
-        ping: fresh.ping(),
+        ping: ping(),
         freshKeys: Object.keys(fresh),
         sOk: s.parse("ok"),
         sKeysBefore,
@@ -585,10 +600,15 @@ test("Object.prototype descriptor keys do not break schema construction, cloning
         bagTag: s._zod.bag.tag,
         otherBagTag: z.string()._zod.bag.tag,
         oParse: o.parse({ a: "hi" }),
-        oShapeKeys: Object.keys(o.shape),
+        oRecursive,
+        oShapeKeys: Object.keys(oShape),
+        oRawMatchesShape: oRawAfterRead === oShape,
         oKeys: Object.keys(o),
         oRefine: o.refine(() => true).parse({ a: "hi" }),
-        oExtend: o.extend({ b: z.number() }).parse({ a: "hi", b: 1 }),
+        oExtend: ext.parse({ a: "hi", b: 1 }),
+        extHasShapeGetter: extShapeGet === core.util.shapeGetter,
+        extFieldHasGetter: extFieldGet !== undefined,
+        setterRaw,
         moParse: mo.parse({ a: "hi" }),
         moShapeKeys: Object.keys(mo.shape),
         rSuccess: r.success,
@@ -605,7 +625,7 @@ test("Object.prototype descriptor keys do not break schema construction, cloning
       delete (Object.prototype as any)[prop];
     }
 
-    expect(snap.ping).toBe("pong");
+    expect(snap.ping).toBe("custom");
     expect(snap.freshKeys).not.toContain("_zod");
     expect(snap.sOk).toBe("ok");
     expect(snap.sKeysBefore).not.toContain("_zod");
@@ -615,10 +635,15 @@ test("Object.prototype descriptor keys do not break schema construction, cloning
     expect(snap.bagTag).toBe(1);
     expect(snap.otherBagTag).toBeUndefined();
     expect(snap.oParse).toEqual({ a: "hi" });
+    expect(snap.oRecursive).toBe(false);
     expect(snap.oShapeKeys).toEqual(["a"]);
+    expect(snap.oRawMatchesShape).toBe(true);
     expect(snap.oKeys).not.toContain("shape");
     expect(snap.oRefine).toEqual({ a: "hi" });
     expect(snap.oExtend).toEqual({ a: "hi", b: 1 });
+    expect(snap.extHasShapeGetter).toBe(true);
+    expect(snap.extFieldHasGetter).toBe(false);
+    expect(snap.setterRaw).toBeUndefined();
     expect(snap.moParse).toEqual({ a: "hi" });
     expect(snap.moShapeKeys).toEqual(["a"]);
     expect(snap.rSuccess).toBe(false);

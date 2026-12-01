@@ -424,7 +424,7 @@ function hasAsyncInSubtree(schema: SomeType, visited: Set<object> = new Set()): 
       if (cdef.shape) {
         for (const key of Reflect.ownKeys(cdef.shape)) {
           const desc = Object.getOwnPropertyDescriptor(cdef.shape, key);
-          if (!desc || desc.get) continue;
+          if (!desc || Object.prototype.hasOwnProperty.call(desc, "get")) continue;
           if (desc.value?._zod && hasAsyncInSubtree(desc.value, visited)) return true;
         }
       }
@@ -455,7 +455,7 @@ function hasAsyncInSubtree(schema: SomeType, visited: Set<object> = new Set()): 
     if (sh) {
       for (const key of Reflect.ownKeys(sh)) {
         const desc = Object.getOwnPropertyDescriptor(sh, key);
-        if (!desc || !desc.enumerable || desc.get) continue;
+        if (!desc || !desc.enumerable || Object.prototype.hasOwnProperty.call(desc, "get")) continue;
         if (desc.value?._zod && hasAsyncInSubtree(desc.value, visited)) return true;
       }
     }
@@ -1982,7 +1982,8 @@ function generateDefaultCheck(
   const defaultGetter = descriptor
     ? () => (schema._zod.def as unknown as { defaultValue: unknown }).defaultValue
     : undefined;
-  const hoistDefault = () => (descriptor?.get ? addUserConstant(ctx, defaultGetter) : addConstant(ctx, defaultGetter));
+  const hoistDefault = () =>
+    util.ownGet(descriptor) ? addUserConstant(ctx, defaultGetter) : addConstant(ctx, defaultGetter);
 
   // prefault differs from default: undefined-input is first replaced with the prefault value, then run through the inner schema.
   if (schema._zod.def.type === "prefault") {

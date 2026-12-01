@@ -2258,9 +2258,10 @@ export const $ZodObject: core.$constructor<$ZodObject> = /*@__PURE__*/ core.$con
   // requires cast because technically $ZodObject doesn't extend
   $ZodType.init(inst, def);
   const desc = Object.getOwnPropertyDescriptor(def, "shape");
-  if (desc?.get !== util.shapeGetter) {
+  const get = util.ownGet(desc);
+  if (get !== util.shapeGetter) {
     // a cloned def carries its source's accessor, which knows the shape it answers from; adopting that keeps the clone's keys readable without running it
-    const sh = desc?.get ? (desc.get as util.ShapeGetter).raw : (def.shape ?? {});
+    const sh = get ? (get as util.ShapeGetter).raw : (def.shape ?? {});
     if (sh) util.initShape(def, sh);
   }
 

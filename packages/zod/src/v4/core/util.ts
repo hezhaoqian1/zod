@@ -473,16 +473,22 @@ export function shapeGetter(this: any): Record<PropertyKey, any> {
 }
 
 const SHAPE_DESC: PropertyDescriptor = {
+  __proto__: null,
   configurable: true,
   enumerable: true,
   get: shapeGetter,
-};
+} as PropertyDescriptor;
 
 /** Installs a shared lazy `shape` accessor on `def` before `"shape"` exists as a data property, keeping `def` in V8 fast mode. */
 export function initShape<T extends object>(def: T, sh: Record<PropertyKey, any>): T {
   hide(def, RAW_SHAPE, sh);
-  defProp(def, "shape", SHAPE_DESC);
+  Object.defineProperty(def, "shape", SHAPE_DESC);
   return def;
+}
+
+/** Returns a descriptor's own `get` accessor, ignoring `Object.prototype.get` pollution. */
+export function ownGet(desc: PropertyDescriptor | undefined): (() => any) | undefined {
+  return desc && Object.prototype.hasOwnProperty.call(desc, "get") ? desc.get : undefined;
 }
 
 /**
@@ -492,7 +498,11 @@ export function initShape<T extends object>(def: T, sh: Record<PropertyKey, any>
  */
 export function rawShape(def: any): Record<PropertyKey, any> | undefined {
   const desc = Object.getOwnPropertyDescriptor(def, "shape");
-  return desc?.get ? (desc.get === shapeGetter ? def[RAW_SHAPE] : (desc.get as ShapeGetter).raw) : desc?.value;
+  if (!desc) return undefined;
+  if (Object.prototype.hasOwnProperty.call(desc, "get")) {
+    return desc.get === shapeGetter ? def[RAW_SHAPE] : (desc.get as ShapeGetter | undefined)?.raw;
+  }
+  return desc.value;
 }
 
 // where a builder reads its source's keys and descriptors, resolving only a shape a def answers for itself. A shape resolves by object spread, so only its enumerable keys are ever part of it.
@@ -534,12 +544,15 @@ function mirrorShape(
   for (const key of keys) {
     const desc = Object.getOwnPropertyDescriptor(raw, key);
     if (!desc?.enumerable) continue;
-    if (desc.get) {
+    if (ownGet(desc)) {
       deferProp(target, key, () => {
         const value = (source._zod.def.shape as any)[key];
         return wrap ? wrap(value, key) : value;
       });
-    } else putProp(target, key, wrap ? wrap(desc.value, key) : desc.value);
+    } else {
+      const val = Object.prototype.hasOwnProperty.call(desc, "value") ? desc.value : undefined;
+      putProp(target, key, wrap ? wrap(val, key) : val);
+    }
   }
 }
 
@@ -548,8 +561,8 @@ function mirrorProps(target: object, source: Record<PropertyKey, any>): void {
   for (const key of Reflect.ownKeys(source)) {
     const desc = Object.getOwnPropertyDescriptor(source, key);
     if (!desc?.enumerable) continue;
-    if (desc.get) deferProp(target, key, () => source[key as any]);
-    else putProp(target, key, desc.value);
+    if (ownGet(desc)) deferProp(target, key, () => source[key as any]);
+    else putProp(target, key, Object.prototype.hasOwnProperty.call(desc, "value") ? desc.value : undefined);
   }
 }
 
@@ -571,8 +584,7 @@ export function mergeDefs(...defs: Record<string, any>[]): any {
         if (overridden) continue;
       }
       if (
-        d.get ||
-        d.set ||
+        Object.prototype.hasOwnProperty.call(d, "get") ||
         !d.enumerable ||
         !d.writable ||
         !d.configurable ||
@@ -1301,7 +1313,7 @@ export function members(proto: object, table: object): void {
     const desc = Object.getOwnPropertyDescriptor(table, key);
     if (desc) {
       // a getter installs as written, so it stays live: `description` reads through to the registry on every access. not enumerable: an object literal's is, and a prototype member never was
-      if (desc.get) defProp(proto, key, { ...desc, enumerable: false });
+      if (Object.prototype.hasOwnProperty.call(desc, "get")) defProp(proto, key, { ...desc, enumerable: false });
       // a method materializes bound on first read, which is what keeps a detached member working: `const opt = schema.optional; opt()`
       else {
         const fn = desc.value;
