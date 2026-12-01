@@ -2521,8 +2521,10 @@ function splitTopLevelUnits(src: string, captures: number, hasNamed: boolean): s
     if (c === 124 || c === 41) return null;
     if (c === 92) {
       const esc = parseNfaEscape(src, i + 1, false, captures, hasNamed, true);
-      if (!esc || esc.next > end) return null;
-      i = esc.next;
+      // invalid Annex B \c returns next = i + 1 (lone '\'); consume 'c' too so midSrc never ends with a bare backslash
+      const next = esc ? (esc.next === i + 1 ? i + 2 : esc.next) : -1;
+      if (next < 0 || next > end) return null;
+      i = next;
     } else if (c === 91) {
       i++;
       while (i < end && src.charCodeAt(i) !== 93) i += src.charCodeAt(i) === 92 ? 2 : 1;

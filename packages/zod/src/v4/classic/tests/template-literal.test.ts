@@ -1414,4 +1414,22 @@ test("backreference parts do not poison unrelated template literal parts into ba
   expect(s10q.safeParse("abcdefghijjjz!").success).toBe(true);
   expect(s10q.safeParse("abcdefghija00z!").success).toBe(false);
   expect(sNamedRev.safeParse(`${"b".repeat(25)}aa!`).success).toBe(true);
+
+  // Annex B invalid \c escapes beside backreferences must stay intact and not escape $ in midRe
+  const sCtrl1 = z.templateLiteral([
+    z.string().regex(/(a)\1/),
+    z.string().regex(/\c1/),
+    z.string().regex(/(?:b+)+/),
+    "!",
+  ]);
+  expect(sCtrl1.safeParse("aa\\c1b!").success).toBe(true);
+  expect(sCtrl1.safeParse("aa\\c2b!").success).toBe(false);
+  const sCtrlPlus = z.templateLiteral([
+    z.string().regex(/(a)\1/),
+    z.string().regex(/\c+/),
+    z.string().regex(/(?:b+)+/),
+    "!",
+  ]);
+  expect(sCtrlPlus.safeParse("aa\\cccb!").success).toBe(true);
+  expect(sCtrlPlus.safeParse("aa\\b!").success).toBe(false);
 });
