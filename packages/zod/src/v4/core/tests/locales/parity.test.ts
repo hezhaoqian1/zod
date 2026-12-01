@@ -118,3 +118,25 @@ test("ko locale formats options, single values, sized origins, and type names na
   expect(msg(z.number(), Number.NEGATIVE_INFINITY)).toBe("잘못된 입력: 예상 타입은 숫자, 받은 타입은 -Infinity입니다");
   expect(msg(z.number(), Number.NaN)).toBe("잘못된 입력: 예상 타입은 숫자, 받은 타입은 NaN입니다");
 });
+
+test("bn locale translates types, origins, exact bounds, and xor multi-match (#6776)", () => {
+  const bn = z.locales.bn().localeError;
+  const msg = (schema: z.ZodType, input: unknown) => {
+    const r = schema.safeParse(input, { error: bn });
+    expect(r.success).toBe(false);
+    return r.success ? "" : r.error.issues[0]!.message;
+  };
+
+  expect(msg(z.string(), 42)).toBe("অবৈধ ইনপুট: প্রত্যাশিত স্ট্রিং, প্রাপ্ত নম্বর");
+  expect(msg(z.number(), Number.POSITIVE_INFINITY)).toBe("অবৈধ ইনপুট: প্রত্যাশিত নম্বর, প্রাপ্ত Infinity");
+  expect(msg(z.number(), Number.NEGATIVE_INFINITY)).toBe("অবৈধ ইনপুট: প্রত্যাশিত নম্বর, প্রাপ্ত -Infinity");
+  expect(msg(z.number(), Number.NaN)).toBe("অবৈধ ইনপুট: প্রত্যাশিত নম্বর, প্রাপ্ত NaN");
+  expect(msg(z.string().length(3), "ab")).toBe("অনেক ছোট: স্ট্রিং-এ ঠিক 3 অক্ষর থাকতে হবে");
+  expect(msg(z.string().length(3), "abcd")).toBe("অনেক বড়: স্ট্রিং-এ ঠিক 3 অক্ষর থাকতে হবে");
+  expect(msg(z.string().min(3), "ab")).toBe("অনেক ছোট: স্ট্রিং-এ কমপক্ষে 3 অক্ষর থাকতে হবে");
+  expect(msg(z.string().max(3), "abcd")).toBe("অনেক বড়: স্ট্রিং-এ সর্বোচ্চ 3 অক্ষর থাকতে হবে");
+  expect(msg(z.number().gt(3), 3)).toBe("অনেক ছোট: নম্বর 3-এর বেশি হতে হবে");
+  expect(msg(z.number().lt(3), 3)).toBe("অনেক বড়: নম্বর 3-এর কম হতে হবে");
+  expect(msg(z.xor([z.string(), z.string().min(1)]), "abc")).toBe("অবৈধ ইনপুট: একাধিক অপশন মিলে গেছে");
+  expect(msg(z.record(z.string().min(2), z.number()), { a: 1 })).toBe("রেকর্ড-এ অবৈধ কী");
+});
