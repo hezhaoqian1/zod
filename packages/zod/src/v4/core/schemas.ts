@@ -1942,15 +1942,16 @@ export const $ZodArray: core.$constructor<$ZodArray> = /*@__PURE__*/ core.$const
       return payload;
     }
 
-    payload.value = memo ? memo.alloc(inst, payload, Array(input.length), ctx) : Array(input.length);
+    const out = memo ? memo.alloc(inst, payload, Array(input.length), ctx) : Array(input.length);
+    payload.value = out;
     let proms: Promise<any>[] | undefined;
     const abortEarly = ctx?.abortEarly;
+    const elemZod = def.element._zod;
     try {
       for (let i = 0; i < input.length; i++) {
-        const item = input[i];
-        const result = def.element._zod.run(
+        const result = elemZod.run(
           {
-            value: item,
+            value: input[i],
             issues: [],
           },
           ctx
@@ -1959,10 +1960,12 @@ export const $ZodArray: core.$constructor<$ZodArray> = /*@__PURE__*/ core.$const
         if (result instanceof Promise) {
           proms ??= [];
           proms.push(result.then((result) => handleArrayResult(result, payload, i)));
+        } else if (result.issues.length === 0) {
+          out[i] = result.value;
         } else {
           handleArrayResult(result, payload, i);
           // the element's payload is authoritative here, since handleArrayResult forwards every issue; an object's is not, because it drops a failed absent optional
-          if (abortEarly && result.issues.length !== 0 && util.aborted(result)) break;
+          if (abortEarly && util.aborted(result)) break;
         }
       }
     } catch (err) {
@@ -2734,7 +2737,8 @@ export const $ZodUnion: core.$constructor<$ZodUnion> = /*@__PURE__*/ core.$const
     return undefined;
   });
 
-  const first = def.options.length === 1 ? def.options[0]._zod.run : null;
+  const opts = def.options;
+  const first = opts.length === 1 ? opts[0]._zod.run : null;
 
   inst._zod.parse = (payload, ctx) => {
     if (first) {
@@ -2742,10 +2746,10 @@ export const $ZodUnion: core.$constructor<$ZodUnion> = /*@__PURE__*/ core.$const
     }
     let async = false;
 
-    const results: util.MaybeAsync<ParsePayload>[] = [];
+    let results: util.MaybeAsync<ParsePayload>[] | undefined;
     try {
-      for (const option of def.options) {
-        const result = option._zod.run(
+      for (let i = 0; i < opts.length; i++) {
+        const result = opts[i]._zod.run(
           {
             value: payload.value,
             issues: [],
@@ -2753,6 +2757,7 @@ export const $ZodUnion: core.$constructor<$ZodUnion> = /*@__PURE__*/ core.$const
           ctx
         );
         if (result instanceof Promise) {
+          results ??= [];
           results.push(result);
           async = true;
         } else if (result.issues.length === 0) {
@@ -2761,19 +2766,20 @@ export const $ZodUnion: core.$constructor<$ZodUnion> = /*@__PURE__*/ core.$const
             if (result.memo) payload.memo = true;
             return payload;
           }
-          results.push(result);
+          results!.push(result);
           break;
         } else {
+          results ??= [];
           results.push(result);
         }
       }
     } catch (err) {
-      if (async) silenceAsync(results);
+      if (async && results) silenceAsync(results);
       throw err;
     }
 
-    if (!async) return handleUnionResults(results as ParsePayload[], payload, inst, ctx);
-    return Promise.all(results).then((results) => {
+    if (!async) return handleUnionResults((results ?? []) as ParsePayload[], payload, inst, ctx);
+    return Promise.all(results!).then((results) => {
       return handleUnionResults(results as ParsePayload[], payload, inst, ctx);
     });
   };
@@ -3154,27 +3160,58 @@ export function mergeValues(
   if (open)
     for (let i = 0; i < depth; i += 3)
       if (open[i] === a && open[i + 1] === b) return { valid: true, data: open[i + 2] };
-  const merged: any = isObj ? { ...a, ...b } : [];
+  const merged: any = isObj ? { ...a, ...b } : Array(a.length);
   if (open) {
     open[depth] = a;
     open[depth + 1] = b;
     open[depth + 2] = merged;
   }
-  if (isObj && Object.prototype.hasOwnProperty.call(merged, "__proto__")) delete merged.__proto__;
-
-  for (const key of (isObj ? Object.keys(a) : (a as any[]).keys()) as Iterable<any>) {
-    // own and enumerable is exactly membership in `Object.keys(b)`, without a scan per key
-    if (isObj && (key === "__proto__" || !Object.prototype.propertyIsEnumerable.call(b, key))) continue;
-    const x = a[key];
-    if (!open && x !== b[key] && x !== null && typeof x === "object") open = [a, b, merged];
-    const sharedValue = mergeValues(x, b[key], open, depth + 3);
-    if (!sharedValue.valid) {
-      return {
-        valid: false,
-        mergeErrorPath: [key, ...sharedValue.mergeErrorPath],
-      };
+  if (isObj) {
+    if (Object.prototype.hasOwnProperty.call(merged, "__proto__")) delete merged.__proto__;
+    for (const key in a) {
+      // own and enumerable is exactly membership in `Object.keys(b)`, without a scan per key
+      if (
+        !Object.prototype.hasOwnProperty.call(a, key) ||
+        key === "__proto__" ||
+        !Object.prototype.propertyIsEnumerable.call(b, key)
+      ) {
+        continue;
+      }
+      const x = a[key];
+      const y = b[key];
+      if (x === y) {
+        merged[key] = x;
+        continue;
+      }
+      if (!open && x !== null && typeof x === "object") open = [a, b, merged];
+      const sharedValue = mergeValues(x, y, open, depth + 3);
+      if (!sharedValue.valid) {
+        return {
+          valid: false,
+          mergeErrorPath: [key, ...sharedValue.mergeErrorPath],
+        };
+      }
+      merged[key] = sharedValue.data;
     }
-    merged[key] = sharedValue.data;
+  } else {
+    const len = (a as any[]).length;
+    for (let i = 0; i < len; i++) {
+      const x = a[i];
+      const y = b[i];
+      if (x === y) {
+        merged[i] = x;
+        continue;
+      }
+      if (!open && x !== null && typeof x === "object") open = [a, b, merged];
+      const sharedValue = mergeValues(x, y, open, depth + 3);
+      if (!sharedValue.valid) {
+        return {
+          valid: false,
+          mergeErrorPath: [i, ...sharedValue.mergeErrorPath],
+        };
+      }
+      merged[i] = sharedValue.data;
+    }
   }
   return { valid: true, data: merged };
 }
@@ -3185,58 +3222,60 @@ function handleIntersectionResults(
   right: ParsePayload,
   independentKeys?: boolean
 ): ParsePayload {
-  if (independentKeys) {
-    for (const iss of left.issues) result.issues.push(iss);
-    for (const iss of right.issues) result.issues.push(iss);
-  } else {
-    // Track which side(s) reject each key. A key rejection is reported only when BOTH sides reject it, so a key owned by one branch survives the other's key schema. strictObject reports these as unrecognized_keys; a record with an open key schema reports one invalid_key per key.
-    const unrecKeys = new Map<string, { l?: true; r?: true; u?: true }>();
-    let unrecIssue: errors.$ZodRawIssue | undefined;
-    const keyIssues = new Map<string, errors.$ZodRawIssue>();
+  if (left.issues.length || right.issues.length) {
+    if (independentKeys) {
+      for (const iss of left.issues) result.issues.push(iss);
+      for (const iss of right.issues) result.issues.push(iss);
+    } else {
+      // Track which side(s) reject each key. A key rejection is reported only when BOTH sides reject it, so a key owned by one branch survives the other's key schema. strictObject reports these as unrecognized_keys; a record with an open key schema reports one invalid_key per key.
+      const unrecKeys = new Map<string, { l?: true; r?: true; u?: true }>();
+      let unrecIssue: errors.$ZodRawIssue | undefined;
+      const keyIssues = new Map<string, errors.$ZodRawIssue>();
 
-    const collect = (iss: errors.$ZodRawIssue, side: "l" | "r"): boolean => {
-      let keys: string[];
-      if (iss.code === "unrecognized_keys" && !iss.path?.length) {
-        unrecIssue ??= iss;
-        keys = iss.keys as string[];
-      } else if (iss.code === "invalid_key" && iss.origin === "record" && iss.path?.length === 1) {
-        const k = String(iss.path[0]);
-        if (!keyIssues.has(k)) keyIssues.set(k, iss);
-        keys = [k];
-      } else {
-        return false;
-      }
-      for (const k of keys) {
-        let flags = unrecKeys.get(k);
-        if (!flags) {
-          flags = {};
-          unrecKeys.set(k, flags);
+      const collect = (iss: errors.$ZodRawIssue, side: "l" | "r"): boolean => {
+        let keys: string[];
+        if (iss.code === "unrecognized_keys" && !iss.path?.length) {
+          unrecIssue ??= iss;
+          keys = iss.keys as string[];
+        } else if (iss.code === "invalid_key" && iss.origin === "record" && iss.path?.length === 1) {
+          const k = String(iss.path[0]);
+          if (!keyIssues.has(k)) keyIssues.set(k, iss);
+          keys = [k];
+        } else {
+          return false;
         }
-        flags[side] = true;
-        // `u` marks the keys the reported unrecognized_keys issue lists
-        if (iss === unrecIssue) flags.u = true;
+        for (const k of keys) {
+          let flags = unrecKeys.get(k);
+          if (!flags) {
+            flags = {};
+            unrecKeys.set(k, flags);
+          }
+          flags[side] = true;
+          // `u` marks the keys the reported unrecognized_keys issue lists
+          if (iss === unrecIssue) flags.u = true;
+        }
+        return true;
+      };
+
+      for (const iss of left.issues) {
+        if (!collect(iss, "l")) result.issues.push(iss);
       }
-      return true;
-    };
 
-    for (const iss of left.issues) {
-      if (!collect(iss, "l")) result.issues.push(iss);
-    }
+      for (const iss of right.issues) {
+        if (!collect(iss, "r")) result.issues.push(iss);
+      }
 
-    for (const iss of right.issues) {
-      if (!collect(iss, "r")) result.issues.push(iss);
+      // Report only keys rejected by BOTH sides
+      const aggregated: string[] = [];
+      const rejected: errors.$ZodRawIssue[] = [];
+      for (const [k, f] of unrecKeys) {
+        if (!f.l || !f.r) continue;
+        if (f.u) aggregated.push(k);
+        else if (keyIssues.has(k)) rejected.push(keyIssues.get(k)!);
+      }
+      if (aggregated.length) result.issues.push({ ...unrecIssue!, keys: aggregated });
+      for (const iss of rejected) result.issues.push(iss);
     }
-
-    // Report only keys rejected by BOTH sides
-    const aggregated: string[] = [];
-    const rejected: errors.$ZodRawIssue[] = [];
-    for (const [k, f] of unrecKeys) {
-      if (!f.l || !f.r) continue;
-      if (f.u) aggregated.push(k);
-      else if (keyIssues.has(k)) rejected.push(keyIssues.get(k)!);
-    }
-    if (aggregated.length) result.issues.push({ ...unrecIssue!, keys: aggregated });
-    for (const iss of rejected) result.issues.push(iss);
   }
 
   const merged = mergeValues(left.value, right.value);
@@ -3478,12 +3517,14 @@ export const $ZodTuple: core.$constructor<$ZodTuple> = /*@__PURE__*/ core.$const
       });
     }
 
-    const out = def.rest && len > items.length ? Array(len) : [];
-    payload.value = memo ? memo.alloc(inst, payload, out, ctx) : out;
+    const full = len >= items.length;
+    const out = full ? Array(def.rest ? len : items.length) : [];
+    const target = memo ? memo.alloc(inst, payload, out, ctx) : out;
+    payload.value = target;
 
     let optout = items.length;
     let itemEnd = items.length;
-    if (len < items.length) {
+    if (!full) {
       if (backward) {
         optinStart ??= getTupleOptStart(items, "optin");
         optout = optinStart;
@@ -3501,8 +3542,9 @@ export const $ZodTuple: core.$constructor<$ZodTuple> = /*@__PURE__*/ core.$const
     }
 
     let proms: Promise<any>[] | undefined;
-    // run every non-truncated fixed item in parallel; handleTupleResults walks them in order for tail truncation
-    const itemResults: ParsePayload[] = new Array(itemEnd);
+    // when every fixed slot is present and sync, write directly to `target` without allocating `itemResults`
+    let itemResults: ParsePayload[] | undefined = full ? undefined : new Array(itemEnd);
+    let asyncStart = 0;
     // only tracked when there is a rest loop to skip
     const abortEarly = def.rest ? ctx?.abortEarly : undefined;
     let itemAborted = false;
@@ -3510,29 +3552,42 @@ export const $ZodTuple: core.$constructor<$ZodTuple> = /*@__PURE__*/ core.$const
       for (let i = 0; i < itemEnd; i++) {
         const r = items[i]._zod.run({ value: input[i], issues: [] }, ctx);
         if (r instanceof Promise) {
+          if (!itemResults) {
+            itemResults = new Array(itemEnd);
+            asyncStart = i;
+          }
           proms ??= [];
+          const resArr = itemResults;
           proms.push(
             r.then((rr) => {
-              itemResults[i] = rr;
+              resArr[i] = rr;
             })
           );
-        } else {
+        } else if (itemResults) {
           itemResults[i] = r;
           if (abortEarly && !itemAborted && r.issues.length) itemAborted = util.aborted(r);
+        } else if (r.issues.length === 0) {
+          target[i] = r.value;
+        } else {
+          handleArrayResult(r, payload, i);
+          if (abortEarly && !itemAborted) itemAborted = util.aborted(r);
         }
       }
 
       // sound because rest is non-empty exactly when every fixed index is present, the one case handleTupleResults cannot discard an item's issues
       if (def.rest && !itemAborted) {
+        const restZod = def.rest._zod;
         // the loop's own `let i` gives each async element its own index
         for (let i = items.length; i < len; i++) {
-          const result = def.rest._zod.run({ value: input[i], issues: [] }, ctx);
+          const result = restZod.run({ value: input[i], issues: [] }, ctx);
           if (result instanceof Promise) {
             proms ??= [];
             proms.push(result.then((r) => handleArrayResult(r, payload, i)));
+          } else if (result.issues.length === 0) {
+            target[i] = result.value;
           } else {
             handleArrayResult(result, payload, i);
-            if (abortEarly && result.issues.length !== 0 && util.aborted(result)) break;
+            if (abortEarly && util.aborted(result)) break;
           }
         }
       }
@@ -3542,9 +3597,16 @@ export const $ZodTuple: core.$constructor<$ZodTuple> = /*@__PURE__*/ core.$const
     }
 
     if (proms) {
-      return Promise.all(proms).then(() => handleTupleResults(itemResults, payload, items, input, optout, backward));
+      return Promise.all(proms).then(() => {
+        if (!itemResults) return payload;
+        if (full) {
+          for (let j = asyncStart; j < itemEnd; j++) handleArrayResult(itemResults[j], payload, j);
+          return payload;
+        }
+        return handleTupleResults(itemResults, payload, items, input, optout, backward);
+      });
     }
-    return handleTupleResults(itemResults, payload, items, input, optout, backward);
+    return itemResults ? handleTupleResults(itemResults, payload, items, input, optout, backward) : payload;
   };
   if (def.rest) capSize(inst, arraySize);
 });

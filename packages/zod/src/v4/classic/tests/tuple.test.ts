@@ -622,3 +622,17 @@ test("rest tuple enforces optinStart minimum length and matches fixed tuple abor
   expect(withDefault.parse(["a", "b", 1])).toEqual(["a", "b", 1]);
   expect(z.tuple([]).rest(z.string()).parse([])).toEqual([]);
 });
+
+test("full-length tuple preserves index-ordered issues across mixed sync and async items", async () => {
+  const mixed = z.tuple([z.string(), z.number().refine(async () => false, { message: "async-1" }), z.boolean()]);
+  const res = await mixed.safeParseAsync([123, 1, "bad"]);
+  expect(res.success).toBe(false);
+  expect(res.error!.issues.map((i) => i.path)).toEqual([[0], [1], [2]]);
+
+  const mixedRest = z
+    .tuple([z.string(), z.number().refine(async () => false, { message: "async-1" })])
+    .rest(z.boolean());
+  const resRest = await mixedRest.safeParseAsync(["ok", 1, "bad"]);
+  expect(resRest.success).toBe(false);
+  expect(resRest.error!.issues.map((i) => i.path).sort()).toEqual([[1], [2]]);
+});

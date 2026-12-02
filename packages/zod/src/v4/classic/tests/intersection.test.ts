@@ -412,3 +412,31 @@ test("intersection merges matching NaN values without throwing (#6639)", async (
     .and(z.unknown().transform(() => new Date(Number.NaN)));
   expect(Number.isNaN((invalidDateMerge.parse(null) as Date).getTime())).toBe(true);
 });
+
+test("intersection merge preserves -0 on left, ignores Object.prototype pollution, and reports nested array merge errors", () => {
+  // shared -0 vs 0 on object key and array index keeps left value
+  const objNegZero = z
+    .object({ n: z.number().transform(() => -0) })
+    .and(z.object({ n: z.number().transform(() => 0) }));
+  expect(Object.is(objNegZero.parse({ n: 1 }).n, -0)).toBe(true);
+
+  const arrNegZero = z.array(z.number().transform(() => -0)).and(z.array(z.number().transform(() => 0)));
+  expect(Object.is(arrNegZero.parse([1])[0], -0)).toBe(true);
+
+  // nested array merge merges objects and surfaces exact error path on mismatch
+  const nestedArr = z.array(z.object({ a: z.number() })).and(z.array(z.object({ a: z.number(), b: z.string() })));
+  expect(nestedArr.parse([{ a: 1, b: "x" }])).toEqual([{ a: 1, b: "x" }]);
+  const badNested = z
+    .array(z.object({ a: z.number() }))
+    .and(z.array(z.object({ a: z.number().transform((v) => v + 1) })));
+  expect(() => badNested.parse([{ a: 1 }])).toThrow('[0,"a"]');
+
+  // Object.prototype enumerable property must not break object mergeValues
+  (Object.prototype as any).__zodMergePollute = { nested: 1 };
+  try {
+    const disjoint = z.object({ a: z.string() }).and(z.object({ b: z.number() }));
+    expect(disjoint.parse({ a: "ok", b: 2 })).toEqual({ a: "ok", b: 2 });
+  } finally {
+    delete (Object.prototype as any).__zodMergePollute;
+  }
+});
