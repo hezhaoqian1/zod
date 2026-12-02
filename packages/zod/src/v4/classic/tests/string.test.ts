@@ -1619,3 +1619,25 @@ test("hash validation", () => {
   const hashWithMessage = z.hash("md5", { message: "Invalid MD5 hash" });
   expect(() => hashWithMessage.parse("invalid")).toThrow("Invalid MD5 hash");
 });
+
+test("length fast paths respect astral code points and pure overwrite checks keep isolated onattach", () => {
+  // two astral characters are 4 UTF-16 units but 2 code points
+  const emoji2 = "\u{1F600}\u{1F600}";
+  expect(z.string().min(2).safeParse(emoji2).success).toBe(true);
+  expect(z.string().min(3).safeParse(emoji2).success).toBe(false);
+  expect(z.string().max(2).safeParse(emoji2).success).toBe(true);
+  expect(z.string().max(1).safeParse(emoji2).success).toBe(false);
+  expect(z.string().length(2).safeParse(emoji2).success).toBe(true);
+  expect(z.string().length(4).safeParse(emoji2).success).toBe(false);
+  expect(z.string().min(0).safeParse("").success).toBe(true);
+
+  // shared pure overwrite tx functions still produce independent check instances
+  const t1 = z.trim();
+  const t2 = z.trim();
+  expect(t1).not.toBe(t2);
+  expect(t1._zod.onattach).not.toBe(t2._zod.onattach);
+  expect(t1._zod.def.tx).toBe(t2._zod.def.tx);
+  expect(z.string().trim().toLowerCase().parse("  AbC  ")).toBe("abc");
+  expect(z.string().toUpperCase().parse("ab")).toBe("AB");
+  expect(z.string().slugify().parse("Hello World!")).toBe("hello-world");
+});

@@ -1173,30 +1173,35 @@ export function _normalize(form?: "NFC" | "NFD" | "NFKC" | "NFKD" | (string & {}
 }
 
 // @__NO_SIDE_EFFECTS__
-function _pureOverwrite(tx: (input: string) => string): checks.$ZodCheckOverwrite<string> {
+function _pureTx(tx: (input: string) => string): (input: string) => string {
   (tx as { [util.PURE_OVERWRITE]?: boolean })[util.PURE_OVERWRITE] = true;
-  return _overwrite(tx);
+  return tx;
 }
+
+const trimTx = /*@__PURE__*/ _pureTx((input) => input.trim());
+const lowerTx = /*@__PURE__*/ _pureTx((input) => input.toLowerCase());
+const upperTx = /*@__PURE__*/ _pureTx((input) => input.toUpperCase());
+const slugifyTx = /*@__PURE__*/ _pureTx((input) => util.slugify(input));
 
 // trim
 // @__NO_SIDE_EFFECTS__
 export function _trim(): checks.$ZodCheckOverwrite<string> {
-  return _pureOverwrite((input) => input.trim());
+  return _overwrite(trimTx);
 }
 // toLowerCase
 // @__NO_SIDE_EFFECTS__
 export function _toLowerCase(): checks.$ZodCheckOverwrite<string> {
-  return _pureOverwrite((input) => input.toLowerCase());
+  return _overwrite(lowerTx);
 }
 // toUpperCase
 // @__NO_SIDE_EFFECTS__
 export function _toUpperCase(): checks.$ZodCheckOverwrite<string> {
-  return _pureOverwrite((input) => input.toUpperCase());
+  return _overwrite(upperTx);
 }
 // slugify
 // @__NO_SIDE_EFFECTS__
 export function _slugify(): checks.$ZodCheckOverwrite<string> {
-  return _pureOverwrite((input) => util.slugify(input));
+  return _overwrite(slugifyTx);
 }
 
 ///////  collections   ///////

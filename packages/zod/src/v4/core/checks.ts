@@ -65,19 +65,22 @@ export const $ZodCheckLessThan: core.$constructor<$ZodCheckLessThan> = /*@__PURE
   "$ZodCheckLessThan",
   (inst, def) => {
     $ZodCheck.init(inst, def);
-    const origin = numericOriginMap[typeof def.value as "number" | "bigint" | "object"];
+    const val = def.value;
+    const inc = def.inclusive;
+    const origin = numericOriginMap[typeof val as "number" | "bigint" | "object"];
 
     inst._zod.check = (payload) => {
-      if (def.inclusive ? payload.value <= def.value : payload.value < def.value) {
+      const input = payload.value;
+      if (inc ? input <= val : input < val) {
         return;
       }
 
       payload.issues.push({
-        origin: numericOriginMap[typeof payload.value as "number" | "bigint" | "object"] ?? origin,
+        origin: numericOriginMap[typeof input as "number" | "bigint" | "object"] ?? origin,
         code: "too_big",
-        maximum: typeof def.value === "object" ? def.value.getTime() : def.value,
-        input: payload.value,
-        inclusive: def.inclusive,
+        maximum: typeof val === "object" ? val.getTime() : val,
+        input,
+        inclusive: inc,
         inst,
         continue: !def.abort,
       });
@@ -107,19 +110,22 @@ export const $ZodCheckGreaterThan: core.$constructor<$ZodCheckGreaterThan> = /*@
   "$ZodCheckGreaterThan",
   (inst, def) => {
     $ZodCheck.init(inst, def);
-    const origin = numericOriginMap[typeof def.value as "number" | "bigint" | "object"];
+    const val = def.value;
+    const inc = def.inclusive;
+    const origin = numericOriginMap[typeof val as "number" | "bigint" | "object"];
 
     inst._zod.check = (payload) => {
-      if (def.inclusive ? payload.value >= def.value : payload.value > def.value) {
+      const input = payload.value;
+      if (inc ? input >= val : input > val) {
         return;
       }
 
       payload.issues.push({
-        origin: numericOriginMap[typeof payload.value as "number" | "bigint" | "object"] ?? origin,
+        origin: numericOriginMap[typeof input as "number" | "bigint" | "object"] ?? origin,
         code: "too_small",
-        minimum: typeof def.value === "object" ? def.value.getTime() : def.value,
-        input: payload.value,
-        inclusive: def.inclusive,
+        minimum: typeof val === "object" ? val.getTime() : val,
+        input,
+        inclusive: inc,
         inst,
         continue: !def.abort,
       });
@@ -150,22 +156,24 @@ export interface $ZodCheckMultipleOf<T extends number | bigint = number | bigint
 export const $ZodCheckMultipleOf: core.$constructor<$ZodCheckMultipleOf<number | bigint>> =
   /*@__PURE__*/ core.$constructor("$ZodCheckMultipleOf", (inst, def) => {
     $ZodCheck.init(inst, def);
+    const step = def.value;
+    const isBigInt = typeof step === "bigint";
 
     inst._zod.check = (payload) => {
-      if (typeof payload.value !== typeof def.value)
+      const input = payload.value;
+      if (isBigInt ? typeof input !== "bigint" : typeof input !== "number")
         throw new Error("Cannot mix number and bigint in multiple_of check.");
-      const isMultiple =
-        typeof payload.value === "bigint"
-          ? // `value % 0n` throws, and nothing is a multiple of zero — the number branch already fails this way via NaN
-            (def.value as bigint) !== BigInt(0) && payload.value % (def.value as bigint) === BigInt(0)
-          : util.floatSafeRemainder(payload.value, def.value as number) === 0;
+      const isMultiple = isBigInt
+        ? // `value % 0n` throws, and nothing is a multiple of zero — the number branch already fails this way via NaN
+          (step as bigint) !== BigInt(0) && (input as bigint) % (step as bigint) === BigInt(0)
+        : util.floatSafeRemainder(input as number, step as number) === 0;
 
       if (isMultiple) return;
       payload.issues.push({
-        origin: typeof payload.value as "number",
+        origin: isBigInt ? "bigint" : "number",
         code: "not_multiple_of",
-        divisor: def.value as number,
-        input: payload.value,
+        divisor: step as number,
+        input,
         inst,
         continue: !def.abort,
       });
@@ -245,16 +253,28 @@ export const $ZodCheckNumberFormat: core.$constructor<$ZodCheckNumberFormat> = /
   "$ZodCheckNumberFormat",
   (inst, def) => {
     $ZodCheck.init(inst, def); // no format checks
-    def.format = def.format || "float64";
+    const fmt = def.format || "float64";
+    def.format = fmt;
 
-    const isInt = def.format?.includes("int");
+    const isInt = fmt.includes("int");
+    const isInt32 = fmt === "int32";
+    const isUint32 = fmt === "uint32";
     const origin = isInt ? "int" : "number";
-    const [minimum, maximum] = util.NUMBER_FORMAT_RANGES[def.format];
+    const [minimum, maximum] = util.NUMBER_FORMAT_RANGES[fmt];
 
     inst._zod.check = (payload) => {
       const input = payload.value;
 
       if (isInt) {
+        if (
+          isInt32
+            ? typeof input === "number" && (input | 0) === input
+            : isUint32
+              ? typeof input === "number" && input >>> 0 === input
+              : Number.isSafeInteger(input)
+        ) {
+          return;
+        }
         if (!Number.isInteger(input)) {
           // invalid_format issue
           // payload.issues.push({
@@ -314,6 +334,8 @@ export const $ZodCheckNumberFormat: core.$constructor<$ZodCheckNumberFormat> = /
 
           return;
         }
+      } else if (typeof input === "number" && input >= minimum && input <= maximum) {
+        return;
       }
 
       if (input < minimum) {
@@ -424,16 +446,17 @@ export const $ZodCheckMaxSize: core.$constructor<$ZodCheckMaxSize> = /*@__PURE__
     $ZodCheck.init(inst, def);
 
     inst._zod.def.when ??= util.whenHasSize;
+    const max = def.maximum;
 
     inst._zod.check = (payload) => {
       const input = payload.value;
       const size = input.size;
 
-      if (size <= def.maximum) return;
+      if (size <= max) return;
       payload.issues.push({
         origin: util.getSizableOrigin(input),
         code: "too_big",
-        maximum: def.maximum,
+        maximum: max,
         inclusive: true,
         input,
         inst,
@@ -466,16 +489,17 @@ export const $ZodCheckMinSize: core.$constructor<$ZodCheckMinSize> = /*@__PURE__
     $ZodCheck.init(inst, def);
 
     inst._zod.def.when ??= util.whenHasSize;
+    const min = def.minimum;
 
     inst._zod.check = (payload) => {
       const input = payload.value;
       const size = input.size;
 
-      if (size >= def.minimum) return;
+      if (size >= min) return;
       payload.issues.push({
         origin: util.getSizableOrigin(input),
         code: "too_small",
-        minimum: def.minimum,
+        minimum: min,
         inclusive: true,
         input,
         inst,
@@ -508,19 +532,20 @@ export const $ZodCheckSizeEquals: core.$constructor<$ZodCheckSizeEquals> = /*@__
     $ZodCheck.init(inst, def);
 
     inst._zod.def.when ??= util.whenHasSize;
+    const target = def.size;
 
     inst._zod.check = (payload) => {
       const input = payload.value;
       const size = input.size;
-      if (size === def.size) return;
+      if (size === target) return;
 
-      const tooBig = size > def.size;
+      const tooBig = size > target;
       payload.issues.push({
         origin: util.getSizableOrigin(input),
-        ...(tooBig ? { code: "too_big", maximum: def.size } : { code: "too_small", minimum: def.size }),
+        ...(tooBig ? { code: "too_big", maximum: target } : { code: "too_small", minimum: target }),
         inclusive: true,
         exact: true,
-        input: payload.value,
+        input,
         inst,
         continue: !def.abort,
       });
@@ -552,19 +577,19 @@ export const $ZodCheckMaxLength: core.$constructor<$ZodCheckMaxLength> = /*@__PU
     $ZodCheck.init(inst, def);
 
     inst._zod.def.when ??= util.whenHasLength;
+    const max = def.maximum;
 
     inst._zod.check = (payload) => {
       const input = payload.value;
       const units = input.length;
       // Strings are measured in Unicode code points, not UTF-16 units. A code point is at most two units, so a string that already fits in units fits in code points; only an overflow has to be counted.
-      const length = typeof input === "string" && units > def.maximum ? util.codePointLength(input) : units;
-
-      if (length <= def.maximum) return;
+      if (units <= max) return;
+      if (typeof input === "string" && util.codePointLength(input) <= max) return;
       const origin = util.getLengthableOrigin(input);
       payload.issues.push({
         origin,
         code: "too_big",
-        maximum: def.maximum,
+        maximum: max,
         inclusive: true,
         input,
         inst,
@@ -597,22 +622,20 @@ export const $ZodCheckMinLength: core.$constructor<$ZodCheckMinLength> = /*@__PU
     $ZodCheck.init(inst, def);
 
     inst._zod.def.when ??= util.whenHasLength;
+    const min = def.minimum;
+    const min2 = min * 2;
 
     inst._zod.check = (payload) => {
       const input = payload.value;
       const units = input.length;
       // A code point is one or two UTF-16 units, so fewer units than the floor can never reach it and twice the floor always clears it. Only in between is the exact count in doubt.
-      const length =
-        typeof input === "string" && units >= def.minimum && units < def.minimum * 2
-          ? util.codePointLength(input)
-          : units;
-
-      if (length >= def.minimum) return;
+      if (units >= min2) return;
+      if (units >= min && (typeof input !== "string" || util.codePointLength(input) >= min)) return;
       const origin = util.getLengthableOrigin(input);
       payload.issues.push({
         origin,
         code: "too_small",
-        minimum: def.minimum,
+        minimum: min,
         inclusive: true,
         input,
         inst,
@@ -646,24 +669,23 @@ export const $ZodCheckLengthEquals: core.$constructor<$ZodCheckLengthEquals> = /
     $ZodCheck.init(inst, def);
 
     inst._zod.def.when ??= util.whenHasLength;
+    const len = def.length;
+    const len2 = len * 2;
 
     inst._zod.check = (payload) => {
       const input = payload.value;
       const units = input.length;
       // A code point is one or two UTF-16 units, so outside `[length, length * 2]` units the target is missed either way — and missed in the same direction in both measures.
-      const length =
-        typeof input === "string" && units >= def.length && units <= def.length * 2
-          ? util.codePointLength(input)
-          : units;
-      if (length === def.length) return;
+      const length = typeof input === "string" && units >= len && units <= len2 ? util.codePointLength(input) : units;
+      if (length === len) return;
       const origin = util.getLengthableOrigin(input);
-      const tooBig = length > def.length;
+      const tooBig = length > len;
       payload.issues.push({
         origin,
-        ...(tooBig ? { code: "too_big", maximum: def.length } : { code: "too_small", minimum: def.length }),
+        ...(tooBig ? { code: "too_big", maximum: len } : { code: "too_small", minimum: len }),
         inclusive: true,
         exact: true,
-        input: payload.value,
+        input,
         inst,
         continue: !def.abort,
       });
@@ -1208,9 +1230,10 @@ export const $ZodCheckOverwrite: core.$constructor<$ZodCheckOverwrite> = /*@__PU
   "$ZodCheckOverwrite",
   (inst, def) => {
     $ZodCheck.init(inst, def);
+    const tx = def.tx;
 
     inst._zod.check = (payload) => {
-      payload.value = def.tx(payload.value);
+      payload.value = tx(payload.value);
     };
   }
 );

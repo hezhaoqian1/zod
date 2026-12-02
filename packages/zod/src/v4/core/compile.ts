@@ -618,7 +618,7 @@ function generateChecks(
         generateMultipleOfCheck(doc, ctx, def, currentAccessor, knownType);
         break;
       case "number_format":
-        generateNumberFormatCheck(doc, ctx, def, currentAccessor);
+        generateNumberFormatCheck(doc, ctx, def, currentAccessor, knownType);
         break;
       case "min_length": {
         const min = numericOperand(def.minimum, "min_length");
@@ -811,20 +811,20 @@ function generateNumberFormatCheck(
   doc: Doc,
   ctx: CompileContext,
   def: checks.$ZodCheckNumberFormatDef,
-  accessor: string
+  accessor: string,
+  knownType?: KnownValueType
 ): void {
   const format = def.format;
+  const numGuard = knownType === "number" ? "" : `typeof ${accessor} !== "number" || `;
   switch (format) {
     case "safeint":
       doc.write(`if (!Number.isSafeInteger(${accessor})) ${ctx.fail}`);
       break;
     case "int32":
-      doc.write(
-        `if (!Number.isInteger(${accessor}) || ${accessor} < -2147483648 || ${accessor} > 2147483647) ${ctx.fail}`
-      );
+      doc.write(`if (${numGuard}(${accessor} | 0) !== ${accessor}) ${ctx.fail}`);
       break;
     case "uint32":
-      doc.write(`if (!Number.isInteger(${accessor}) || ${accessor} < 0 || ${accessor} > 4294967295) ${ctx.fail}`);
+      doc.write(`if (${numGuard}(${accessor} >>> 0) !== ${accessor}) ${ctx.fail}`);
       break;
     case "float32":
       // Float32 range per util.NUMBER_FORMAT_RANGES
@@ -1432,13 +1432,19 @@ function generateStringCheck(
 }
 
 function generateNumberCheck(doc: Doc, ctx: CompileContext, schema: SomeType, accessor: string): string {
-  // Runtime z.number() rejects NaN and ±Infinity. Number.isFinite covers both.
-  doc.write(`if (typeof ${accessor} !== "number" || !Number.isFinite(${accessor})) ${ctx.fail}`);
-
   // Mini factories like z.int(), z.int32(), z.uint32(), z.float32() bake a number_format check into the schema def itself (not into def.checks). Apply the same constraint here.
   const def = schema._zod.def as unknown as { check?: string; format?: string };
-  if (def.check === "number_format" && def.format) {
-    generateNumberFormatCheck(doc, ctx, { format: def.format } as checks.$ZodCheckNumberFormatDef, accessor);
+  const fmt = def.check === "number_format" ? def.format : undefined;
+  if (fmt === "int32" || fmt === "uint32" || fmt === "safeint") {
+    // bitwise int32/uint32 and Number.isSafeInteger already reject NaN and ±Infinity
+    doc.write(`if (typeof ${accessor} !== "number") ${ctx.fail}`);
+    generateNumberFormatCheck(doc, ctx, { format: fmt } as checks.$ZodCheckNumberFormatDef, accessor, "number");
+    return accessor;
+  }
+  // Runtime z.number() rejects NaN and ±Infinity. Number.isFinite covers both.
+  doc.write(`if (typeof ${accessor} !== "number" || !Number.isFinite(${accessor})) ${ctx.fail}`);
+  if (fmt) {
+    generateNumberFormatCheck(doc, ctx, { format: fmt } as checks.$ZodCheckNumberFormatDef, accessor, "number");
   }
   return accessor;
 }

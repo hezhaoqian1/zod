@@ -532,3 +532,39 @@ test("number formats are distinct at the type level", () => {
   expectTypeOf<Sql<z.ZodInt32>>().toEqualTypeOf<"INTEGER">();
   expectTypeOf<Sql<z.ZodFloat32>>().toEqualTypeOf<"REAL">();
 });
+
+test("number format fast paths match boundaries and reject non-number checks without throwing", () => {
+  for (const [schema, valid, invalid] of [
+    [
+      z.int32(),
+      [-2147483648, -0, 0, 2147483647],
+      [-2147483649, 2147483648, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY],
+    ],
+    [
+      z.uint32(),
+      [-0, 0, 4294967295],
+      [-1, 4294967296, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY],
+    ],
+    [
+      z.int(),
+      [Number.MIN_SAFE_INTEGER, -0, 0, Number.MAX_SAFE_INTEGER],
+      [Number.MIN_SAFE_INTEGER - 1, Number.MAX_SAFE_INTEGER + 1, 1.5, Number.NaN, Number.POSITIVE_INFINITY],
+    ],
+    [
+      z.float32(),
+      [-3.4028234663852886e38, -0, 0, 1.5, 3.4028234663852886e38],
+      [-3.5e38, 3.5e38, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY],
+    ],
+  ] as const) {
+    for (const v of valid) expect(schema.safeParse(v).success).toBe(true);
+    for (const v of invalid) expect(schema.safeParse(v).success).toBe(false);
+  }
+
+  // bigint and symbol inputs through unguarded checks must fail cleanly instead of throwing in bitwise ops
+  for (const fmt of [z.int32(), z.uint32(), z.int()] as const) {
+    const wrapped = z.any().check(fmt as never);
+    expect(wrapped.safeParse(1n).success).toBe(false);
+    expect(wrapped.safeParse(Symbol("x")).success).toBe(false);
+    expect(wrapped.safeParse("42").success).toBe(false);
+  }
+});
