@@ -3300,27 +3300,25 @@ export const $ZodIntersection: core.$constructor<$ZodIntersection> = /*@__PURE__
   }
 );
 
-export function mergeValues(
-  a: any,
-  b: any,
-  // the pairs open above and their outputs as triples up to `depth`, made once a shared key holds objects
-  open?: unknown[],
-  depth = 0
-): { valid: true; data: any } | { valid: false; mergeErrorPath: (string | number)[] } {
+const MERGE_FAIL = /*@__PURE__*/ Symbol();
+let _mergeErrPath: (string | number)[] | undefined;
+
+function mergeValuesInner(a: any, b: any, open?: unknown[], depth = 0): any {
   if (a === b || (Number.isNaN(a) && Number.isNaN(b))) {
-    return { valid: true, data: a };
+    return a;
   }
-  if (a instanceof Date && b instanceof Date && (+a === +b || (Number.isNaN(+a) && Number.isNaN(+b)))) {
-    return { valid: true, data: a };
+  if (a instanceof Date && b instanceof Date) {
+    const ta = a.getTime();
+    const tb = b.getTime();
+    if (ta === tb || (Number.isNaN(ta) && Number.isNaN(tb))) return a;
   }
   const isObj = util.isPlainObject(a) && util.isPlainObject(b);
   if (!isObj && (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length)) {
-    return { valid: false, mergeErrorPath: [] };
+    _mergeErrPath = [];
+    return MERGE_FAIL;
   }
   // a pair already open is a cycle, closed by its output in progress
-  if (open)
-    for (let i = 0; i < depth; i += 3)
-      if (open[i] === a && open[i + 1] === b) return { valid: true, data: open[i + 2] };
+  if (open) for (let i = 0; i < depth; i += 3) if (open[i] === a && open[i + 1] === b) return open[i + 2];
   const merged: any = isObj ? { ...a, ...b } : Array(a.length);
   if (open) {
     open[depth] = a;
@@ -3330,10 +3328,11 @@ export function mergeValues(
   if (isObj) {
     if (Object.prototype.hasOwnProperty.call(merged, "__proto__")) delete merged.__proto__;
     for (const key in a) {
-      // own and enumerable is exactly membership in `Object.keys(b)`, without a scan per key
+      // short-circuit disjoint keys before hasOwnProperty / propertyIsEnumerable
       if (
-        !Object.prototype.hasOwnProperty.call(a, key) ||
         key === "__proto__" ||
+        !(key in b) ||
+        !Object.prototype.hasOwnProperty.call(a, key) ||
         !Object.prototype.propertyIsEnumerable.call(b, key)
       ) {
         continue;
@@ -3345,14 +3344,12 @@ export function mergeValues(
         continue;
       }
       if (!open && x !== null && typeof x === "object") open = [a, b, merged];
-      const sharedValue = mergeValues(x, y, open, depth + 3);
-      if (!sharedValue.valid) {
-        return {
-          valid: false,
-          mergeErrorPath: [key, ...sharedValue.mergeErrorPath],
-        };
+      const sharedValue = mergeValuesInner(x, y, open, depth + 3);
+      if (sharedValue === MERGE_FAIL) {
+        _mergeErrPath!.unshift(key);
+        return MERGE_FAIL;
       }
-      merged[key] = sharedValue.data;
+      merged[key] = sharedValue;
     }
   } else {
     const len = (a as any[]).length;
@@ -3364,17 +3361,31 @@ export function mergeValues(
         continue;
       }
       if (!open && x !== null && typeof x === "object") open = [a, b, merged];
-      const sharedValue = mergeValues(x, y, open, depth + 3);
-      if (!sharedValue.valid) {
-        return {
-          valid: false,
-          mergeErrorPath: [i, ...sharedValue.mergeErrorPath],
-        };
+      const sharedValue = mergeValuesInner(x, y, open, depth + 3);
+      if (sharedValue === MERGE_FAIL) {
+        _mergeErrPath!.unshift(i);
+        return MERGE_FAIL;
       }
-      merged[i] = sharedValue.data;
+      merged[i] = sharedValue;
     }
   }
-  return { valid: true, data: merged };
+  return merged;
+}
+
+export function mergeValues(
+  a: any,
+  b: any,
+  // the pairs open above and their outputs as triples up to `depth`, made once a shared key holds objects
+  open?: unknown[],
+  depth = 0
+): { valid: true; data: any } | { valid: false; mergeErrorPath: (string | number)[] } {
+  const res = mergeValuesInner(a, b, open, depth);
+  if (res === MERGE_FAIL) {
+    const mergeErrorPath = _mergeErrPath!;
+    _mergeErrPath = undefined;
+    return { valid: false, mergeErrorPath };
+  }
+  return { valid: true, data: res };
 }
 
 function handleIntersectionResults(
@@ -3439,14 +3450,16 @@ function handleIntersectionResults(
     }
   }
 
-  const merged = mergeValues(left.value, right.value);
+  const merged = mergeValuesInner(left.value, right.value);
 
-  if (!merged.valid) {
+  if (merged === MERGE_FAIL) {
+    const mergeErrorPath = _mergeErrPath!;
+    _mergeErrPath = undefined;
     if (util.aborted(result)) return result;
-    throw new Error(`Unmergable intersection. Error path: ` + `${JSON.stringify(merged.mergeErrorPath)}`);
+    throw new Error(`Unmergable intersection. Error path: ` + `${JSON.stringify(mergeErrorPath)}`);
   }
 
-  result.value = merged.data;
+  result.value = merged;
   return result;
 }
 
@@ -4006,8 +4019,8 @@ export const $ZodRecord: core.$constructor<$ZodRecord> = /*@__PURE__*/ core.$con
           const key = inKeys[i]!;
           if (!recordKeys!.has(key)) {
             if (def.mode === "loose") {
-              // skip __proto__ so it can't replace the result prototype via the assignment setter on the plain {} we build into
-              if (key === "__proto__") continue;
+              // skip __proto__ so it can't replace the result prototype, and recheck live enumerability in case an earlier getter deleted or hid this key
+              if (key === "__proto__" || !Object.prototype.propertyIsEnumerable.call(input, key)) continue;
               out[key] = input[key];
             } else {
               unrecognized = unrecognized ?? [];

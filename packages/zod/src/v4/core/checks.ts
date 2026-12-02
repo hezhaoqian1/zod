@@ -67,24 +67,38 @@ export const $ZodCheckLessThan: core.$constructor<$ZodCheckLessThan> = /*@__PURE
     $ZodCheck.init(inst, def);
     const val = def.value;
     const inc = def.inclusive;
+    const isDate = val instanceof Date;
     const origin = numericOriginMap[typeof val as "number" | "bigint" | "object"];
 
-    inst._zod.check = (payload) => {
-      const input = payload.value;
-      if (inc ? input <= val : input < val) {
-        return;
-      }
-
-      payload.issues.push({
-        origin: numericOriginMap[typeof input as "number" | "bigint" | "object"] ?? origin,
-        code: "too_big",
-        maximum: typeof val === "object" ? val.getTime() : val,
-        input,
-        inclusive: inc,
-        inst,
-        continue: !def.abort,
-      });
-    };
+    inst._zod.check = isDate
+      ? (payload) => {
+          const input = payload.value;
+          const t = input instanceof Date ? input.getTime() : input;
+          const bound = val.getTime();
+          if (inc ? t <= bound : t < bound) return;
+          payload.issues.push({
+            origin: numericOriginMap[typeof input as "number" | "bigint" | "object"] ?? origin,
+            code: "too_big",
+            maximum: bound,
+            input,
+            inclusive: inc,
+            inst,
+            continue: !def.abort,
+          });
+        }
+      : (payload) => {
+          const input = payload.value;
+          if (inc ? (input as any) <= val : (input as any) < val) return;
+          payload.issues.push({
+            origin: numericOriginMap[typeof input as "number" | "bigint" | "object"] ?? origin,
+            code: "too_big",
+            maximum: typeof val === "object" ? (val as Date).getTime() : val,
+            input,
+            inclusive: inc,
+            inst,
+            continue: !def.abort,
+          });
+        };
   }
 );
 
@@ -112,24 +126,38 @@ export const $ZodCheckGreaterThan: core.$constructor<$ZodCheckGreaterThan> = /*@
     $ZodCheck.init(inst, def);
     const val = def.value;
     const inc = def.inclusive;
+    const isDate = val instanceof Date;
     const origin = numericOriginMap[typeof val as "number" | "bigint" | "object"];
 
-    inst._zod.check = (payload) => {
-      const input = payload.value;
-      if (inc ? input >= val : input > val) {
-        return;
-      }
-
-      payload.issues.push({
-        origin: numericOriginMap[typeof input as "number" | "bigint" | "object"] ?? origin,
-        code: "too_small",
-        minimum: typeof val === "object" ? val.getTime() : val,
-        input,
-        inclusive: inc,
-        inst,
-        continue: !def.abort,
-      });
-    };
+    inst._zod.check = isDate
+      ? (payload) => {
+          const input = payload.value;
+          const t = input instanceof Date ? input.getTime() : input;
+          const bound = val.getTime();
+          if (inc ? t >= bound : t > bound) return;
+          payload.issues.push({
+            origin: numericOriginMap[typeof input as "number" | "bigint" | "object"] ?? origin,
+            code: "too_small",
+            minimum: bound,
+            input,
+            inclusive: inc,
+            inst,
+            continue: !def.abort,
+          });
+        }
+      : (payload) => {
+          const input = payload.value;
+          if (inc ? (input as any) >= val : (input as any) > val) return;
+          payload.issues.push({
+            origin: numericOriginMap[typeof input as "number" | "bigint" | "object"] ?? origin,
+            code: "too_small",
+            minimum: typeof val === "object" ? (val as Date).getTime() : val,
+            input,
+            inclusive: inc,
+            inst,
+            continue: !def.abort,
+          });
+        };
   }
 );
 

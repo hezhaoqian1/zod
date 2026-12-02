@@ -439,4 +439,14 @@ test("intersection merge preserves -0 on left, ignores Object.prototype pollutio
   } finally {
     delete (Object.prototype as any).__zodMergePollute;
   }
+
+  // exported mergeValues preserves nested error path and equal/unequal Date behavior
+  expect(z.core.mergeValues({ a: { b: { c: 1 } } }, { a: { b: { c: 2 } } })).toEqual({
+    valid: false,
+    mergeErrorPath: ["a", "b", "c"],
+  });
+  const d1 = new Date(1000);
+  const d2 = new Date(1000);
+  expect(z.core.mergeValues(d1, d2)).toEqual({ valid: true, data: d1 });
+  expect(z.core.mergeValues(d1, new Date(2000))).toEqual({ valid: false, mergeErrorPath: [] });
 });

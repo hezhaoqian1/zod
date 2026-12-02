@@ -1256,4 +1256,18 @@ test("record key scan preserves string/symbol order and skips non-enumerable key
   const err = strRec.safeParse(input);
   expect(err.success).toBe(false);
   if (!err.success) expect(err.error.issues[0]?.path).toEqual([symOk]);
+
+  // exhaustive looseRecord skips extra keys deleted mid-walk by an earlier getter, matching compile
+  const looseEnum = z.looseRecord(z.enum(["a"]), z.number());
+  const cLooseEnum = z.compile(looseEnum, { strict: true });
+  const mk = () => ({
+    a: 1,
+    get x() {
+      delete (this as any).y;
+      return 10;
+    },
+    y: 20,
+  });
+  expect(looseEnum.parse(mk())).toEqual({ a: 1, x: 10 });
+  expect(cLooseEnum.parse(mk())).toEqual({ a: 1, x: 10 });
 });

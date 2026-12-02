@@ -90,3 +90,23 @@ test("min max getters", () => {
   expect(maxCheck.maxDate).toEqual(benchmarkDate);
   expect(maxCheck.max(beforeBenchmarkDate).maxDate).toEqual(beforeBenchmarkDate);
 });
+
+test("date bounds stay live across bound Date mutation and reject invalid Dates", () => {
+  const minD = new Date(1000);
+  const maxD = new Date(3000);
+  const schema = z.date().min(minD).max(maxD);
+  expect(schema.safeParse(new Date(2000)).success).toBe(true);
+  expect(schema.safeParse(new Date(500)).success).toBe(false);
+  expect(schema.safeParse(new Date(3500)).success).toBe(false);
+  expect(schema.safeParse(new Date(Number.NaN)).success).toBe(false);
+
+  // mutating the bound Date updates subsequent checks
+  minD.setTime(2500);
+  expect(schema.safeParse(new Date(2000)).success).toBe(false);
+  expect(schema.safeParse(new Date(2500)).success).toBe(true);
+
+  const excl = z.date().check(z.gt(new Date(1000)), z.lt(new Date(3000)));
+  expect(excl.safeParse(new Date(1000)).success).toBe(false);
+  expect(excl.safeParse(new Date(3000)).success).toBe(false);
+  expect(excl.safeParse(new Date(2000)).success).toBe(true);
+});
