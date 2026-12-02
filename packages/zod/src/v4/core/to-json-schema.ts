@@ -13,13 +13,9 @@ function own(obj: object, key: PropertyKey): any {
   return hasOwn(obj, key) ? (obj as Record<PropertyKey, any>)[key] : undefined;
 }
 
-function setProp(target: Record<string, any>, key: string, val: unknown): void {
-  if (key in target) assignProp(target, key, val);
-  else target[key] = val;
-}
-
 function assignProps<T extends object>(target: T, source: object): T {
-  for (const key of Object.keys(source)) setProp(target, key, (source as Record<string, unknown>)[key]);
+  for (const key of Object.keys(source))
+    assignProp(target, key as any, (source as Record<string, unknown>)[key] as any);
   return target;
 }
 
@@ -27,11 +23,16 @@ const NOOP_OVERRIDE = () => {};
 const CLONE_FALLBACK = {};
 
 // direct JSON-equivalent clone for plain objects/arrays; bails to native JSON round-trip for toJSON/exotics/bigint
-function cloneJSON(val: unknown, visiting: Set<object>): unknown {
+function _cloneJSON(val: unknown, visiting: Set<object>): unknown {
   if (val === null || typeof val === "string" || typeof val === "boolean") return val;
   if (typeof val === "number") return Number.isFinite(val) ? (val === 0 ? 0 : val) : null;
   if (typeof val !== "object") {
-    if (typeof val === "bigint") throw CLONE_FALLBACK;
+    if (
+      typeof val === "bigint" ||
+      (typeof val === "function" && typeof (val as { toJSON?: unknown }).toJSON === "function")
+    ) {
+      throw CLONE_FALLBACK;
+    }
     return undefined;
   }
   if (visiting.has(val)) throw new TypeError();
@@ -40,7 +41,7 @@ function cloneJSON(val: unknown, visiting: Set<object>): unknown {
     visiting.add(val);
     const out = new Array(val.length);
     for (let i = 0; i < val.length; i++) {
-      const el = cloneJSON(val[i], visiting);
+      const el = _cloneJSON(val[i], visiting);
       out[i] = el === undefined ? null : el;
     }
     visiting.delete(val);
@@ -51,11 +52,21 @@ function cloneJSON(val: unknown, visiting: Set<object>): unknown {
   visiting.add(val);
   const out: Record<string, unknown> = {};
   for (const k of Object.keys(val)) {
-    const v = cloneJSON((val as Record<string, unknown>)[k], visiting);
-    if (v !== undefined) setProp(out, k, v);
+    const v = _cloneJSON((val as Record<string, unknown>)[k], visiting);
+    if (v !== undefined) assignProp(out, k, v);
   }
   visiting.delete(val);
   return out;
+}
+
+/** @internal */
+export function cloneJSON(val: unknown): unknown {
+  try {
+    return _cloneJSON(val, new Set());
+  } catch (err) {
+    if (err !== CLONE_FALLBACK) throw err;
+    return JSON.parse(JSON.stringify(val));
+  }
 }
 
 export type Processor<T extends schemas.$ZodType = schemas.$ZodType> = (
@@ -1029,7 +1040,7 @@ export function finalize<T extends schemas.$ZodType>(
         if (hasOwn(inherited, "allOf") && !hasOwn(schema, "allOf")) (schema as any).allOf = inherited.allOf;
       } else {
         for (const key of Object.keys(inherited)) {
-          if (!hasOwn(schema, key)) setProp(schema, key, (inherited as Record<string, unknown>)[key]);
+          if (!hasOwn(schema, key)) assignProp(schema, key, (inherited as Record<string, unknown>)[key]);
         }
       }
 
@@ -1154,13 +1165,13 @@ export function finalize<T extends schemas.$ZodType>(
     for (const seen of ctx.seen.values()) {
       if (seen.def && seen.defId) {
         if (seen.def.id === seen.defId) delete seen.def.id;
-        setProp(defs, seen.defId, seen.def);
+        assignProp(defs, seen.defId, seen.def);
         hasDefs = true;
       }
     }
     if (ctx.extraDefs) {
       for (const [defId, def] of ctx.extraDefs) {
-        setProp(defs, defId, def);
+        assignProp(defs, defId, def);
         hasDefs = true;
       }
     }
@@ -1178,13 +1189,7 @@ export function finalize<T extends schemas.$ZodType>(
 
   try {
     // clone result cleanly without cycles so each finalize() call is independent even when the seen map is shared
-    let finalized: ZodStandardJSONSchemaPayload<T>;
-    try {
-      finalized = cloneJSON(result, new Set()) as ZodStandardJSONSchemaPayload<T>;
-    } catch (err) {
-      if (err !== CLONE_FALLBACK) throw err;
-      finalized = JSON.parse(JSON.stringify(result));
-    }
+    const finalized = cloneJSON(result) as ZodStandardJSONSchemaPayload<T>;
     defProp(finalized, "~standard", {
       value: {
         ...schema["~standard"],

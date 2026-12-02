@@ -1,11 +1,13 @@
+import type * as core from "../core/index.js";
 import type * as JSONSchema from "../core/json-schema.js";
 import { idnEmail } from "../core/regexes.js";
 import { type $ZodRegistry, globalRegistry } from "../core/registries.js";
-import { assignProp, defineLazy, isPlainObject } from "../core/util.js";
+import { cloneJSON } from "../core/to-json-schema.js";
+import { assignProp, defineLazy, initShape, isPlainObject } from "../core/util.js";
 import * as _checks from "./checks.js";
 import * as _iso from "./iso.js";
 import * as _schemas from "./schemas.js";
-import type { ZodNumber, ZodString, ZodType } from "./schemas.js";
+import type { ZodType } from "./schemas.js";
 
 // explicit factory table avoids barrel spreads pulling unused schemas like templateLiteral/template-nfa
 const z = {
@@ -149,6 +151,17 @@ const RECOGNIZED_KEYS = /*@__PURE__*/ new Set([
   "readOnly",
 ]);
 
+const CORE_METADATA_KEYS = [
+  "$id",
+  "id",
+  "$comment",
+  "$anchor",
+  "$vocabulary",
+  "$dynamicRef",
+  "$dynamicAnchor",
+] as const;
+const CONTENT_METADATA_KEYS = ["contentEncoding", "contentMediaType", "contentSchema"] as const;
+
 function isSchemaObject(value: unknown): value is JSONSchema.JSONSchema {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -179,7 +192,7 @@ function detectVersion(schema: JSONSchema.JSONSchema, defaultTarget?: JSONSchema
 
 // Positional schemas constrain the elements that are present; only minItems makes them required.
 function applyMinItems(items: ZodType[], minItems: number): ZodType[] {
-  return items.map((item, index) => (index < minItems ? item : item.optional()));
+  return items.map((item, index) => (index < minItems ? item : _schemas.optional(item)));
 }
 
 // Inverse of the encoding applied to $ref pointer segments in to-json-schema.ts. Per RFC 6901 the `~1` replacement must run before `~0`.
@@ -519,7 +532,10 @@ const OBJECT_ASSERTION_KEYS = [
 const ARRAY_ASSERTION_KEYS = ["items", "prefixItems", "additionalItems", "minItems", "maxItems", "contains"] as const;
 
 function hasAnyKey(schema: JSONSchema.JSONSchema, keys: readonly string[]): boolean {
-  return keys.some((k) => schema[k] !== undefined);
+  for (let i = 0; i < keys.length; i++) {
+    if (schema[keys[i]!] !== undefined) return true;
+  }
+  return false;
 }
 
 function guardDomain(
@@ -875,115 +891,141 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
 
   switch (type) {
     case "string": {
-      let stringSchema: ZodString = z.string();
+      const checks: core.$ZodCheck<string>[] = [];
 
-      // Apply format using .check() with Zod format functions
+      // Apply format using Zod format checks
       if (schema.format) {
-        const format = schema.format;
-        // Map common formats to Zod check functions
-        if (format === "email") {
-          stringSchema = stringSchema.check(z.email());
-        } else if (format === "idn-email") {
-          stringSchema = stringSchema.check(z.email({ pattern: idnEmail }));
-        } else if (format === "uri" || format === "uri-reference") {
-          stringSchema = stringSchema.check(z.url());
-        } else if (format === "uuid" || format === "guid") {
-          stringSchema = stringSchema.check(z.uuid());
-        } else if (format === "date-time") {
-          stringSchema = stringSchema.check(z.iso.datetime({ offset: true }));
-        } else if (format === "date") {
-          stringSchema = stringSchema.check(z.iso.date());
-        } else if (format === "time") {
-          stringSchema = stringSchema.check(z.regex(fullTime));
-        } else if (format === "duration") {
-          stringSchema = stringSchema.check(z.iso.duration());
-        } else if (format === "hostname") {
-          stringSchema = stringSchema.check(z.hostname());
-        } else if (format === "ipv4") {
-          stringSchema = stringSchema.check(z.ipv4());
-        } else if (format === "ipv6") {
-          stringSchema = stringSchema.check(z.ipv6());
-        } else if (format === "mac") {
-          stringSchema = stringSchema.check(z.mac());
-        } else if (format === "cidr") {
-          stringSchema = stringSchema.check(z.cidrv4());
-        } else if (format === "cidr-v6") {
-          stringSchema = stringSchema.check(z.cidrv6());
-        } else if (format === "base64") {
-          stringSchema = stringSchema.check(z.base64());
-        } else if (format === "base64url") {
-          stringSchema = stringSchema.check(z.base64url());
-        } else if (format === "e164") {
-          stringSchema = stringSchema.check(z.e164());
-        } else if (format === "credit_card") {
-          stringSchema = stringSchema.check(z.creditCard());
-        } else if (format === "iban") {
-          stringSchema = stringSchema.check(z.iban());
-        } else if (format === "jwt") {
-          stringSchema = stringSchema.check(z.jwt());
-        } else if (format === "emoji") {
-          stringSchema = stringSchema.check(z.emoji());
-        } else if (format === "nanoid") {
-          stringSchema = stringSchema.check(z.nanoid());
-        } else if (format === "cuid") {
-          stringSchema = stringSchema.check(z.cuid());
-        } else if (format === "cuid2") {
-          stringSchema = stringSchema.check(z.cuid2());
-        } else if (format === "ulid") {
-          stringSchema = stringSchema.check(z.ulid());
-        } else if (format === "xid") {
-          stringSchema = stringSchema.check(z.xid());
-        } else if (format === "ksuid") {
-          stringSchema = stringSchema.check(z.ksuid());
+        switch (schema.format) {
+          case "email":
+            checks.push(z.email());
+            break;
+          case "idn-email":
+            checks.push(z.email({ pattern: idnEmail }));
+            break;
+          case "uri":
+          case "uri-reference":
+            checks.push(z.url());
+            break;
+          case "uuid":
+          case "guid":
+            checks.push(z.uuid());
+            break;
+          case "date-time":
+            checks.push(z.iso.datetime({ offset: true }));
+            break;
+          case "date":
+            checks.push(z.iso.date());
+            break;
+          case "time":
+            checks.push(z.regex(fullTime));
+            break;
+          case "duration":
+            checks.push(z.iso.duration());
+            break;
+          case "hostname":
+            checks.push(z.hostname());
+            break;
+          case "ipv4":
+            checks.push(z.ipv4());
+            break;
+          case "ipv6":
+            checks.push(z.ipv6());
+            break;
+          case "mac":
+            checks.push(z.mac());
+            break;
+          case "cidr":
+            checks.push(z.cidrv4());
+            break;
+          case "cidr-v6":
+            checks.push(z.cidrv6());
+            break;
+          case "base64":
+            checks.push(z.base64());
+            break;
+          case "base64url":
+            checks.push(z.base64url());
+            break;
+          case "e164":
+            checks.push(z.e164());
+            break;
+          case "credit_card":
+            checks.push(z.creditCard());
+            break;
+          case "iban":
+            checks.push(z.iban());
+            break;
+          case "jwt":
+            checks.push(z.jwt());
+            break;
+          case "emoji":
+            checks.push(z.emoji());
+            break;
+          case "nanoid":
+            checks.push(z.nanoid());
+            break;
+          case "cuid":
+            checks.push(z.cuid());
+            break;
+          case "cuid2":
+            checks.push(z.cuid2());
+            break;
+          case "ulid":
+            checks.push(z.ulid());
+            break;
+          case "xid":
+            checks.push(z.xid());
+            break;
+          case "ksuid":
+            checks.push(z.ksuid());
+            break;
         }
-        // Note: json-string format is not currently supported by Zod
-        // Custom formats are ignored - keep as plain string
+        // Note: json-string format is not currently supported by Zod; custom formats are ignored
       }
 
       // Apply constraints
       if (typeof schema.minLength === "number") {
-        stringSchema = stringSchema.min(schema.minLength);
+        checks.push(z.minLength(schema.minLength));
       }
       if (typeof schema.maxLength === "number") {
-        stringSchema = stringSchema.max(schema.maxLength);
+        checks.push(z.maxLength(schema.maxLength));
       }
       if (schema.pattern) {
         // JSON Schema patterns are not implicitly anchored (match anywhere in string)
-        stringSchema = stringSchema.regex(compilePattern(schema.pattern));
+        checks.push(z.regex(compilePattern(schema.pattern)));
       }
 
-      zodSchema = stringSchema;
+      zodSchema = checks.length ? new _schemas.ZodString({ type: "string", checks }) : z.string();
       break;
     }
 
     case "number":
     case "integer": {
-      let numberSchema: ZodNumber = type === "integer" ? z.number().int() : z.number();
-
-      // Apply constraints
+      const checks: core.$ZodCheck<number>[] = [];
+      if (type === "integer") checks.push(_schemas.int());
 
       // In draft-04, `exclusiveMinimum: true` makes the sibling `minimum` exclusive rather than an independent bound, so the inclusive `.min()` is skipped; emitting it too would be dominated by the exclusive check and report a second, weaker issue.
       if (typeof schema.minimum === "number" && schema.exclusiveMinimum !== true) {
-        numberSchema = numberSchema.min(schema.minimum);
+        checks.push(_checks.gte(schema.minimum));
       }
       if (typeof schema.maximum === "number" && schema.exclusiveMaximum !== true) {
-        numberSchema = numberSchema.max(schema.maximum);
+        checks.push(_checks.lte(schema.maximum));
       }
       if (typeof schema.exclusiveMinimum === "number") {
-        numberSchema = numberSchema.gt(schema.exclusiveMinimum);
+        checks.push(_checks.gt(schema.exclusiveMinimum));
       } else if (schema.exclusiveMinimum === true && typeof schema.minimum === "number") {
-        numberSchema = numberSchema.gt(schema.minimum);
+        checks.push(_checks.gt(schema.minimum));
       }
       if (typeof schema.exclusiveMaximum === "number") {
-        numberSchema = numberSchema.lt(schema.exclusiveMaximum);
+        checks.push(_checks.lt(schema.exclusiveMaximum));
       } else if (schema.exclusiveMaximum === true && typeof schema.maximum === "number") {
-        numberSchema = numberSchema.lt(schema.maximum);
+        checks.push(_checks.lt(schema.maximum));
       }
       if (typeof schema.multipleOf === "number") {
-        numberSchema = numberSchema.multipleOf(schema.multipleOf);
+        checks.push(_checks.multipleOf(schema.multipleOf));
       }
 
-      zodSchema = numberSchema;
+      zodSchema = checks.length ? new _schemas.ZodNumber({ type: "number", checks }) : z.number();
       break;
     }
 
@@ -999,18 +1041,22 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
 
     case "object": {
       const shape: Record<string, ZodType> = {};
-      const properties = schema.properties || {};
-      const requiredSet = new Set(schema.required);
+      const properties = schema.properties;
+      const requiredSet = schema.required?.length ? new Set(schema.required) : undefined;
 
       const additionalSchema = isSchemaObject(schema.additionalProperties)
         ? convertSchema(schema.additionalProperties, ctx)
         : undefined;
 
+      let shapeCount = 0;
       // Convert properties - mark optional ones
-      for (const [key, propSchema] of Object.entries(properties)) {
-        const propZodSchema = convertSchema(propSchema as JSONSchema.JSONSchema, ctx);
-        // If not in required array, make it optional. assignProp so a __proto__ key becomes an own property instead of hitting the inherited setter
-        assignProp(shape, key, requiredSet.has(key) ? propZodSchema : propZodSchema.optional());
+      if (properties) {
+        for (const key of Object.keys(properties)) {
+          const propZodSchema = convertSchema(properties[key] as JSONSchema.JSONSchema, ctx);
+          // If not in required array, make it optional. assignProp so a __proto__ key becomes an own property instead of hitting the inherited setter
+          assignProp(shape, key, requiredSet?.has(key) ? propZodSchema : _schemas.optional(propZodSchema));
+          shapeCount++;
+        }
       }
 
       // Handle patternProperties
@@ -1025,15 +1071,15 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
           const patternValue = convertSchema(patternProps[pattern] as JSONSchema.JSONSchema, ctx);
           const regex = compilePattern(pattern);
           patterns.push(regex);
-          const keySchema = z.string().regex(regex);
+          const keySchema = new _schemas.ZodString({ type: "string", checks: [z.regex(regex)] });
           looseRecords.push(z.looseRecord(keySchema, patternValue));
         }
 
         // Build intersection: object schema + all pattern property records
         const schemasToIntersect: ZodType[] = [];
-        if (Object.keys(shape).length > 0) {
-          // Use passthrough so patternProperties can validate additional keys
-          schemasToIntersect.push(z.object(shape).passthrough());
+        if (shapeCount > 0) {
+          // Use looseObject so patternProperties can validate additional keys
+          schemasToIntersect.push(_schemas.looseObject(shape));
         }
         schemasToIntersect.push(...looseRecords);
 
@@ -1083,17 +1129,13 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
           });
         }
       } else {
-        // Handle additionalProperties. In JSON Schema, additionalProperties defaults to true (allow any extra properties). In Zod, objects strip unknown keys by default, so we need to handle this explicitly
-        const objectSchema = z.object(shape);
+        // Handle additionalProperties. In JSON Schema, additionalProperties defaults to true (allow any extra properties). In Zod, objects strip unknown keys by default, so construct strict/catchall/loose directly
         if (schema.additionalProperties === false) {
-          // Strict mode - no extra properties allowed
-          zodSchema = objectSchema.strict();
+          zodSchema = _schemas.strictObject(shape);
         } else if (additionalSchema) {
-          // Extra properties must match the specified schema
-          zodSchema = objectSchema.catchall(additionalSchema);
+          zodSchema = new _schemas.ZodObject(initShape({ type: "object", catchall: additionalSchema }, shape) as any);
         } else {
-          // additionalProperties is true or undefined - allow any extra properties (passthrough)
-          zodSchema = objectSchema.passthrough();
+          zodSchema = _schemas.looseObject(shape);
         }
       }
 
@@ -1102,7 +1144,12 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
       const hasKeyGuard = schema.propertyNames === false || propertyNamesObj !== undefined;
       const minProperties = typeof schema.minProperties === "number" ? schema.minProperties : undefined;
       const maxProperties = typeof schema.maxProperties === "number" ? schema.maxProperties : undefined;
-      const extraRequired = [...requiredSet].filter((k) => !Object.prototype.hasOwnProperty.call(properties, k));
+      const extraRequired: string[] = [];
+      if (requiredSet) {
+        for (const k of requiredSet) {
+          if (!properties || !Object.prototype.hasOwnProperty.call(properties, k)) extraRequired.push(k);
+        }
+      }
       // strict mode strips extra keys and object parse strips `__proto__`, so only those cases need the pre-pipe raw-input guard
       const needsPrePipeGuard =
         hasKeyGuard ||
@@ -1138,6 +1185,9 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
       // Check if this is a tuple (prefixItems or items as array)
       const prefixItems = schema.prefixItems;
       const items = schema.items;
+      const lengthChecks: core.$ZodCheck<unknown[]>[] = [];
+      if (typeof schema.minItems === "number") lengthChecks.push(z.minLength(schema.minItems));
+      if (typeof schema.maxItems === "number") lengthChecks.push(z.maxLength(schema.maxItems));
 
       if (prefixItems && Array.isArray(prefixItems)) {
         // Tuple with prefixItems (draft-2020-12)
@@ -1145,42 +1195,29 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
         const tupleItems = prefixItems.map((item) => convertSchema(item as JSONSchema.JSONSchema, ctx));
         const positionalItems = applyMinItems(tupleItems, minItems);
         const rest = !Array.isArray(items) ? getTupleRest(items, ctx) : undefined;
-        const tupleSchema = z.tuple(positionalItems as [ZodType, ...ZodType[]]);
-        zodSchema = rest ? tupleSchema.rest(rest) : tupleSchema;
-        // Apply minItems/maxItems constraints to tuples
-        if (typeof schema.minItems === "number") {
-          zodSchema = zodSchema.check(z.minLength(schema.minItems));
-        }
-        if (typeof schema.maxItems === "number") {
-          zodSchema = zodSchema.check(z.maxLength(schema.maxItems));
-        }
+        zodSchema = new _schemas.ZodTuple({
+          type: "tuple",
+          items: positionalItems as [ZodType, ...ZodType[]],
+          rest: rest ?? null,
+          ...(lengthChecks.length ? { checks: lengthChecks } : {}),
+        });
       } else if (Array.isArray(items)) {
         // Tuple with items array (draft-7)
         const minItems = typeof schema.minItems === "number" ? schema.minItems : 0;
         const tupleItems = items.map((item) => convertSchema(item as JSONSchema.JSONSchema, ctx));
         const positionalItems = applyMinItems(tupleItems, minItems);
         const rest = getTupleRest(schema.additionalItems, ctx);
-        const tupleSchema = z.tuple(positionalItems as [ZodType, ...ZodType[]]);
-        zodSchema = rest ? tupleSchema.rest(rest) : tupleSchema;
-        // Apply minItems/maxItems constraints to tuples
-        if (typeof schema.minItems === "number") {
-          zodSchema = zodSchema.check(z.minLength(schema.minItems));
-        }
-        if (typeof schema.maxItems === "number") {
-          zodSchema = zodSchema.check(z.maxLength(schema.maxItems));
-        }
+        zodSchema = new _schemas.ZodTuple({
+          type: "tuple",
+          items: positionalItems as [ZodType, ...ZodType[]],
+          rest: rest ?? null,
+          ...(lengthChecks.length ? { checks: lengthChecks } : {}),
+        });
       } else {
         const element = items !== undefined ? convertSchema(items as JSONSchema.JSONSchema, ctx) : z.any();
-        let arraySchema = z.array(element);
-
-        if (typeof schema.minItems === "number") {
-          arraySchema = arraySchema.min(schema.minItems);
-        }
-        if (typeof schema.maxItems === "number") {
-          arraySchema = arraySchema.max(schema.maxItems);
-        }
-
-        zodSchema = arraySchema;
+        zodSchema = lengthChecks.length
+          ? new _schemas.ZodArray({ type: "array", element, checks: lengthChecks })
+          : z.array(element);
       }
 
       // minContains/maxContains only constrain anything when `contains` itself is present
@@ -1266,20 +1303,21 @@ function convertSchema(rawSchema: JSONSchema.JSONSchema | boolean, ctx: Conversi
 
   let carriedMeta: { const?: unknown; enum?: unknown[] } | undefined;
   if (schema.$ref === undefined && !baseIsNever && !isOpenAPI30NullEnum(schema, ctx)) {
-    const hasExtra = hasAssertionKeywords(schema);
     if (schema.const !== undefined) {
+      const hasExtra = hasAssertionKeywords(schema);
       if (
         !isJsonPrimitive(schema.const) ||
         (schema.type !== undefined && (hasExtra || !allMatchJsonType([schema.const], schema.type)))
       ) {
-        carriedMeta = { const: JSON.parse(JSON.stringify(schema.const)) };
+        carriedMeta = { const: cloneJSON(schema.const) };
       }
     } else if (schema.enum !== undefined) {
+      const hasExtra = hasAssertionKeywords(schema);
       if (
         schema.enum.some((v) => !isJsonPrimitive(v)) ||
         (schema.type !== undefined && (hasExtra || !allMatchJsonType(schema.enum, schema.type)))
       ) {
-        carriedMeta = { enum: JSON.parse(JSON.stringify(schema.enum)) };
+        carriedMeta = { enum: cloneJSON(schema.enum) as unknown[] };
       }
     }
   }
@@ -1301,23 +1339,25 @@ function convertSchema(rawSchema: JSONSchema.JSONSchema | boolean, ctx: Conversi
 
   // Apply `default` so it wraps the fully-composed schema. This ensures `parse(undefined) -> default` works regardless of which branch of `convertBaseSchema` produced the inner schema (enum/const/not/typed/etc.).
   if (schema.default !== undefined) {
-    baseSchema = baseSchema.default(schema.default);
+    baseSchema = _schemas._default(baseSchema, schema.default as any);
   }
 
-  // Collect non-description annotation metadata into the user-supplied registry. Description is handled separately below via `.describe()` to preserve the contract that `schema.description` reads from globalRegistry.
-  const extraMeta: Record<string, unknown> = {};
+  // Collect non-description annotation metadata lazily into the user-supplied registry. Description is handled separately below via `.describe()` to preserve the contract that `schema.description` reads from globalRegistry.
+  let extraMeta: Record<string, unknown> | undefined;
+  const setMeta = (k: string, v: unknown) => {
+    if (!extraMeta) extraMeta = {};
+    assignProp(extraMeta, k, v);
+  };
 
-  const coreMetadataKeys = ["$id", "id", "$comment", "$anchor", "$vocabulary", "$dynamicRef", "$dynamicAnchor"];
-  for (const key of coreMetadataKeys) {
+  for (const key of CORE_METADATA_KEYS) {
     if (Object.prototype.hasOwnProperty.call(schema, key)) {
-      extraMeta[key] = schema[key];
+      setMeta(key, schema[key]);
     }
   }
 
-  const contentMetadataKeys = ["contentEncoding", "contentMediaType", "contentSchema"];
-  for (const key of contentMetadataKeys) {
+  for (const key of CONTENT_METADATA_KEYS) {
     if (Object.prototype.hasOwnProperty.call(schema, key)) {
-      extraMeta[key] = schema[key];
+      setMeta(key, schema[key]);
     }
   }
 
@@ -1327,37 +1367,37 @@ function convertSchema(rawSchema: JSONSchema.JSONSchema | boolean, ctx: Conversi
       (typeof schema.propertyNames === "boolean" || isSchemaObject(schema.propertyNames)) &&
       !containsRef(schema.propertyNames)
     ) {
-      extraMeta.propertyNames = schema.propertyNames;
+      setMeta("propertyNames", schema.propertyNames);
     }
-    for (const key of ["minProperties", "maxProperties"] as const) {
-      if (schema[key] !== undefined) extraMeta[key] = schema[key];
-    }
+    if (schema.minProperties !== undefined) setMeta("minProperties", schema.minProperties);
+    if (schema.maxProperties !== undefined) setMeta("maxProperties", schema.maxProperties);
     if (
       Array.isArray(schema.required) &&
-      schema.required.some((k) => !Object.prototype.hasOwnProperty.call(schema.properties ?? {}, k))
+      schema.required.some((k) => !schema.properties || !Object.prototype.hasOwnProperty.call(schema.properties, k))
     ) {
-      extraMeta.required = [...new Set(schema.required)];
+      setMeta("required", [...new Set(schema.required)]);
     }
   }
   if (schema.type === "array" && schema.$ref === undefined) {
     if (schema.contains !== undefined && !containsRef(schema.contains)) {
-      extraMeta.contains = schema.contains;
+      setMeta("contains", schema.contains);
     }
-    for (const key of ["uniqueItems", "minContains", "maxContains"] as const) {
-      if (schema[key] !== undefined) extraMeta[key] = schema[key];
-    }
+    if (schema.uniqueItems !== undefined) setMeta("uniqueItems", schema.uniqueItems);
+    if (schema.minContains !== undefined) setMeta("minContains", schema.minContains);
+    if (schema.maxContains !== undefined) setMeta("maxContains", schema.maxContains);
   }
   if (carriedMeta) {
+    if (!extraMeta) extraMeta = {};
     Object.assign(extraMeta, carriedMeta);
   }
 
   for (const key of Object.keys(schema)) {
     if (!RECOGNIZED_KEYS.has(key)) {
-      assignProp(extraMeta, key, schema[key]);
+      setMeta(key, schema[key]);
     }
   }
 
-  if (Object.keys(extraMeta).length > 0) {
+  if (extraMeta) {
     ctx.registry.add(baseSchema, extraMeta);
   }
 
@@ -1377,10 +1417,12 @@ export function fromJSONSchema(schema: JSONSchema.JSONSchema | boolean, params?:
     return schema ? z.any() : z.never();
   }
 
-  // Normalize input via a JSON round-trip. This guarantees the converter walks a plain, finite, JSON-valid object graph: cyclic inputs fail here, getter/Proxy-based properties are materialized into static values, and class instances collapse to plain objects.
+  // Normalize input via a JSON-equivalent clone. This guarantees the converter walks a plain, finite, JSON-valid object graph: cyclic inputs fail here, getter/Proxy-based properties are materialized into static values, and class instances collapse to plain objects.
   let normalized: JSONSchema.JSONSchema;
   try {
-    normalized = JSON.parse(JSON.stringify(schema));
+    const cloned = cloneJSON(schema);
+    if (cloned === undefined) throw new TypeError();
+    normalized = cloned as JSONSchema.JSONSchema;
   } catch {
     throw new Error("fromJSONSchema input is not valid JSON (possibly cyclic); use $defs/$ref for recursive schemas");
   }

@@ -5820,12 +5820,14 @@ test("toJSONSchema cloneJSON matches JSON round-trip semantics and isolates DAG/
     return this;
   };
   const withProto = JSON.parse('{"__proto__":{"p":1},"a":1}');
+  const fnWithToJSON = Object.assign(() => 1, { toJSON: () => "from-fn" });
   const out = z.toJSONSchema(z.string(), {
     override: ({ jsonSchema }) => {
       jsonSchema.negZero = -0;
       jsonSchema.specialNums = [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, -0];
       jsonSchema.dropped = undefined;
       jsonSchema.fn = () => 1;
+      jsonSchema.fnToJSON = fnWithToJSON;
       jsonSchema.arr = [1, undefined, () => 2, Symbol("s")];
       jsonSchema.date = new Date("2025-01-02T03:04:05.000Z");
       jsonSchema.selfToJSON = selfToJSON;
@@ -5840,6 +5842,7 @@ test("toJSONSchema cloneJSON matches JSON round-trip semantics and isolates DAG/
   expect(out.specialNums).toEqual([null, null, null, 0]);
   expect(Object.prototype.hasOwnProperty.call(out, "dropped")).toBe(false);
   expect(Object.prototype.hasOwnProperty.call(out, "fn")).toBe(false);
+  expect(out.fnToJSON).toBe("from-fn");
   expect(out.arr).toEqual([1, null, null, null]);
   expect(out.date).toBe("2025-01-02T03:04:05.000Z");
   expect(out.selfToJSON).toEqual({ ok: true });

@@ -2544,3 +2544,40 @@ test("fromJSONSchema ignores Object.prototype keyword pollution and handles non-
   expect(Object.isFrozen(parsedObj)).toBe(false);
   expect(meta).toEqual({ propertyNames: { minLength: 1 } });
 });
+
+test("fromJSONSchema cloneJSON input validation, callable toJSON, and assignProp safety", () => {
+  for (const bad of [undefined, () => {}, Symbol("s"), 1n]) {
+    expect(() => fromJSONSchema(bad as any)).toThrow("fromJSONSchema input is not valid JSON");
+  }
+  const cyc: Record<string, unknown> = { type: "object" };
+  cyc.self = cyc;
+  expect(() => fromJSONSchema(cyc as any)).toThrow("fromJSONSchema input is not valid JSON");
+
+  const fnSchema = Object.assign(() => {}, { toJSON: () => ({ type: "string", minLength: 2, maxLength: 5 }) });
+  const parsedFn = fromJSONSchema(fnSchema as any);
+  expect(parsedFn.parse("abc")).toBe("abc");
+  expect(parsedFn.safeParse("a").success).toBe(false);
+
+  // assignProp guards inherited setters on Object.prototype while fast-assigning clean keys
+  let setterHits = 0;
+  Object.defineProperty(Object.prototype, "__zodAssignGuard", {
+    configurable: true,
+    set() {
+      setterHits++;
+    },
+  });
+  const target: Record<string, unknown> = {};
+  try {
+    z.core.util.assignProp(target, "__zodAssignGuard", 1);
+    z.core.util.assignProp(target, "__proto__", { p: 1 });
+    z.core.util.assignProp(target, "clean", 2);
+  } finally {
+    delete (Object.prototype as any).__zodAssignGuard;
+  }
+  const protoKey = "__proto__";
+  expect(setterHits).toBe(0);
+  expect(target.__zodAssignGuard).toBe(1);
+  expect(Object.prototype.hasOwnProperty.call(target, protoKey)).toBe(true);
+  expect(target[protoKey]).toEqual({ p: 1 });
+  expect(target.clean).toBe(2);
+});

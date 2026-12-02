@@ -455,7 +455,9 @@ export function assignProp<T extends object, K extends PropertyKey>(
   prop: K,
   value: K extends keyof T ? T[K] : any
 ): void {
-  own(target, prop, value);
+  // plain assignment avoids defineProperty when the key cannot hit an existing or inherited accessor (including __proto__ and prototype pollution)
+  if (prop in target) own(target, prop, value);
+  else (target as any)[prop] = value;
 }
 
 /** A def's `shape` accessor, carrying whichever object it currently answers from. */
@@ -523,12 +525,6 @@ function deferProp(target: object, key: PropertyKey, getter: () => any): void {
   });
 }
 
-// Writes a settled key. A plain assignment is much cheaper than `defineProperty` and produces the same descriptor, but it runs whatever setter already answers to the key — an accessor this shape deferred, or an inherited one, which `__proto__` has on every object and prototype pollution can add for any name.
-function putProp(target: any, key: PropertyKey, value: any): void {
-  if (key in target) assignProp(target, key as any, value);
-  else target[key] = value;
-}
-
 /**
  * Copies `keys` of `source`'s shape onto `target`, each value passed through `wrap`.
  *
@@ -551,7 +547,7 @@ function mirrorShape(
       });
     } else {
       const val = Object.prototype.hasOwnProperty.call(desc, "value") ? desc.value : undefined;
-      putProp(target, key, wrap ? wrap(val, key) : val);
+      assignProp(target, key as any, wrap ? wrap(val, key) : val);
     }
   }
 }
@@ -562,7 +558,7 @@ function mirrorProps(target: object, source: Record<PropertyKey, any>): void {
     const desc = Object.getOwnPropertyDescriptor(source, key);
     if (!desc?.enumerable) continue;
     if (ownGet(desc)) deferProp(target, key, () => source[key as any]);
-    else putProp(target, key, Object.prototype.hasOwnProperty.call(desc, "value") ? desc.value : undefined);
+    else assignProp(target, key as any, Object.prototype.hasOwnProperty.call(desc, "value") ? desc.value : undefined);
   }
 }
 

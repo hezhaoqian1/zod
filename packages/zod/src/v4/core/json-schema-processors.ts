@@ -104,7 +104,7 @@ const contributors: Record<string, Contributor> = {
   mime_type: (agg, def) => intersectMime(agg, def.mime),
 };
 
-const EMPTY_AGG: CheckAggregate<any> = {};
+const EMPTY_AGG: CheckAggregate<any> = /*@__PURE__*/ Object.freeze({});
 
 export function aggregateChecks<N extends Bound = Bound>(
   schema: schemas.$ZodType,
@@ -502,9 +502,7 @@ export const objectProcessor: Processor<schemas.$ZodObject> = (schema, ctx, _jso
       ...params,
       path: [...params.path, "properties", key],
     });
-    // assignProp when key hits prototype/existing slots so __proto__ stays an own data property
-    if (key in props) assignProp(props, key, fieldSchema);
-    else props[key] = fieldSchema;
+    assignProp(props, key, fieldSchema);
     if (isInput ? inputOptin(field) === undefined : field._zod.optout === undefined) {
       requiredKeys.push(key);
     }
