@@ -1511,7 +1511,15 @@ export function isValidJWT(token: string, algorithm: util.JWTAlgorithm | null = 
     }
     const rem = dot1 & 3;
     if (rem === 1) return false;
-    const header = token.slice(0, dot1);
+    let header: string;
+    if (dot1 <= 128) {
+      // copy char codes so neither the 2-slot cache nor V8 RegExp.$_ retains the full token via SlicedString
+      const codes = new Array<number>(dot1);
+      for (let i = 0; i < dot1; i++) codes[i] = token.charCodeAt(i);
+      header = String.fromCharCode(...codes);
+    } else {
+      header = token.slice(0, dot1);
+    }
     if (!base64urlCharset.test(header)) return false;
     const base64 =
       header.indexOf("-") === -1 && header.indexOf("_") === -1 ? header : header.replace(/-/g, "+").replace(/_/g, "/");
