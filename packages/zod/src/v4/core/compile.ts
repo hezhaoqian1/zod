@@ -78,6 +78,8 @@ interface CompileContext {
   definite: boolean;
   /** Set once the subtree can return INVALID for input the interpreter accepts or throws on, which a construct reading INVALID as a miss must pass up instead. */
   bails: boolean;
+  /** Statement emitted on validation failure: `return INVALID;` at top level, or `break <label>;` inside an attempt block. */
+  fail: string;
 }
 
 // Union of all check types we support in AOT compilation
@@ -272,6 +274,7 @@ export function compileFn<T extends SomeType>(schema: T, options?: CompileFnOpti
     varCounter: 0,
     definite: true,
     bails: false,
+    fail: "return INVALID;",
   };
 
   const doc = new Doc(["input"]);
@@ -337,6 +340,34 @@ function trackBails(ctx: CompileContext, gen: () => void): boolean {
   return bails;
 }
 
+/** Emits a labeled attempt block without allocating an IIFE closure, redirecting failure jumps to `break <label>;`. */
+function emitAttempt(
+  doc: Doc,
+  ctx: CompileContext,
+  outputVar: string,
+  body: (d: Doc) => string | null,
+  buildsValue = true,
+  prefix = ""
+): boolean {
+  const label = newVar(ctx);
+  const prevFail = ctx.fail;
+  ctx.fail = `break ${label};`;
+  doc.write(`${prefix}${label}: {`);
+  let bails = false;
+  try {
+    bails = trackBails(ctx, () =>
+      doc.indented((d) => {
+        const res = body(d);
+        d.write(buildsValue ? `${outputVar} = ${res};` : `${outputVar} = true;`);
+      })
+    );
+  } finally {
+    ctx.fail = prevFail;
+  }
+  doc.write(`}`);
+  return bails;
+}
+
 // runs a child schema synchronously as a black box, throwing $ZodAsyncError on async results
 function runtimeRun(schema: SomeType, value: unknown): unknown {
   const result = (schema._zod.run as (p: ParsePayload, c: ParseContextInternal) => any)({ value, issues: [] }, {
@@ -374,6 +405,7 @@ function compileChild(
   const constantCounter = ctx.constantCounter;
   const varCounter = ctx.varCounter;
   const bails = ctx.bails;
+  const fail = ctx.fail;
   try {
     return generateCheck(doc, ctx, schema, accessor, needsValue);
   } catch (err) {
@@ -390,6 +422,7 @@ function compileChild(
     ctx.varCounter = varCounter;
     // an island answers exactly, so the abandoned attempt's bail-out no longer applies
     ctx.bails = bails;
+    ctx.fail = fail;
     // refuse to island subtrees with promises or async callbacks so ~standard.validate never runs them twice
     if (hasAsyncInSubtree(schema)) {
       throw new ZodCompileAsyncError(
@@ -470,7 +503,7 @@ function emitRuntimeIsland(doc: Doc, ctx: CompileContext, schema: SomeType, acce
   const runConst = addConstant(ctx, runtimeRun);
   const outVar = newVar(ctx);
   doc.write(`const ${outVar} = ${runConst}(${schemaConst}, ${accessor});`);
-  doc.write(`if (${outVar} === INVALID) return INVALID;`);
+  doc.write(`if (${outVar} === INVALID) ${ctx.fail}`);
   return outVar;
 }
 
@@ -519,7 +552,7 @@ function generateChecks(
         generateMultipleOfCheck(doc, ctx, def, currentAccessor, knownType);
         break;
       case "number_format":
-        generateNumberFormatCheck(doc, def, currentAccessor);
+        generateNumberFormatCheck(doc, ctx, def, currentAccessor);
         break;
       case "min_length": {
         const min = numericOperand(def.minimum, "min_length");
@@ -530,7 +563,7 @@ function generateChecks(
             currentAccessor,
             `${currentAccessor}.length >= ${min} && ${currentAccessor}.length < ${def.minimum * 2}`
           );
-          d.write(`if (!(${len} >= ${min})) return INVALID;`);
+          d.write(`if (!(${len} >= ${min})) ${ctx.fail}`);
         });
         break;
       }
@@ -538,7 +571,7 @@ function generateChecks(
         const max = numericOperand(def.maximum, "max_length");
         emitGuarded(!!when && !hasLength, "length", (d) => {
           const len = codePointLengthVar(d, ctx, currentAccessor, `${currentAccessor}.length > ${max}`);
-          d.write(`if (!(${len} <= ${max})) return INVALID;`);
+          d.write(`if (!(${len} <= ${max})) ${ctx.fail}`);
         });
         break;
       }
@@ -551,28 +584,28 @@ function generateChecks(
             currentAccessor,
             `${currentAccessor}.length >= ${exact} && ${currentAccessor}.length <= ${def.length * 2}`
           );
-          d.write(`if (${len} !== ${exact}) return INVALID;`);
+          d.write(`if (${len} !== ${exact}) ${ctx.fail}`);
         });
         break;
       }
       case "min_size": {
         const min = numericOperand(def.minimum, "min_size");
         emitGuarded(!!when && !hasSize, "size", (d) => {
-          d.write(`if (!(${currentAccessor}.size >= ${min})) return INVALID;`);
+          d.write(`if (!(${currentAccessor}.size >= ${min})) ${ctx.fail}`);
         });
         break;
       }
       case "max_size": {
         const max = numericOperand(def.maximum, "max_size");
         emitGuarded(!!when && !hasSize, "size", (d) => {
-          d.write(`if (!(${currentAccessor}.size <= ${max})) return INVALID;`);
+          d.write(`if (!(${currentAccessor}.size <= ${max})) ${ctx.fail}`);
         });
         break;
       }
       case "size_equals": {
         const exact = numericOperand(def.size, "size_equals");
         emitGuarded(!!when && !hasSize, "size", (d) => {
-          d.write(`if (${currentAccessor}.size !== ${exact}) return INVALID;`);
+          d.write(`if (${currentAccessor}.size !== ${exact}) ${ctx.fail}`);
         });
         break;
       }
@@ -590,7 +623,7 @@ function generateChecks(
         break;
       }
       case "bigint_format":
-        generateBigIntFormatCheck(doc, def, currentAccessor);
+        generateBigIntFormatCheck(doc, ctx, def, currentAccessor);
         break;
       case "mime_type":
         generateMimeTypeCheck(doc, ctx, def, currentAccessor);
@@ -665,7 +698,7 @@ function generateGreaterThanCheck(
   accessor: string
 ): void {
   const op = def.inclusive ? ">=" : ">";
-  doc.write(`if (!(${accessor} ${op} ${comparisonOperand(ctx, def.value)})) return INVALID;`);
+  doc.write(`if (!(${accessor} ${op} ${comparisonOperand(ctx, def.value)})) ${ctx.fail}`);
 }
 
 function generateLessThanCheck(
@@ -675,7 +708,7 @@ function generateLessThanCheck(
   accessor: string
 ): void {
   const op = def.inclusive ? "<=" : "<";
-  doc.write(`if (!(${accessor} ${op} ${comparisonOperand(ctx, def.value)})) return INVALID;`);
+  doc.write(`if (!(${accessor} ${op} ${comparisonOperand(ctx, def.value)})) ${ctx.fail}`);
 }
 
 function generateMultipleOfCheck(
@@ -692,44 +725,49 @@ function generateMultipleOfCheck(
       // runtime throws Error on type mismatch; bail so safeParse, validate, and unions match it instead of throwing TypeError
       ctx.definite = false;
       ctx.bails = true;
-      doc.write(`if (typeof ${accessor} !== "bigint") return INVALID;`);
+      doc.write(`if (typeof ${accessor} !== "bigint") ${ctx.fail}`);
     }
-    doc.write(`if (${accessor} % ${def.value}n !== 0n) return INVALID;`);
+    doc.write(`if (${accessor} % ${def.value}n !== 0n) ${ctx.fail}`);
   } else {
     const step = numericOperand(def.value, "multiple_of");
     if (knownType !== "number") {
       ctx.definite = false;
       ctx.bails = true;
-      doc.write(`if (typeof ${accessor} !== "number") return INVALID;`);
+      doc.write(`if (typeof ${accessor} !== "number") ${ctx.fail}`);
     }
     // float `%` has precision drift on sub-integer steps; defer to util.floatSafeRemainder
     const remainder = addConstant(ctx, util.floatSafeRemainder);
-    doc.write(`if (${remainder}(${accessor}, ${step}) !== 0) return INVALID;`);
+    doc.write(`if (${remainder}(${accessor}, ${step}) !== 0) ${ctx.fail}`);
   }
 }
 
-function generateNumberFormatCheck(doc: Doc, def: checks.$ZodCheckNumberFormatDef, accessor: string): void {
+function generateNumberFormatCheck(
+  doc: Doc,
+  ctx: CompileContext,
+  def: checks.$ZodCheckNumberFormatDef,
+  accessor: string
+): void {
   const format = def.format;
   switch (format) {
     case "safeint":
-      doc.write(`if (!Number.isSafeInteger(${accessor})) return INVALID;`);
+      doc.write(`if (!Number.isSafeInteger(${accessor})) ${ctx.fail}`);
       break;
     case "int32":
       doc.write(
-        `if (!Number.isInteger(${accessor}) || ${accessor} < -2147483648 || ${accessor} > 2147483647) return INVALID;`
+        `if (!Number.isInteger(${accessor}) || ${accessor} < -2147483648 || ${accessor} > 2147483647) ${ctx.fail}`
       );
       break;
     case "uint32":
-      doc.write(`if (!Number.isInteger(${accessor}) || ${accessor} < 0 || ${accessor} > 4294967295) return INVALID;`);
+      doc.write(`if (!Number.isInteger(${accessor}) || ${accessor} < 0 || ${accessor} > 4294967295) ${ctx.fail}`);
       break;
     case "float32":
       // Float32 range per util.NUMBER_FORMAT_RANGES
       doc.write(
-        `if (!Number.isFinite(${accessor}) || ${accessor} < -3.4028234663852886e38 || ${accessor} > 3.4028234663852886e38) return INVALID;`
+        `if (!Number.isFinite(${accessor}) || ${accessor} < -3.4028234663852886e38 || ${accessor} > 3.4028234663852886e38) ${ctx.fail}`
       );
       break;
     case "float64":
-      doc.write(`if (!Number.isFinite(${accessor})) return INVALID;`);
+      doc.write(`if (!Number.isFinite(${accessor})) ${ctx.fail}`);
       break;
     default: {
       void (format satisfies never);
@@ -738,15 +776,20 @@ function generateNumberFormatCheck(doc: Doc, def: checks.$ZodCheckNumberFormatDe
   }
 }
 
-function generateBigIntFormatCheck(doc: Doc, def: checks.$ZodCheckBigIntFormatDef, accessor: string): void {
+function generateBigIntFormatCheck(
+  doc: Doc,
+  ctx: CompileContext,
+  def: checks.$ZodCheckBigIntFormatDef,
+  accessor: string
+): void {
   const format = def.format;
   if (!format) return; // undefined format means no range check
   switch (format) {
     case "int64":
-      doc.write(`if (${accessor} < -9223372036854775808n || ${accessor} > 9223372036854775807n) return INVALID;`);
+      doc.write(`if (${accessor} < -9223372036854775808n || ${accessor} > 9223372036854775807n) ${ctx.fail}`);
       break;
     case "uint64":
-      doc.write(`if (${accessor} < 0n || ${accessor} > 18446744073709551615n) return INVALID;`);
+      doc.write(`if (${accessor} < 0n || ${accessor} > 18446744073709551615n) ${ctx.fail}`);
       break;
     default: {
       void (format satisfies never);
@@ -764,7 +807,7 @@ function generateMimeTypeCheck(
   const mimeTypes = def.mime;
   if (mimeTypes && mimeTypes.length > 0) {
     const mimeSet = addConstant(ctx, new Set(mimeTypes));
-    doc.write(`if (!${mimeSet}.has(${accessor}.type)) return INVALID;`);
+    doc.write(`if (!${mimeSet}.has(${accessor}.type)) ${ctx.fail}`);
   }
 }
 
@@ -776,7 +819,7 @@ function generatePropertiesChecks(
   accessor: string
 ): void {
   // matches the runtime gate: the base schema already typed the value, so only a nullish one is rejected
-  doc.write(`if (${accessor} == null) return INVALID;`);
+  doc.write(`if (${accessor} == null) ${ctx.fail}`);
   const shape = def.shape as Record<string | symbol, SomeType>;
   for (const key of Reflect.ownKeys(shape)) {
     // a symbol has no source literal, so it is hoisted as a constant
@@ -795,7 +838,7 @@ function generatePropertyCheck(
   accessor: string
 ): void {
   // matches the runtime gate: the base schema already typed the value, so only a nullish one is rejected
-  doc.write(`if (${accessor} == null) return INVALID;`);
+  doc.write(`if (${accessor} == null) ${ctx.fail}`);
   const key = def.property as string | symbol;
   const keyExpr = typeof key === "symbol" ? addConstant(ctx, key) : util.esc(key);
   // cache the property read so a getter runs once, matching the runtime
@@ -851,7 +894,7 @@ function generateCustomRefineCheck(doc: Doc, ctx: CompileContext, check: CustomC
     doc.write(`const ${resVar} = ${fnConst}(${accessor});`);
     // A thenable is truthy, so it would otherwise read as a pass. It is not a rejection either: the interpreter throws, and INVALID inside a union would just hand the parse to the next branch.
     doc.write(`if (${resVar} instanceof Promise) ${throwAsyncConst}(${resVar});`);
-    doc.write(`if (!${resVar}) return INVALID;`);
+    doc.write(`if (!${resVar}) ${ctx.fail}`);
     // A `.refine()` predicate only answers yes or no; it cannot rewrite the value.
     return accessor;
   }
@@ -875,7 +918,7 @@ function generateCustomRefineCheck(doc: Doc, ctx: CompileContext, check: CustomC
     const helperConst = addUserConstant(ctx, helperFn);
     const outVar = newVar(ctx);
     doc.write(`const ${outVar} = ${helperConst}(${accessor});`);
-    doc.write(`if (${outVar} === INVALID) return INVALID;`);
+    doc.write(`if (${outVar} === INVALID) ${ctx.fail}`);
     return outVar;
   }
   throw new ZodCompileUnsupportedError("custom check without a predicate or check function");
@@ -956,7 +999,7 @@ function generateStringFormatCheck(
     if (def.pattern instanceof RegExp && (customFn as { [util.REGEX_FORMAT]?: boolean })[util.REGEX_FORMAT]) {
       const patternConst = addConstant(ctx, def.pattern);
       doc.write(`${patternConst}.lastIndex = 0;`);
-      doc.write(`if (!${patternConst}.test(${accessor})) return INVALID;`);
+      doc.write(`if (!${patternConst}.test(${accessor})) ${ctx.fail}`);
       return accessor;
     }
     if (isAsyncFunction(customFn)) {
@@ -967,50 +1010,50 @@ function generateStringFormatCheck(
     const resVar = newVar(ctx);
     doc.write(`const ${resVar} = ${fnConst}(${accessor});`);
     doc.write(`if (${resVar} instanceof Promise) ${throwAsyncConst}(${resVar});`);
-    doc.write(`if (!${resVar}) return INVALID;`);
+    doc.write(`if (!${resVar}) ${ctx.fail}`);
     return accessor;
   }
 
   // Some string formats do runtime validation beyond their advertised pattern. For cheap pure utility checks, hoist the runtime function and call it so the fast path stays correct without cloning the utility logic into codegen.
   if (fmt === "base64") {
     const validator = addConstant(ctx, isValidBase64);
-    doc.write(`if (!${validator}(${accessor})) return INVALID;`);
+    doc.write(`if (!${validator}(${accessor})) ${ctx.fail}`);
     return accessor;
   }
   if (fmt === "base64url") {
     const validator = addConstant(ctx, isValidBase64URL);
-    doc.write(`if (!${validator}(${accessor})) return INVALID;`);
+    doc.write(`if (!${validator}(${accessor})) ${ctx.fail}`);
     return accessor;
   }
   if (fmt === "jwt") {
     const validator = addConstant(ctx, isValidJWT);
     const alg = addConstant(ctx, (def as unknown as { alg?: util.JWTAlgorithm }).alg ?? null);
-    doc.write(`if (!${validator}(${accessor}, ${alg})) return INVALID;`);
+    doc.write(`if (!${validator}(${accessor}, ${alg})) ${ctx.fail}`);
     return accessor;
   }
   if (fmt === "ipv6") {
     const validator = addConstant(ctx, isValidIPv6);
-    doc.write(`if (!${validator}(${accessor})) return INVALID;`);
+    doc.write(`if (!${validator}(${accessor})) ${ctx.fail}`);
     return accessor;
   }
   if (fmt === "cidrv6") {
     const validator = addConstant(ctx, isValidCIDRv6);
-    doc.write(`if (!${validator}(${accessor})) return INVALID;`);
+    doc.write(`if (!${validator}(${accessor})) ${ctx.fail}`);
     return accessor;
   }
   if (fmt === "credit_card") {
     const validator = addConstant(ctx, isValidCreditCard);
-    doc.write(`if (!${validator}(${accessor})) return INVALID;`);
+    doc.write(`if (!${validator}(${accessor})) ${ctx.fail}`);
     return accessor;
   }
   if (fmt === "iban") {
     const validator = addConstant(ctx, isValidIBAN);
-    doc.write(`if (!${validator}(${accessor})) return INVALID;`);
+    doc.write(`if (!${validator}(${accessor})) ${ctx.fail}`);
     return accessor;
   }
   if (fmt === "emoji" && isDefaultEmojiPattern(def.pattern)) {
     const validator = addConstant(ctx, isValidEmoji);
-    doc.write(`if (!${validator}(${accessor})) return INVALID;`);
+    doc.write(`if (!${validator}(${accessor})) ${ctx.fail}`);
     return accessor;
   }
   const formatDef = def as unknown as { normalize?: boolean; hostname?: unknown; protocol?: unknown };
@@ -1026,7 +1069,7 @@ function generateStringFormatCheck(
       // runtime $ZodURL catches non-string errors and runs custom .trim() objects; bail to runtime when value type is unguarded
       ctx.definite = false;
       ctx.bails = true;
-      doc.write(`if (typeof ${accessor} !== "string") return INVALID;`);
+      doc.write(`if (typeof ${accessor} !== "string") ${ctx.fail}`);
     }
     const parseConst = addConstant(ctx, validateURL);
     const defConst = addConstant(ctx, def);
@@ -1034,14 +1077,14 @@ function generateStringFormatCheck(
     const urlVar = newVar(ctx);
     doc.write(`const ${trimVar} = ${accessor}.trim();`);
     doc.write(`const ${urlVar} = ${parseConst}(${trimVar}, ${defConst});`);
-    doc.write(`if (typeof ${urlVar} === "number") return INVALID;`);
+    doc.write(`if (typeof ${urlVar} === "number") ${ctx.fail}`);
     if (formatDef.hostname !== undefined) {
       const hostnameConst = addConstant(ctx, urlHostnameOk);
-      doc.write(`if (!${hostnameConst}(${urlVar}, ${defConst}.hostname)) return INVALID;`);
+      doc.write(`if (!${hostnameConst}(${urlVar}, ${defConst}.hostname)) ${ctx.fail}`);
     }
     if (formatDef.protocol !== undefined) {
       const protocolConst = addConstant(ctx, urlProtocolOk);
-      doc.write(`if (!${protocolConst}(${urlVar}, ${defConst}.protocol)) return INVALID;`);
+      doc.write(`if (!${protocolConst}(${urlVar}, ${defConst}.protocol)) ${ctx.fail}`);
     }
     if (!needsValue) return null;
     const outputVar = newVar(ctx);
@@ -1054,7 +1097,7 @@ function generateStringFormatCheck(
   if (PATTERN_IS_COMPLETE.has(fmt) && def.pattern) {
     const patternConst = addConstant(ctx, def.pattern);
     doc.write(`${patternConst}.lastIndex = 0;`);
-    doc.write(`if (!${patternConst}.test(${accessor})) return INVALID;`);
+    doc.write(`if (!${patternConst}.test(${accessor})) ${ctx.fail}`);
     return accessor;
   }
 
@@ -1064,25 +1107,23 @@ function generateStringFormatCheck(
       // A regex check with a pattern returned above. Reaching here means there is no pattern to test, and accepting unconditionally would pass every input, so hand the schema back to the runtime.
       throw new ZodCompileUnsupportedError("regex format without a pattern");
     case "lowercase":
-      doc.write(`if (${accessor} !== ${accessor}.toLowerCase()) return INVALID;`);
+      doc.write(`if (${accessor} !== ${accessor}.toLowerCase()) ${ctx.fail}`);
       break;
     case "uppercase":
-      doc.write(`if (${accessor} !== ${accessor}.toUpperCase()) return INVALID;`);
+      doc.write(`if (${accessor} !== ${accessor}.toUpperCase()) ${ctx.fail}`);
       break;
     case "includes": {
       const d = def as checks.$ZodCheckIncludesDef;
       doc.write(
-        `if (!${accessor}.includes(${util.esc(d.includes)}${d.position === undefined ? "" : `, ${numericOperand(d.position, fmt)}`})) return INVALID;`
+        `if (!${accessor}.includes(${util.esc(d.includes)}${d.position === undefined ? "" : `, ${numericOperand(d.position, fmt)}`})) ${ctx.fail}`
       );
       break;
     }
     case "starts_with":
-      doc.write(
-        `if (!${accessor}.startsWith(${util.esc((def as checks.$ZodCheckStartsWithDef).prefix)})) return INVALID;`
-      );
+      doc.write(`if (!${accessor}.startsWith(${util.esc((def as checks.$ZodCheckStartsWithDef).prefix)})) ${ctx.fail}`);
       break;
     case "ends_with":
-      doc.write(`if (!${accessor}.endsWith(${util.esc((def as checks.$ZodCheckEndsWithDef).suffix)})) return INVALID;`);
+      doc.write(`if (!${accessor}.endsWith(${util.esc((def as checks.$ZodCheckEndsWithDef).suffix)})) ${ctx.fail}`);
       break;
     default: {
       void (format satisfies never);
@@ -1172,24 +1213,24 @@ function generateCheck(
       knownType = "string";
       break;
     case "number":
-      typeAccessor = generateNumberCheck(doc, schema, accessor);
+      typeAccessor = generateNumberCheck(doc, ctx, schema, accessor);
       knownType = "number";
       break;
     case "boolean":
-      typeAccessor = generateBooleanCheck(doc, accessor);
+      typeAccessor = generateBooleanCheck(doc, ctx, accessor);
       break;
     case "bigint":
-      typeAccessor = generateBigIntCheck(doc, schema, accessor);
+      typeAccessor = generateBigIntCheck(doc, ctx, schema, accessor);
       knownType = "bigint";
       break;
     case "symbol":
-      typeAccessor = generateSymbolCheck(doc, accessor);
+      typeAccessor = generateSymbolCheck(doc, ctx, accessor);
       break;
     case "undefined":
-      typeAccessor = generateUndefinedCheck(doc, accessor);
+      typeAccessor = generateUndefinedCheck(doc, ctx, accessor);
       break;
     case "null":
-      typeAccessor = generateNullCheck(doc, accessor);
+      typeAccessor = generateNullCheck(doc, ctx, accessor);
       break;
     case "any":
     case "unknown":
@@ -1197,18 +1238,18 @@ function generateCheck(
       typeAccessor = accessor;
       break;
     case "never":
-      doc.write("return INVALID;");
+      doc.write(ctx.fail);
       typeAccessor = accessor;
       break;
     case "void":
-      typeAccessor = generateVoidCheck(doc, accessor);
+      typeAccessor = generateVoidCheck(doc, ctx, accessor);
       break;
     case "nan":
-      typeAccessor = generateNaNCheck(doc, accessor);
+      typeAccessor = generateNaNCheck(doc, ctx, accessor);
       knownType = "number";
       break;
     case "date":
-      typeAccessor = generateDateCheck(doc, accessor);
+      typeAccessor = generateDateCheck(doc, ctx, accessor);
       break;
     case "object":
       typeAccessor = generateObjectCheck(doc, ctx, schema, accessor, buildsValue);
@@ -1285,7 +1326,7 @@ function generateCheck(
       hasSize = true;
       break;
     case "file":
-      typeAccessor = generateFileCheck(doc, accessor);
+      typeAccessor = generateFileCheck(doc, ctx, accessor);
       break;
     case "template_literal":
       typeAccessor = generateTemplateLiteralCheck(doc, ctx, schema, accessor);
@@ -1327,7 +1368,7 @@ function generateStringCheck(
   accessor: string,
   needsValue = true
 ): string | null {
-  doc.write(`if (typeof ${accessor} !== "string") return INVALID;`);
+  doc.write(`if (typeof ${accessor} !== "string") ${ctx.fail}`);
 
   // z.email() carries its format on the def, z.string().email() in def.checks; both route here so the format table has no second copy to drift from.
   const def = schema._zod.def as unknown as StringFormatDef & { format?: string };
@@ -1335,68 +1376,68 @@ function generateStringCheck(
   return generateStringFormatCheck(doc, ctx, def, accessor, needsValue, true);
 }
 
-function generateNumberCheck(doc: Doc, schema: SomeType, accessor: string): string {
+function generateNumberCheck(doc: Doc, ctx: CompileContext, schema: SomeType, accessor: string): string {
   // Runtime z.number() rejects NaN and ±Infinity. Number.isFinite covers both.
-  doc.write(`if (typeof ${accessor} !== "number" || !Number.isFinite(${accessor})) return INVALID;`);
+  doc.write(`if (typeof ${accessor} !== "number" || !Number.isFinite(${accessor})) ${ctx.fail}`);
 
   // Mini factories like z.int(), z.int32(), z.uint32(), z.float32() bake a number_format check into the schema def itself (not into def.checks). Apply the same constraint here.
   const def = schema._zod.def as unknown as { check?: string; format?: string };
   if (def.check === "number_format" && def.format) {
-    generateNumberFormatCheck(doc, { format: def.format } as checks.$ZodCheckNumberFormatDef, accessor);
+    generateNumberFormatCheck(doc, ctx, { format: def.format } as checks.$ZodCheckNumberFormatDef, accessor);
   }
   return accessor;
 }
 
-function generateBooleanCheck(doc: Doc, accessor: string): string {
-  doc.write(`if (typeof ${accessor} !== "boolean") return INVALID;`);
+function generateBooleanCheck(doc: Doc, ctx: CompileContext, accessor: string): string {
+  doc.write(`if (typeof ${accessor} !== "boolean") ${ctx.fail}`);
   return accessor;
 }
 
-function generateBigIntCheck(doc: Doc, schema: SomeType, accessor: string): string {
-  doc.write(`if (typeof ${accessor} !== "bigint") return INVALID;`);
+function generateBigIntCheck(doc: Doc, ctx: CompileContext, schema: SomeType, accessor: string): string {
+  doc.write(`if (typeof ${accessor} !== "bigint") ${ctx.fail}`);
 
   // Handle bigint format (int64, uint64) directly on the schema def
   const def = schema._zod.def as unknown as { format?: string };
   if (def.format) {
     switch (def.format) {
       case "int64":
-        doc.write(`if (${accessor} < -9223372036854775808n || ${accessor} > 9223372036854775807n) return INVALID;`);
+        doc.write(`if (${accessor} < -9223372036854775808n || ${accessor} > 9223372036854775807n) ${ctx.fail}`);
         break;
       case "uint64":
-        doc.write(`if (${accessor} < 0n || ${accessor} > 18446744073709551615n) return INVALID;`);
+        doc.write(`if (${accessor} < 0n || ${accessor} > 18446744073709551615n) ${ctx.fail}`);
         break;
     }
   }
   return accessor;
 }
 
-function generateSymbolCheck(doc: Doc, accessor: string): string {
-  doc.write(`if (typeof ${accessor} !== "symbol") return INVALID;`);
+function generateSymbolCheck(doc: Doc, ctx: CompileContext, accessor: string): string {
+  doc.write(`if (typeof ${accessor} !== "symbol") ${ctx.fail}`);
   return accessor;
 }
 
-function generateUndefinedCheck(doc: Doc, accessor: string): string {
-  doc.write(`if (${accessor} !== undefined) return INVALID;`);
+function generateUndefinedCheck(doc: Doc, ctx: CompileContext, accessor: string): string {
+  doc.write(`if (${accessor} !== undefined) ${ctx.fail}`);
   return accessor;
 }
 
-function generateNullCheck(doc: Doc, accessor: string): string {
-  doc.write(`if (${accessor} !== null) return INVALID;`);
+function generateNullCheck(doc: Doc, ctx: CompileContext, accessor: string): string {
+  doc.write(`if (${accessor} !== null) ${ctx.fail}`);
   return accessor;
 }
 
-function generateVoidCheck(doc: Doc, accessor: string): string {
-  doc.write(`if (${accessor} !== undefined) return INVALID;`);
+function generateVoidCheck(doc: Doc, ctx: CompileContext, accessor: string): string {
+  doc.write(`if (${accessor} !== undefined) ${ctx.fail}`);
   return accessor;
 }
 
-function generateNaNCheck(doc: Doc, accessor: string): string {
-  doc.write(`if (typeof ${accessor} !== "number" || !Number.isNaN(${accessor})) return INVALID;`);
+function generateNaNCheck(doc: Doc, ctx: CompileContext, accessor: string): string {
+  doc.write(`if (typeof ${accessor} !== "number" || !Number.isNaN(${accessor})) ${ctx.fail}`);
   return accessor;
 }
 
-function generateDateCheck(doc: Doc, accessor: string): string {
-  doc.write(`if (!(${accessor} instanceof Date) || Number.isNaN(${accessor}.getTime())) return INVALID;`);
+function generateDateCheck(doc: Doc, ctx: CompileContext, accessor: string): string {
+  doc.write(`if (!(${accessor} instanceof Date) || Number.isNaN(${accessor}.getTime())) ${ctx.fail}`);
   return accessor;
 }
 
@@ -1410,9 +1451,7 @@ function generateObjectCheck(
   const def = schema._zod.def as unknown as { shape: Record<string, SomeType>; catchall?: SomeType };
 
   // Check that input is a non-null, non-array object
-  doc.write(
-    `if (typeof ${accessor} !== "object" || ${accessor} === null || Array.isArray(${accessor})) return INVALID;`
-  );
+  doc.write(`if (typeof ${accessor} !== "object" || ${accessor} === null || Array.isArray(${accessor})) ${ctx.fail}`);
 
   const shape = def.shape;
   const keys = Object.keys(shape);
@@ -1460,30 +1499,24 @@ function generateObjectCheck(
     if (propSchema._zod.optin !== undefined && needsAbsentFallback(propSchema)) {
       // Any optin rung means the key may be omitted. The runtime runs the property anyway and ignores issues only when the key is genuinely absent, which is what makes exactOptional compositional.
       const outputVar = newVar(ctx);
-      doc.write(`let ${outputVar} = (() => {`);
-      const bails = trackBails(ctx, () =>
-        doc.indented((d) => {
-          const outputAccessor = compileChild(d, ctx, propSchema, inputVar);
-          d.write(`return ${outputAccessor};`);
-        })
-      );
-      doc.write(`})();`);
+      doc.write(`let ${outputVar} = INVALID;`);
+      const bails = emitAttempt(doc, ctx, outputVar, (d) => compileChild(d, ctx, propSchema, inputVar));
 
       // the runtime ignores an absent key's issues, not a bail-out
       if (!bails) {
         doc.write(`if (${outputVar} === INVALID) {`);
         doc.indented((d) => {
-          d.write(`if (${presentExpr}) return INVALID;`);
+          d.write(`if (${presentExpr}) ${ctx.fail}`);
           d.write(`${outputVar} = undefined;`);
         });
         doc.write(`}`);
       } else {
-        doc.write(`if (${outputVar} === INVALID) return INVALID;`);
+        doc.write(`if (${outputVar} === INVALID) ${ctx.fail}`);
       }
       propOutputs.set(key, outputVar);
     } else {
       if (requiresPresenceCheck(propSchema)) {
-        doc.write(`if (!(${presentExpr})) return INVALID;`);
+        doc.write(`if (!(${presentExpr})) ${ctx.fail}`);
       }
 
       // Generate check and get output accessor
@@ -1507,7 +1540,7 @@ function generateObjectCheck(
           : keys.map((k) => `k !== ${util.esc(k)}`).join(" && ") || "true";
       doc.write(`for (const k in ${accessor}) {`);
       doc.indented((d) => {
-        d.write(`if (${strictGuard}) return INVALID;`);
+        d.write(`if (${strictGuard}) ${ctx.fail}`);
       });
       doc.write(`}`);
     } else if ((catchallType === "unknown" || catchallType === "any") && !catchall._zod.def.checks?.length) {
@@ -1609,18 +1642,12 @@ function generateOptionalCheck(
     doc.write(`let ${outputVar};`);
     doc.write(`if (${accessor} === undefined) {`);
     doc.indented((d) => {
-      d.write(`const ${branchVar} = (() => {`);
-      const bails = trackBails(ctx, () =>
-        d.indented((d2) => {
-          const innerOutput = generateCheck(d2, ctx, def.innerType, accessor);
-          d2.write(`return ${innerOutput};`);
-        })
-      );
-      d.write(`})();`);
+      d.write(`let ${branchVar} = INVALID;`);
+      const bails = emitAttempt(d, ctx, branchVar, (d2) => generateCheck(d2, ctx, def.innerType, accessor));
       // a bail-out is not the failure the runtime turns into undefined
       d.write(
         bails
-          ? `if (${branchVar} === INVALID) return INVALID; ${outputVar} = ${branchVar};`
+          ? `if (${branchVar} === INVALID) ${ctx.fail} ${outputVar} = ${branchVar};`
           : `if (${branchVar} !== INVALID) ${outputVar} = ${branchVar};`
       );
     });
@@ -1879,7 +1906,13 @@ function generateNullableCheck(
   return outputVar;
 }
 
-function generateSizeGate(doc: Doc, schema: SomeType, accessor: string, prop: "length" | "size"): void {
+function generateSizeGate(
+  doc: Doc,
+  ctx: CompileContext,
+  schema: SomeType,
+  accessor: string,
+  prop: "length" | "size"
+): void {
   for (const [max, check] of util.sizeCaps(schema._zod.def.checks)) {
     const def = check._zod.def as { check: string; when?: unknown };
     const matches =
@@ -1887,7 +1920,7 @@ function generateSizeGate(doc: Doc, schema: SomeType, accessor: string, prop: "l
         ? (def.check === "max_length" || def.check === "length_equals") && def.when === util.whenHasLength
         : (def.check === "max_size" || def.check === "size_equals") && def.when === util.whenHasSize;
     if (!matches) continue;
-    doc.write(`if (${accessor}.${prop} > ${numericOperand(max, def.check)}) return INVALID;`);
+    doc.write(`if (${accessor}.${prop} > ${numericOperand(max, def.check)}) ${ctx.fail}`);
   }
 }
 
@@ -1899,8 +1932,8 @@ function generateArrayCheck(
   buildsValue = true
 ): string | null {
   const def = schema._zod.def as unknown as { element: SomeType };
-  doc.write(`if (!Array.isArray(${accessor})) return INVALID;`);
-  generateSizeGate(doc, schema, accessor, "length");
+  doc.write(`if (!Array.isArray(${accessor})) ${ctx.fail}`);
+  generateSizeGate(doc, ctx, schema, accessor, "length");
 
   // Build a new array with validated/transformed elements.
   const outputVar = buildsValue ? newVar(ctx) : null;
@@ -1926,7 +1959,7 @@ function generateLiteralCheck(doc: Doc, ctx: CompileContext, schema: SomeType, a
   // Anything but a single value goes through Set.has: multi-value so every value participates, empty so nothing does — values[0] would be undefined and compile to an `!== undefined` check that accepts it. Single-value stays inlined for speed.
   if (values.length !== 1) {
     const literalSet = addConstant(ctx, new Set(values));
-    doc.write(`if (!${literalSet}.has(${accessor})) return INVALID;`);
+    doc.write(`if (!${literalSet}.has(${accessor})) ${ctx.fail}`);
     return accessor;
   }
 
@@ -1934,14 +1967,14 @@ function generateLiteralCheck(doc: Doc, ctx: CompileContext, schema: SomeType, a
   // `$ZodLiteral` matches with `values.has`, i.e. SameValueZero, so NaN matches itself. `x !== NaN` is true for every input, which would reject everything — hand it to the same Set form the multi-value path uses.
   if (typeof value === "number" && Number.isNaN(value)) {
     const literalSet = addConstant(ctx, new Set(values));
-    doc.write(`if (!${literalSet}.has(${accessor})) return INVALID;`);
+    doc.write(`if (!${literalSet}.has(${accessor})) ${ctx.fail}`);
     return accessor;
   }
   const expr = primitiveExpr(value);
   if (expr === null) {
     throw new ZodCompileUnsupportedError(`literal type ${typeof value}`);
   }
-  doc.write(`if (${accessor} !== ${expr}) return INVALID;`);
+  doc.write(`if (${accessor} !== ${expr}) ${ctx.fail}`);
   return accessor;
 }
 
@@ -1952,7 +1985,7 @@ function generateEnumCheck(doc: Doc, ctx: CompileContext, schema: SomeType, acce
     throw new ZodCompileUnsupportedError("enum schema without enumerated values");
   }
   const enumSet = addConstant(ctx, values);
-  doc.write(`if (!${enumSet}.has(${accessor})) return INVALID;`);
+  doc.write(`if (!${enumSet}.has(${accessor})) ${ctx.fail}`);
   return accessor;
 }
 
@@ -2064,7 +2097,7 @@ function generateNonOptionalCheck(doc: Doc, ctx: CompileContext, schema: SomeTyp
   const innerOutput = generateCheck(doc, ctx, def.innerType, accessor);
   const outputVar = newVar(ctx);
   doc.write(`const ${outputVar} = ${innerOutput};`);
-  doc.write(`if (${outputVar} === undefined) return INVALID;`);
+  doc.write(`if (${outputVar} === undefined) ${ctx.fail}`);
   return outputVar;
 }
 
@@ -2079,17 +2112,17 @@ function generateTupleCheck(
   const items = def.items;
   const rest = def.rest;
 
-  doc.write(`if (!Array.isArray(${accessor})) return INVALID;`);
+  doc.write(`if (!Array.isArray(${accessor})) ${ctx.fail}`);
 
   // mirror getTupleOptStart so trailing absent optional slots stay valid while shorter inputs fail
   const optinStart = getTupleOptStart(items, "optin");
   const optoutStart = getTupleOptStart(items, "optout");
 
   if (rest) {
-    doc.write(`if (${accessor}.length < ${optinStart}) return INVALID;`);
-    generateSizeGate(doc, schema, accessor, "length");
+    doc.write(`if (${accessor}.length < ${optinStart}) ${ctx.fail}`);
+    generateSizeGate(doc, ctx, schema, accessor, "length");
   } else {
-    doc.write(`if (${accessor}.length < ${optinStart} || ${accessor}.length > ${items.length}) return INVALID;`);
+    doc.write(`if (${accessor}.length < ${optinStart} || ${accessor}.length > ${items.length}) ${ctx.fail}`);
   }
 
   const outputVar = buildsValue ? newVar(ctx) : null;
@@ -2132,16 +2165,10 @@ function generateTupleCheck(
           const elemVar = newVar(ctx);
           const branchVar = newVar(ctx);
           d2.write(`const ${elemVar} = undefined;`);
-          d2.write(`const ${branchVar} = (() => {`);
-          const bails = trackBails(ctx, () =>
-            d2.indented((d3) => {
-              const elemOutput = compileChild(d3, ctx, itemSchema, elemVar, true);
-              d3.write(`return ${elemOutput};`);
-            })
-          );
-          d2.write(`})();`);
+          d2.write(`let ${branchVar} = INVALID;`);
+          const bails = emitAttempt(d2, ctx, branchVar, (d3) => compileChild(d3, ctx, itemSchema, elemVar, true));
           // a bail-out is not the failure an absent slot truncates on
-          if (bails) d2.write(`if (${branchVar} === INVALID) return INVALID;`);
+          if (bails) d2.write(`if (${branchVar} === INVALID) ${ctx.fail}`);
           d2.write(`if (${branchVar} === INVALID) break ${tailLabel};`);
           if (outputVar) d2.write(`${outputVar}[${i}] = ${branchVar};`);
         });
@@ -2212,7 +2239,7 @@ function generateUnionCheck(
   }
 
   if (options.length === 0) {
-    doc.write("return INVALID;");
+    doc.write(ctx.fail);
     return buildsValue ? accessor : null;
   }
 
@@ -2227,36 +2254,29 @@ function generateUnionCheck(
   if (allLiterals) {
     const values = new Set(options.flatMap((opt) => (opt._zod.def as unknown as { values: unknown[] }).values));
     const valuesConst = addConstant(ctx, values);
-    doc.write(`if (!${valuesConst}.has(${accessor})) return INVALID;`);
+    doc.write(`if (!${valuesConst}.has(${accessor})) ${ctx.fail}`);
     return buildsValue ? accessor : null;
   }
 
-  // General case: try each option until one succeeds Use IIFEs that return the output or INVALID
+  // General case: try each option in a labeled block until one succeeds without allocating IIFE closures
   const outputVar = newVar(ctx);
-  doc.write(`let ${outputVar};`);
+  doc.write(`let ${outputVar} = INVALID;`);
 
   for (let i = 0; i < options.length; i++) {
     const opt = options[i]!;
-
-    if (i === 0) {
-      doc.write(`${outputVar} = (() => {`);
-    } else {
-      doc.write(`if (${outputVar} === INVALID) ${outputVar} = (() => {`);
-    }
-
-    const bails = trackBails(ctx, () =>
-      doc.indented((d) => {
-        // Generate check inside IIFE - returns INVALID on failure
-        const branchOutput = generateCheck(d, ctx, opt, accessor, buildsValue);
-        d.write(buildsValue ? `return ${branchOutput};` : `return true;`);
-      })
+    const bails = emitAttempt(
+      doc,
+      ctx,
+      outputVar,
+      (d) => generateCheck(d, ctx, opt, accessor, buildsValue),
+      buildsValue,
+      i > 0 ? `if (${outputVar} === INVALID) ` : ""
     );
-    doc.write(`})();`);
     // a later option must not answer for one the interpreter may have accepted
-    if (bails && i < options.length - 1) doc.write(`if (${outputVar} === INVALID) return INVALID;`);
+    if (bails && i < options.length - 1) doc.write(`if (${outputVar} === INVALID) ${ctx.fail}`);
   }
 
-  doc.write(`if (${outputVar} === INVALID) return INVALID;`);
+  doc.write(`if (${outputVar} === INVALID) ${ctx.fail}`);
   return buildsValue ? outputVar : null;
 }
 
@@ -2272,7 +2292,7 @@ function generateDiscriminatedUnionCheck(
   }
 
   if (def.options.length === 0) {
-    doc.write("return INVALID;");
+    doc.write(ctx.fail);
     return buildsValue ? accessor : null;
   }
 
@@ -2328,7 +2348,7 @@ function generateDiscriminatedUnionCheck(
         });
         d.write(`}`);
       }
-      d.write(`default: return INVALID;`);
+      d.write(`default: ${ctx.fail}`);
     });
     doc.write(`}`);
     return outputVar;
@@ -2347,7 +2367,7 @@ function generateDiscriminatedUnionCheck(
     firstBranch = false;
   }
 
-  doc.write(`else { return INVALID; }`);
+  doc.write(`else { ${ctx.fail} }`);
   return outputVar;
 }
 
@@ -2440,7 +2460,7 @@ function generateIntersectionCheck(
   const mergeConst = addConstant(ctx, mergeValues);
   const mergedVar = newVar(ctx);
   doc.write(`const ${mergedVar} = ${mergeConst}(${leftOutput}, ${rightOutput});`);
-  doc.write(`if (!${mergedVar}.valid) return INVALID;`);
+  doc.write(`if (!${mergedVar}.valid) ${ctx.fail}`);
   return `${mergedVar}.data`;
 }
 
@@ -2455,7 +2475,7 @@ function generateRecordCheck(
 
   // use util.isPlainObject to reject Date, Map, Set, and class instances identically to runtime
   const isPlainObjectConst = addConstant(ctx, util.isPlainObject);
-  doc.write(`if (!${isPlainObjectConst}(${accessor})) return INVALID;`);
+  doc.write(`if (!${isPlainObjectConst}(${accessor})) ${ctx.fail}`);
 
   const outputVar = buildsValue ? newVar(ctx) : null;
   const kVar = newVar(ctx);
@@ -2492,7 +2512,7 @@ function generateRecordCheck(
         // read property once so a getter cannot return a different unchecked value
         const valueVar = newVar(ctx);
         if (needsPresence) {
-          target.write(`if (!${hasOwnConst}.call(${accessor}, ${inKeyExpr})) return INVALID;`);
+          target.write(`if (!${hasOwnConst}.call(${accessor}, ${inKeyExpr})) ${ctx.fail}`);
           target.write(`const ${valueVar} = ${accessor}[${inKeyExpr}];`);
         } else {
           target.write(
@@ -2545,7 +2565,7 @@ function generateRecordCheck(
         if (isLoose) {
           d.write(`if (${kVar} !== "__proto__") ${outputVar}[${kVar}] = ${accessor}[${kVar}];`);
         } else {
-          d.write(`return INVALID;`);
+          d.write(ctx.fail);
         }
       });
       doc.write(`}`);
@@ -2593,7 +2613,7 @@ function generateRecordCheck(
         d.write(`if (${kVar} === "__proto__") continue;`);
         emitStore(d, kVar);
       },
-      isLoose ? loosePassThrough : `return INVALID;`
+      isLoose ? loosePassThrough : ctx.fail
     );
     return outputVar;
   }
@@ -2609,7 +2629,7 @@ function generateRecordCheck(
       (d) => {
         let keyIn = kVar;
         if (keyIsStrictNumber) {
-          d.write(`if (!${numericConst}.test(${kVar})) return INVALID;`);
+          d.write(`if (!${numericConst}.test(${kVar})) ${ctx.fail}`);
           keyIn = newVar(ctx);
           d.write(`const ${keyIn} = Number(${kVar});`);
         }
@@ -2624,7 +2644,7 @@ function generateRecordCheck(
         }
         emitStore(d, targetKey);
       },
-      `return INVALID;`
+      ctx.fail
     );
     return outputVar;
   }
@@ -2663,7 +2683,7 @@ function generateRecordCheck(
         // loose record keeps non-matching keys unchanged except __proto__
         emitLooseSkip(d, `${outKeyVar} === INVALID`);
       } else {
-        d.write(`if (${outKeyVar} === INVALID) return INVALID;`);
+        d.write(`if (${outKeyVar} === INVALID) ${ctx.fail}`);
       }
       emitNormalizeKey(d, outKeyVar);
       emitStore(d, outKeyVar);
@@ -2721,8 +2741,8 @@ function generateMapCheck(
 ): string | null {
   const def = schema._zod.def as unknown as { keyType: SomeType; valueType: SomeType };
 
-  doc.write(`if (!(${accessor} instanceof Map)) return INVALID;`);
-  generateSizeGate(doc, schema, accessor, "size");
+  doc.write(`if (!(${accessor} instanceof Map)) ${ctx.fail}`);
+  generateSizeGate(doc, ctx, schema, accessor, "size");
 
   const outputVar = buildsValue ? newVar(ctx) : null;
   const kVar = newVar(ctx);
@@ -2749,8 +2769,8 @@ function generateSetCheck(
 ): string | null {
   const def = schema._zod.def as unknown as { valueType: SomeType };
 
-  doc.write(`if (!(${accessor} instanceof Set)) return INVALID;`);
-  generateSizeGate(doc, schema, accessor, "size");
+  doc.write(`if (!(${accessor} instanceof Set)) ${ctx.fail}`);
+  generateSizeGate(doc, ctx, schema, accessor, "size");
 
   const outputVar = buildsValue ? newVar(ctx) : null;
   const valVar = newVar(ctx);
@@ -2766,19 +2786,19 @@ function generateSetCheck(
   return outputVar;
 }
 
-function generateFileCheck(doc: Doc, accessor: string): string {
+function generateFileCheck(doc: Doc, ctx: CompileContext, accessor: string): string {
   // match runtime $ZodFile without duck-typing or throwing ReferenceError when global File is absent
-  doc.write(`if (typeof File === "undefined" || !(${accessor} instanceof File)) return INVALID;`);
+  doc.write(`if (typeof File === "undefined" || !(${accessor} instanceof File)) ${ctx.fail}`);
   return accessor;
 }
 
 function generateTemplateLiteralCheck(doc: Doc, ctx: CompileContext, schema: SomeType, accessor: string): string {
-  doc.write(`if (typeof ${accessor} !== "string") return INVALID;`);
+  doc.write(`if (typeof ${accessor} !== "string") ${ctx.fail}`);
 
   const matcher = (schema._zod as unknown as { matcher: RegExp }).matcher;
   if (matcher) {
     const matcherConst = addConstant(ctx, matcher);
-    doc.write(`if (!${matcherConst}.test(${accessor})) return INVALID;`);
+    doc.write(`if (!${matcherConst}.test(${accessor})) ${ctx.fail}`);
   }
   return accessor;
 }
@@ -2822,7 +2842,7 @@ function generatePipeCheck(doc: Doc, ctx: CompileContext, schema: SomeType, acce
     const helperConst = addUserConstant(ctx, helperFn);
     const transformedVar = newVar(ctx);
     doc.write(`const ${transformedVar} = ${helperConst}(${inputOutput});`);
-    doc.write(`if (${transformedVar} === INVALID) return INVALID;`);
+    doc.write(`if (${transformedVar} === INVALID) ${ctx.fail}`);
     return generateCheck(doc, ctx, def.out, transformedVar);
   } else {
     // No transform - validate output type on same value
@@ -2852,7 +2872,7 @@ function generateCustomCheck(doc: Doc, ctx: CompileContext, schema: SomeType, ac
     const resVar = newVar(ctx);
     doc.write(`const ${resVar} = ${fnConst}(${accessor});`);
     doc.write(`if (${resVar} instanceof Promise) ${throwAsyncConst}(${resVar});`);
-    doc.write(`if (!${resVar}) return INVALID;`);
+    doc.write(`if (!${resVar}) ${ctx.fail}`);
   } else {
     throw new ZodCompileUnsupportedError("custom schema without a predicate function");
   }
@@ -2884,25 +2904,30 @@ function generateCatchCheck(doc: Doc, ctx: CompileContext, schema: SomeType, acc
   }
 
   const outputVar = newVar(ctx);
+  doc.write(`let ${outputVar} = INVALID;`);
   // runtimeCatch re-runs a rejected inner on the interpreter, so a bail-out never escapes it
   const outerBails = ctx.bails;
-  doc.write(`let ${outputVar} = (() => {`);
-  doc.indented((d) => {
-    const innerOut = compileChild(d, ctx, def.innerType, accessor);
-    d.write(`return ${innerOut};`);
-  });
-  doc.write(`})();`);
+  const prevDefinite = ctx.definite;
+  ctx.definite = true;
+  const innerBails = emitAttempt(doc, ctx, outputVar, (d) => compileChild(d, ctx, def.innerType, accessor));
+  const innerDefinite = ctx.definite;
+  ctx.definite = prevDefinite && innerDefinite;
   ctx.bails = outerBails;
 
-  const innerConst = addConstant(ctx, def.innerType);
   const catchConst = addUserConstant(ctx, def.catchValue);
-  const catchHelperConst = addConstant(ctx, runtimeCatch);
-  doc.write(`if (${outputVar} === INVALID) {`);
-  doc.indented((d) => {
-    d.write(`${outputVar} = ${catchHelperConst}(${innerConst}, ${catchConst}, ${accessor});`);
-    d.write(`if (${outputVar} === INVALID) return INVALID;`);
-  });
-  doc.write(`}`);
+  if (innerDefinite && !innerBails) {
+    // inner is definite and non-bailing, so INVALID proves runtime rejection without re-running the interpreter
+    doc.write(`if (${outputVar} === INVALID) ${outputVar} = ${catchConst}();`);
+  } else {
+    const innerConst = addConstant(ctx, def.innerType);
+    const catchHelperConst = addConstant(ctx, runtimeCatch);
+    doc.write(`if (${outputVar} === INVALID) {`);
+    doc.indented((d) => {
+      d.write(`${outputVar} = ${catchHelperConst}(${innerConst}, ${catchConst}, ${accessor});`);
+      d.write(`if (${outputVar} === INVALID) ${ctx.fail}`);
+    });
+    doc.write(`}`);
+  }
   return outputVar;
 }
 
@@ -2929,7 +2954,7 @@ function generateTransformCheck(doc: Doc, ctx: CompileContext, schema: SomeType,
     const helperConst = addUserConstant(ctx, helperFn);
     const outputVar = newVar(ctx);
     doc.write(`const ${outputVar} = ${helperConst}(${accessor});`);
-    doc.write(`if (${outputVar} === INVALID) return INVALID;`);
+    doc.write(`if (${outputVar} === INVALID) ${ctx.fail}`);
     return outputVar;
   }
 

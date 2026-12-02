@@ -3144,3 +3144,47 @@ test("compiled intersections flatten disjoint strip objects, strict/loose adapt 
   expect(runtimeSetterVal).toBeUndefined();
   expect(compiledSetterVal).toBeUndefined();
 });
+
+test("compiled unions, catch, exactOptional, optional(default), and tuple tails use labeled blocks without IIFEs", () => {
+  const sym = Symbol("s");
+  const uObj = z.union([z.object({ a: z.string() }), z.object({ b: z.number() }), z.object({ c: z.boolean() })]);
+  const cCatch = z.number().catch(0);
+  const cExact = z.object({ a: z.string().exactOptional() });
+  const cOptDef = z.string().default("d").optional();
+  const cTup = z.tuple([z.string(), z.number().default(1).optional()]);
+
+  for (const s of [uObj, cCatch, cExact, cOptDef, cTup]) {
+    expect(compileFn(s, { debug: true }).code).not.toContain("(() =>");
+  }
+  // definite non-bailing catch skips runtimeCatch helper on caught failures
+  expect(compileFn(cCatch, { debug: true }).code).not.toContain("runtimeCatch");
+  expect(compile(cCatch, { strict: true }).parse("bad")).toBe(0);
+  expect(compile(cCatch, { strict: true }).parse(42)).toBe(42);
+
+  // string literal containing "return INVALID;" is unaffected by labeled break codegen
+  const litUnion = compile(z.union([z.literal("return INVALID;"), z.number()]), { strict: true });
+  expect(litUnion.parse("return INVALID;")).toBe("return INVALID;");
+  expect(litUnion.parse(7)).toBe(7);
+  expect(litUnion.safeParse("other").success).toBe(false);
+
+  // nested union + record symbol break + 4-way switch discriminatedUnion + exactOptional + catch compose cleanly
+  const du4 = z.discriminatedUnion("t", [
+    z.object({ t: z.literal("a"), v: z.number() }),
+    z.object({ t: z.literal("b"), v: z.string() }),
+    z.object({ t: z.literal("c"), v: z.boolean() }),
+    z.object({ t: z.literal("d"), v: z.null() }),
+  ]);
+  const nested = compile(
+    z.union([
+      z.union([z.record(z.string(), z.number()), du4]),
+      z.object({ opt: z.string().exactOptional(), tag: z.literal("x") }),
+      z.string(),
+    ]),
+    { strict: true }
+  );
+  expect(nested.parse({ a: 1 })).toEqual({ a: 1 });
+  expect(nested.parse({ [sym]: 1, t: "c", v: true })).toEqual({ t: "c", v: true });
+  expect(nested.parse({ tag: "x" })).toEqual({ tag: "x" });
+  expect(nested.parse("fallback")).toBe("fallback");
+  expect(nested.safeParse({ opt: undefined, tag: "x" }).success).toBe(false);
+});
