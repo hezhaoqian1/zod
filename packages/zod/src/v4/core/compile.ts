@@ -574,7 +574,7 @@ function emitRuntimeIsland(doc: Doc, ctx: CompileContext, schema: SomeType, acce
   return outVar;
 }
 
-type KnownValueType = "string" | "number" | "bigint";
+type KnownValueType = "string" | "number" | "bigint" | "date" | "array";
 
 function generateChecks(
   doc: Doc,
@@ -610,10 +610,10 @@ function generateChecks(
     }
     switch (def.check) {
       case "greater_than":
-        generateGreaterThanCheck(doc, ctx, def, currentAccessor);
+        generateGreaterThanCheck(doc, ctx, def, currentAccessor, knownType);
         break;
       case "less_than":
-        generateLessThanCheck(doc, ctx, def, currentAccessor);
+        generateLessThanCheck(doc, ctx, def, currentAccessor, knownType);
         break;
       case "multiple_of":
         generateMultipleOfCheck(doc, ctx, def, currentAccessor, knownType);
@@ -624,12 +624,15 @@ function generateChecks(
       case "min_length": {
         const min = numericOperand(def.minimum, "min_length");
         emitGuarded(!!when && !hasLength, "length", (d) => {
-          const len = codePointLengthVar(
-            d,
-            ctx,
-            currentAccessor,
-            `${currentAccessor}.length >= ${min} && ${currentAccessor}.length < ${def.minimum * 2}`
-          );
+          const len =
+            knownType === "array"
+              ? `${currentAccessor}.length`
+              : codePointLengthVar(
+                  d,
+                  ctx,
+                  currentAccessor,
+                  `${currentAccessor}.length >= ${min} && ${currentAccessor}.length < ${def.minimum * 2}`
+                );
           d.write(`if (!(${len} >= ${min})) ${ctx.fail}`);
         });
         break;
@@ -637,7 +640,10 @@ function generateChecks(
       case "max_length": {
         const max = numericOperand(def.maximum, "max_length");
         emitGuarded(!!when && !hasLength, "length", (d) => {
-          const len = codePointLengthVar(d, ctx, currentAccessor, `${currentAccessor}.length > ${max}`);
+          const len =
+            knownType === "array"
+              ? `${currentAccessor}.length`
+              : codePointLengthVar(d, ctx, currentAccessor, `${currentAccessor}.length > ${max}`);
           d.write(`if (!(${len} <= ${max})) ${ctx.fail}`);
         });
         break;
@@ -645,12 +651,15 @@ function generateChecks(
       case "length_equals": {
         const exact = numericOperand(def.length, "length_equals");
         emitGuarded(!!when && !hasLength, "length", (d) => {
-          const len = codePointLengthVar(
-            d,
-            ctx,
-            currentAccessor,
-            `${currentAccessor}.length >= ${exact} && ${currentAccessor}.length <= ${def.length * 2}`
-          );
+          const len =
+            knownType === "array"
+              ? `${currentAccessor}.length`
+              : codePointLengthVar(
+                  d,
+                  ctx,
+                  currentAccessor,
+                  `${currentAccessor}.length >= ${exact} && ${currentAccessor}.length <= ${def.length * 2}`
+                );
           d.write(`if (${len} !== ${exact}) ${ctx.fail}`);
         });
         break;
@@ -728,7 +737,6 @@ function codePointLengthVar(doc: Doc, ctx: CompileContext, accessor: string, inD
   return v;
 }
 
-// Emit a source operand for a gt/lt bound. Numbers inline; Dates hoist as a constant (relational operators compare via valueOf). NaN and Invalid Date bounds can't compile to a comparison that matches runtime semantics.
 /**
  * A count bound reaches generated source verbatim, so a non-number would be
  * emitted as code rather than as a value — `min('0) {} evil(); if (0')` writes an
@@ -743,6 +751,7 @@ function numericOperand(value: unknown, label: string): string {
   return `${value}`;
 }
 
+// inline numbers/bigints and hoist Date bounds via .getTime() so live mutations hold without Date[Symbol.toPrimitive]
 function comparisonOperand(ctx: CompileContext, value: number | bigint | Date): string {
   if (typeof value === "bigint") return `${value}n`;
   if (typeof value === "number") {
@@ -753,29 +762,41 @@ function comparisonOperand(ctx: CompileContext, value: number | bigint | Date): 
     if (Number.isNaN(value.getTime())) {
       throw new ZodCompileUnsupportedError("comparison check with Invalid Date bound");
     }
-    return addConstant(ctx, value);
+    return `${addConstant(ctx, value)}.getTime()`;
   }
   throw new ZodCompileUnsupportedError(`comparison check bound of type ${typeof value}`);
+}
+
+function comparisonAccessor(accessor: string, value: number | bigint | Date, knownType?: KnownValueType): string {
+  if (knownType === "date") return `${accessor}.getTime()`;
+  if (!knownType && value instanceof Date) return `(${accessor} instanceof Date ? ${accessor}.getTime() : ${accessor})`;
+  return accessor;
 }
 
 function generateGreaterThanCheck(
   doc: Doc,
   ctx: CompileContext,
   def: checks.$ZodCheckGreaterThanDef,
-  accessor: string
+  accessor: string,
+  knownType?: KnownValueType
 ): void {
   const op = def.inclusive ? ">=" : ">";
-  doc.write(`if (!(${accessor} ${op} ${comparisonOperand(ctx, def.value)})) ${ctx.fail}`);
+  doc.write(
+    `if (!(${comparisonAccessor(accessor, def.value, knownType)} ${op} ${comparisonOperand(ctx, def.value)})) ${ctx.fail}`
+  );
 }
 
 function generateLessThanCheck(
   doc: Doc,
   ctx: CompileContext,
   def: checks.$ZodCheckLessThanDef,
-  accessor: string
+  accessor: string,
+  knownType?: KnownValueType
 ): void {
   const op = def.inclusive ? "<=" : "<";
-  doc.write(`if (!(${accessor} ${op} ${comparisonOperand(ctx, def.value)})) ${ctx.fail}`);
+  doc.write(
+    `if (!(${comparisonAccessor(accessor, def.value, knownType)} ${op} ${comparisonOperand(ctx, def.value)})) ${ctx.fail}`
+  );
 }
 
 function generateMultipleOfCheck(
@@ -1079,7 +1100,7 @@ function generateStringFormatCheck(
       (customFn as { [util.REGEX_FORMAT]?: boolean })[util.REGEX_FORMAT]
     ) {
       const patternConst = addConstant(ctx, def.pattern);
-      doc.write(`${patternConst}.lastIndex = 0;`);
+      if (def.pattern.global || def.pattern.sticky) doc.write(`${patternConst}.lastIndex = 0;`);
       doc.write(`if (!${patternConst}.test(${accessor})) ${ctx.fail}`);
       return accessor;
     }
@@ -1152,7 +1173,9 @@ function generateStringFormatCheck(
   // Formats whose `pattern` IS the whole check. An allowlist rather than `if (def.pattern)`, because credit_card, base64 and ipv6 carry a shape-only pattern and validate the rest separately.
   if (PATTERN_IS_COMPLETE.has(fmt) && def.pattern) {
     const patternConst = addConstant(ctx, def.pattern);
-    doc.write(`${patternConst}.lastIndex = 0;`);
+    if (!(def.pattern instanceof RegExp) || def.pattern.global || def.pattern.sticky) {
+      doc.write(`${patternConst}.lastIndex = 0;`);
+    }
     doc.write(`if (!${patternConst}.test(${accessor})) ${ctx.fail}`);
     return accessor;
   }
@@ -1306,6 +1329,7 @@ function generateCheck(
       break;
     case "date":
       typeAccessor = generateDateCheck(doc, ctx, accessor);
+      knownType = "date";
       break;
     case "object":
       typeAccessor = generateObjectCheck(doc, ctx, schema, accessor, buildsValue);
@@ -1319,6 +1343,7 @@ function generateCheck(
     case "array":
       typeAccessor = generateArrayCheck(doc, ctx, schema, accessor, buildsValue);
       hasLength = true;
+      knownType = "array";
       break;
     case "literal":
       typeAccessor = generateLiteralCheck(doc, ctx, schema, accessor);
@@ -1363,6 +1388,7 @@ function generateCheck(
     case "tuple":
       typeAccessor = generateTupleCheck(doc, ctx, schema, accessor, buildsValue);
       hasLength = true;
+      knownType = "array";
       break;
     case "union":
       typeAccessor = generateUnionCheck(doc, ctx, schema, accessor, buildsValue);

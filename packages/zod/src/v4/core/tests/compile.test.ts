@@ -3380,3 +3380,69 @@ test("compiled optional/nullable drop dead copy vars and optional object keys sh
     c: 3,
   });
 });
+
+test("compiled Date comparisons, array/tuple length checks, and non-global regexes use specialized fast paths", () => {
+  // Date comparisons emit .getTime() and track live Date bound mutations
+  const lo = new Date(1_000);
+  const hi = new Date(2_000);
+  const dateRange = z.date().min(lo).max(hi);
+  const dateCode = compileFn(dateRange, { debug: true }).code!;
+  expect(dateCode).toContain("input.getTime() >=");
+  expect(dateCode).toContain("input.getTime() <=");
+  const cDateRange = compile(dateRange, { strict: true });
+  expectMatch(dateRange, new Date(1_000));
+  expectMatch(dateRange, new Date(2_000));
+  expectMatch(dateRange, new Date(999));
+  expectMatch(dateRange, new Date(2_001));
+  lo.setTime(1_500);
+  expect(cDateRange.safeParse(new Date(1_200)).success).toBe(false);
+  expect(cDateRange.safeParse(new Date(1_500)).success).toBe(true);
+  lo.setTime(Number.NaN);
+  expect(cDateRange.safeParse(new Date(1_500)).success).toBe(false);
+
+  // numeric/exclusive Date bounds and unknown-type Date bounds match runtime
+  const dateExcl = z.date().check(z.gt(new Date(1_000)), z.lt(2_000));
+  expectMatch(dateExcl, new Date(1_000));
+  expectMatch(dateExcl, new Date(1_500));
+  expectMatch(dateExcl, new Date(2_000));
+  const anyDateGte = z.any().check(z.gte(new Date(1_000)));
+  expect(compileFn(anyDateGte, { debug: true }).code).toContain("instanceof Date ?");
+  expectMatch(anyDateGte, new Date(1_000));
+  expectMatch(anyDateGte, new Date(999));
+  expectMatch(anyDateGte, 1_500);
+  expectMatch(anyDateGte, "2000");
+
+  // known array/tuple length checks drop typeof string and codePointLength
+  const arrBounds = z.array(z.string()).min(1).max(3);
+  const arrCode = compileFn(arrBounds, { debug: true }).code!;
+  expect(arrCode).not.toContain('typeof v0 === "string"');
+  expect(arrCode).not.toContain("c0(");
+  expectMatch(arrBounds, []);
+  expectMatch(arrBounds, ["a"]);
+  expectMatch(arrBounds, ["a", "b", "c", "d"]);
+  const tupBounds = z.tuple([z.string()]).rest(z.string()).check(z.length(2));
+  expect(compileFn(tupBounds, { debug: true }).code!).not.toContain('=== "string"');
+  expectMatch(tupBounds, ["a"]);
+  expectMatch(tupBounds, ["a", "b"]);
+
+  // overwrite resets knownType so subsequent length checks still measure strings in code points
+  const arrToStr = z.array(z.string()).check(
+    z.overwrite<any>(() => "😀"),
+    z.minLength(2)
+  );
+  expectMatch(arrToStr, ["a"]);
+
+  // non-global/non-sticky regexes omit lastIndex = 0 while global/sticky keep it
+  expect(compileFn(z.email(), { debug: true }).code!).not.toContain("lastIndex");
+  expect(compileFn(z.string().regex(/^[a-z]+$/), { debug: true }).code!).not.toContain("lastIndex");
+  const globalRe = z.string().regex(/^[a-z]+$/g);
+  expect(compileFn(globalRe, { debug: true }).code!).toContain("lastIndex = 0");
+  const cGlobalRe = compile(globalRe, { strict: true });
+  expect(cGlobalRe.parse("abc")).toBe("abc");
+  expect(cGlobalRe.parse("abc")).toBe("abc");
+  const stickyRe = z.string().regex(/^[a-z]+$/y);
+  expect(compileFn(stickyRe, { debug: true }).code!).toContain("lastIndex = 0");
+  const cStickyRe = compile(stickyRe, { strict: true });
+  expect(cStickyRe.parse("abc")).toBe("abc");
+  expect(cStickyRe.parse("abc")).toBe("abc");
+});
