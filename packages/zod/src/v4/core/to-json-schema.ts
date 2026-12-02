@@ -321,7 +321,13 @@ type InternalContext = ToJSONSchemaContext & {
 
 // skip ancestor chain walks in one-shot inline mode when no ancestor can contribute metadata, $ref, or custom emission
 function needsParentWalk(parent: schemas.$ZodType, child: schemas.$ZodType, ctx: InternalContext): boolean {
-  if (!ctx._oneShot || ctx.override !== NOOP_OVERRIDE || ctx.reused === "ref" || ctx.external) {
+  if (
+    !ctx._oneShot ||
+    ctx.override !== NOOP_OVERRIDE ||
+    ctx.reused === "ref" ||
+    ctx.external ||
+    typeof ctx.unrepresentable === "function"
+  ) {
     return canInheritParent(child, parent, ctx);
   }
   let p: schemas.$ZodType | undefined = parent;
@@ -335,7 +341,8 @@ function needsParentWalk(parent: schemas.$ZodType, child: schemas.$ZodType, ctx:
       ctx.metadataRegistry.get(p) !== undefined ||
       p._zod.toJSONSchema !== undefined ||
       (p._zod.processJSONSchema !== undefined && hasOwn(p._zod, "processJSONSchema")) ||
-      p._zod._processJSONSchema !== prev._zod._processJSONSchema
+      p._zod._processJSONSchema !== prev._zod._processJSONSchema ||
+      p._zod.def.type !== prev._zod.def.type
     ) {
       return true;
     }
@@ -414,7 +421,7 @@ export function processSchema<T extends schemas.$ZodType>(
 
       const parent = zod.parent as T;
 
-      if (parent && needsParentWalk(parent, schema, ictx)) {
+      if (parent && (ownProc ? canInheritParent(schema, parent, ctx) : needsParentWalk(parent, schema, ictx))) {
         // Also set ref if processor didn't (for inheritance)
         if (!result.ref) result.ref = parent;
         processSchema(parent, ctx, _params);
@@ -428,7 +435,7 @@ export function processSchema<T extends schemas.$ZodType>(
   // metadata
   const meta = ctx.metadataRegistry.get(schema);
   if (meta) {
-    if (meta.id) ictx._hasMetaId = true;
+    if (meta.id !== undefined) ictx._hasMetaId = true;
     assignProps(result.schema, meta);
   }
 
@@ -448,8 +455,8 @@ export function processSchema<T extends schemas.$ZodType>(
     delete result.schema._prefault;
   }
 
-  // pulling fresh from ctx.seen only when a custom processor may have replaced the entry
-  return ownProc ? ctx.seen.get(schema)!.schema : result.schema;
+  // pulling fresh from ctx.seen in case it was overwritten
+  return ctx.seen.get(schema)!.schema;
 }
 
 /** @deprecated Renamed to `processSchema`. An export alias declares no binding, so it is safe to keep. */

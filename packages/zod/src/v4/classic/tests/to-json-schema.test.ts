@@ -5936,4 +5936,31 @@ test("one-shot toJSONSchema parent skip, two-phase anyOf compaction, and lazy cl
       },
     })
   ).toThrow("Error converting schema to JSON.");
+
+  // empty-string root meta id is stripped identically in one-shot mode
+  const emptyId = z.string().meta({ id: "" });
+  expect(z.toJSONSchema(emptyId)).not.toHaveProperty("id");
+
+  // unrepresentable callback and own processJSONSchema still walk parent chains in one-shot mode
+  const baseDate = z.date();
+  const minDate = baseDate.min(new Date(0));
+  const seenUnrep: unknown[] = [];
+  const unrepOut = z.toJSONSchema(minDate, {
+    unrepresentable: ({ zodSchema }) => {
+      seenUnrep.push(zodSchema);
+      return zodSchema === baseDate ? { allOf: [{ type: "string", format: "date-time" }] } : "any";
+    },
+  });
+  expect(seenUnrep).toEqual([minDate, baseDate]);
+  expect(unrepOut.allOf).toEqual([{ type: "string", format: "date-time" }]);
+
+  const stackedRe = z.string().regex(/^a/).regex(/b$/);
+  const customChild = stackedRe.min(1);
+  customChild._zod.processJSONSchema = (_ctx, json) => {
+    json.type = "string";
+    json.description = "custom";
+  };
+  const customOut = z.toJSONSchema(customChild);
+  expect(customOut.description).toBe("custom");
+  expect(customOut.allOf).toEqual([{ pattern: "^a" }, { pattern: "b$" }]);
 });
