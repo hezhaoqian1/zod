@@ -747,6 +747,57 @@ test("custom http(s) protocol keeps :// authority guard when normalize is off (#
   expect(z.url({ protocol: /^https$/, normalize: true }).parse("https:example.com")).toBe("https://example.com/");
 });
 
+test("ASCII http(s) URL fast path parity across ports, punycode, case-folding, stateful regexes, and compile", () => {
+  const http = z.httpUrl();
+  const cHttp = z.compile(http, { strict: true });
+  for (const target of [http, cHttp]) {
+    for (const ok of [
+      "https://api.example.com:8443/v1?a=1#b",
+      "HTTPS://API.EXAMPLE.COM:0/path",
+      "http://a.bc:65535?q=1",
+      "https://example.com:/a",
+      "https://ab--cd.com/x",
+      "https://xn--bcher-kva.example/x",
+      "https://example.com\\a",
+      "  https://example.com/a  ",
+    ]) {
+      expect(target.safeParse(ok)).toEqual({ success: true, data: ok.trim() });
+    }
+    for (const bad of [
+      "https://example.com:65536/a",
+      "https://example.com:80a/a",
+      "https://xn--invalid---.com/a",
+      "https://example.com./a",
+      "https://a..b.com/a",
+      "https://example.com /a",
+    ]) {
+      expect(target.safeParse(bad).success).toBe(false);
+    }
+  }
+
+  // stateful /g and /y hostname/protocol regexes + lowercased WHATWG hostname parity
+  const stateful = z.url({ hostname: /example\.com/g, protocol: /https/y });
+  const cStateful = z.compile(stateful, { strict: true });
+  for (const target of [stateful, cStateful]) {
+    expect(target.safeParse("HTTPS://API.EXAMPLE.COM/1").success).toBe(true);
+    expect(target.safeParse("HTTPS://API.EXAMPLE.COM/2").success).toBe(true);
+  }
+  const caseHost = z.url({ hostname: /^EXAMPLE\.com$/ });
+  expect(caseHost.safeParse("https://EXAMPLE.com").success).toBe(false);
+  expect(z.compile(caseHost, { strict: true }).safeParse("https://EXAMPLE.com").success).toBe(false);
+
+  // dual hostname + protocol mismatch still reports both issues
+  const both = z.url({ hostname: /^foo\.com$/, protocol: /^https$/ }).safeParse("http://bar.com");
+  expect(both.success).toBe(false);
+  if (!both.success)
+    expect(both.error.issues.map((i) => (i as any).note)).toEqual(["Invalid hostname", "Invalid protocol"]);
+
+  // normalize: false handles both fast-path http(s) and non-http schemes
+  const noNorm = z.url({ normalize: false });
+  expect(noNorm.parse("https://example.com?a=1")).toBe("https://example.com?a=1");
+  expect(noNorm.parse("mailto:a@example.com")).toBe("mailto:a@example.com");
+});
+
 test("url error overrides", () => {
   try {
     z.string().url().parse("https");

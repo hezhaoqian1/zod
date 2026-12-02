@@ -584,12 +584,99 @@ export function canParseURL(input: string): boolean {
   }
 }
 
+// fast path for clean ASCII http(s) domain URLs without normalization, matching WHATWG URL and regexes.domain rules
+function fastHttpURL(s: string, hostname: RegExp | undefined, protocol: RegExp | undefined): boolean {
+  const len = s.length;
+  if (len < 11) return false;
+  if (
+    (s.charCodeAt(0) | 32) !== 104 ||
+    (s.charCodeAt(1) | 32) !== 116 ||
+    (s.charCodeAt(2) | 32) !== 116 ||
+    (s.charCodeAt(3) | 32) !== 112
+  ) {
+    return false;
+  }
+  let i = 4;
+  const isHttps = (s.charCodeAt(4) | 32) === 115;
+  if (isHttps) i = 5;
+  if (s.charCodeAt(i) !== 58 || s.charCodeAt(i + 1) !== 47 || s.charCodeAt(i + 2) !== 47) return false;
+  i += 3;
+  const hostStart = i;
+  const hostLimit = hostStart + 253 < len ? hostStart + 254 : len;
+  let labelLen = 0;
+  let labelCount = 0;
+  let lastChar = 0;
+  let lastLabelAlpha = true;
+  let hasUpper = false;
+  for (; i < hostLimit; i++) {
+    const c = s.charCodeAt(i);
+    if ((c - 97) >>> 0 < 26) {
+      // a-z
+    } else if (c === 46) {
+      if (labelLen === 0 || labelLen > 63 || lastChar === 45) return false;
+      labelCount++;
+      labelLen = 0;
+      lastChar = 0;
+      lastLabelAlpha = true;
+      continue;
+    } else if (c === 47 || c === 63 || c === 35 || c === 58) {
+      break;
+    } else if ((c - 48) >>> 0 < 10) {
+      lastLabelAlpha = false;
+    } else if ((c - 65) >>> 0 < 26) {
+      hasUpper = true;
+    } else if (c === 45) {
+      // reject leading hyphen and "--" so xn-- punycode falls back to WHATWG URL
+      if (labelLen === 0 || lastChar === 45) return false;
+      lastLabelAlpha = false;
+    } else {
+      return false;
+    }
+    labelLen++;
+    lastChar = c;
+  }
+  const hostLen = i - hostStart;
+  if (labelCount === 0 || hostLen > 253 || labelLen < 2 || labelLen > 63 || !lastLabelAlpha || lastChar === 45) {
+    return false;
+  }
+  const hostEnd = i;
+  if (i < len && s.charCodeAt(i) === 58) {
+    i++;
+    let port = 0;
+    for (; i < len; i++) {
+      const c = s.charCodeAt(i);
+      if ((c - 48) >>> 0 < 10) {
+        port = port * 10 + (c - 48);
+        if (port > 65535) return false;
+      } else if (c === 47 || c === 63 || c === 35) {
+        break;
+      } else {
+        return false;
+      }
+    }
+  }
+  for (; i < len; i++) {
+    if ((s.charCodeAt(i) - 0x21) >>> 0 > 0x5d) return false;
+  }
+  if (hostname !== undefined && hostname !== regexes.domain) {
+    const h = hasUpper ? s.slice(hostStart, hostEnd).toLowerCase() : s.slice(hostStart, hostEnd);
+    if (hostname.global || hostname.sticky) hostname.lastIndex = 0;
+    if (!hostname.test(h)) return false;
+  }
+  if (protocol !== undefined && protocol !== regexes.httpProtocol) {
+    if (protocol.global || protocol.sticky) protocol.lastIndex = 0;
+    if (!protocol.test(isHttps ? "https" : "http")) return false;
+  }
+  return true;
+}
+
 export function validateURL(
   trimmed: string,
   def: Pick<$ZodURLDef, "protocol" | "hostname" | "normalize">
 ): URL | true | typeof URL_BAD_FORMAT | typeof URL_UNPARSEABLE {
-  if (!("normalize" in def) && !("hostname" in def) && !("protocol" in def)) {
-    return canParseURL(trimmed) || URL_UNPARSEABLE;
+  if (!def.normalize) {
+    if (fastHttpURL(trimmed, def.hostname, def.protocol)) return true;
+    if (!def.hostname && !def.protocol) return canParseURL(trimmed) || URL_UNPARSEABLE;
   }
   return parseURLObject(trimmed, def);
 }
@@ -602,7 +689,9 @@ export function parseURLObject(
   def: Pick<$ZodURLDef, "protocol" | "normalize">
 ): URL | typeof URL_BAD_FORMAT | typeof URL_UNPARSEABLE {
   const guardProtocol = !def.normalize ? def.protocol : undefined;
-  const isHttpProtocol = guardProtocol?.source === regexes.httpProtocol.source;
+  const isHttpProtocol =
+    guardProtocol !== undefined &&
+    (guardProtocol === regexes.httpProtocol || guardProtocol.source === regexes.httpProtocol.source);
   // require :// for http/https URLs when normalize is off so "http:example.com" or "https:/path" are rejected
   if (isHttpProtocol && !httpAuthority.test(trimmed)) {
     return URL_BAD_FORMAT;
@@ -2656,10 +2745,11 @@ function generateObjectFastpass(
     );
   }
   // closing `shape` in is what pays: turbofan specializes the parser against that one shape object, so every `shape[k]._zod.run` folds to a known callee. as a parameter it stays a generic load and measures 13% slower even with the forwarding frame gone
-  const fn = doc.compile() as ((payload: any, ctx: any) => any) & { _b?: 1 };
-  if (backOk) fn._b = 1;
-  return fn;
+  fastpassBackOk = backOk;
+  return doc.compile() as (payload: any, ctx: any) => any;
 }
+
+let fastpassBackOk = false;
 
 export const $ZodObjectJIT: core.$constructor<$ZodObject> = /*@__PURE__*/ core.$constructor(
   "$ZodObjectJIT",
@@ -2679,12 +2769,15 @@ export const $ZodObjectJIT: core.$constructor<$ZodObject> = /*@__PURE__*/ core.$
       if (util.isObject(input) && fastEnabled && ctx?.jitless !== true) {
         // delegate Object.prototype shape keys to parseObject so the JIT fastpath pays nothing for normal objects
         if (fastpass === undefined) {
-          fastpass = value.allKeys.some((k) => k !== "__proto__" && typeof k === "string" && k in Object.prototype)
-            ? false
-            : generateObjectFastpass(inst, value, def, ownParse, memo);
+          if (value.allKeys.some((k) => k !== "__proto__" && typeof k === "string" && k in Object.prototype)) {
+            fastpass = false;
+          } else {
+            fastpass = generateObjectFastpass(inst, value, def, ownParse, memo);
+            if (fastpassBackOk) backFastpass = fastpass;
+          }
         }
         if (fastpass) {
-          if (ctx?.direction !== "backward" || fastpass._b) return fastpass(payload, ctx);
+          if (ctx?.direction !== "backward") return fastpass(payload, ctx);
           if (!backFastpass) backFastpass = generateObjectFastpass(inst, value, def, ownParse, memo, true);
           return backFastpass(payload, ctx);
         }

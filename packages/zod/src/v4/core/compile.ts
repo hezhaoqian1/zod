@@ -1186,13 +1186,19 @@ function generateStringFormatCheck(
     doc.write(`const ${trimVar} = ${accessor}.trim();`);
     doc.write(`const ${urlVar} = ${parseConst}(${trimVar}, ${defConst});`);
     doc.write(`if (typeof ${urlVar} === "number") ${ctx.fail}`);
-    if (formatDef.hostname !== undefined) {
-      const hostnameConst = addConstant(ctx, urlHostnameOk);
-      doc.write(`if (!${hostnameConst}(${urlVar}, ${defConst}.hostname)) ${ctx.fail}`);
-    }
-    if (formatDef.protocol !== undefined) {
-      const protocolConst = addConstant(ctx, urlProtocolOk);
-      doc.write(`if (!${protocolConst}(${urlVar}, ${defConst}.protocol)) ${ctx.fail}`);
+    if (formatDef.hostname !== undefined || formatDef.protocol !== undefined) {
+      doc.write(`if (${urlVar} !== true) {`);
+      doc.indent++;
+      if (formatDef.hostname !== undefined) {
+        const hostnameConst = addConstant(ctx, urlHostnameOk);
+        doc.write(`if (!${hostnameConst}(${urlVar}, ${defConst}.hostname)) ${ctx.fail}`);
+      }
+      if (formatDef.protocol !== undefined) {
+        const protocolConst = addConstant(ctx, urlProtocolOk);
+        doc.write(`if (!${protocolConst}(${urlVar}, ${defConst}.protocol)) ${ctx.fail}`);
+      }
+      doc.indent--;
+      doc.write("}");
     }
     if (!needsValue) return null;
     const outputVar = newVar(ctx);

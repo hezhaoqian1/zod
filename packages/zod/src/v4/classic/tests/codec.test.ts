@@ -1028,4 +1028,16 @@ test("object JIT backward encode parity across required, optout-optional, strict
   expect(await asyncAsym.encodeAsync({ a: 7, d: "ok" }, { jitless: true })).toEqual({ a: "7", b: "", d: "ok" });
   expect((await asyncAsym.safeEncodeAsync({ a: 7 } as any)).success).toBe(false);
   expect((await asyncAsym.safeEncodeAsync({ a: 7 } as any, { jitless: true })).success).toBe(false);
+
+  // Object.prototype._b pollution must not route asymmetric backward encode through the forward fastpass
+  const polluted = z.object({ a: z.string().default("x") });
+  polluted.parse({});
+  let encPolluted: ReturnType<typeof polluted.safeEncode>;
+  (Object.prototype as any)._b = 1;
+  try {
+    encPolluted = polluted.safeEncode({} as any);
+  } finally {
+    delete (Object.prototype as any)._b;
+  }
+  expect(encPolluted.success).toBe(false);
 });
