@@ -29,6 +29,7 @@ export type INVALID = typeof INVALID;
 
 // Set on the parse ctx when a compiled wrapper falls back to the runtime, so nested compiled wrappers skip their fast paths for the rest of that parse.
 const FALLBACK_FLAG: unique symbol = Symbol.for("zod.compile.fallback");
+const hasOwn = Object.prototype.hasOwnProperty;
 
 interface CompileFnOptions {
   debug?: boolean | undefined;
@@ -146,7 +147,7 @@ function makeLazyValidator(
       lazy.definite = built.definite;
       if (built.bails) lazy.bails = true;
     }
-    if (targetBag && Object.prototype.hasOwnProperty.call(targetBag, "validator") && targetBag.validator === lazy) {
+    if (targetBag && hasOwn.call(targetBag, "validator") && targetBag.validator === lazy) {
       targetBag.validator = built;
       targetBag = undefined;
     }
@@ -272,7 +273,7 @@ function extractUserMethod(
     const desc = Object.getOwnPropertyDescriptor(obj, key);
     if (!desc) continue;
     let fn: unknown;
-    if (Object.prototype.hasOwnProperty.call(desc, "get")) {
+    if (hasOwn.call(desc, "get")) {
       if (obj !== source && desc.get) {
         try {
           fn = desc.get.call(null);
@@ -522,7 +523,7 @@ function hasAsyncInSubtree(schema: SomeType, visited: Set<object> = new Set()): 
       if (cdef.shape) {
         for (const key of Reflect.ownKeys(cdef.shape)) {
           const desc = Object.getOwnPropertyDescriptor(cdef.shape, key);
-          if (!desc || Object.prototype.hasOwnProperty.call(desc, "get")) continue;
+          if (!desc || hasOwn.call(desc, "get")) continue;
           if (desc.value?._zod && hasAsyncInSubtree(desc.value, visited)) return true;
         }
       }
@@ -553,7 +554,7 @@ function hasAsyncInSubtree(schema: SomeType, visited: Set<object> = new Set()): 
     if (sh) {
       for (const key of Reflect.ownKeys(sh)) {
         const desc = Object.getOwnPropertyDescriptor(sh, key);
-        if (!desc || !desc.enumerable || Object.prototype.hasOwnProperty.call(desc, "get")) continue;
+        if (!desc || !desc.enumerable || hasOwn.call(desc, "get")) continue;
         if (desc.value?._zod && hasAsyncInSubtree(desc.value, visited)) return true;
       }
     }
@@ -1032,6 +1033,15 @@ const PATTERN_IS_COMPLETE: Set<string> = new Set([
   "xid",
 ]);
 
+const FORMAT_VALIDATORS: Record<string, (val: string) => boolean> = {
+  base64: isValidBase64,
+  base64url: isValidBase64URL,
+  ipv6: isValidIPv6,
+  cidrv6: isValidCIDRv6,
+  credit_card: isValidCreditCard,
+  iban: isValidIBAN,
+};
+
 // Returns the accessor holding the (possibly normalized) value after the check — url/normalize formats produce a new value like overwrite does. Never assigns to the incoming accessor: it may be a `const` or a property expression on user input.
 function generateStringFormatCheck(
   doc: Doc,
@@ -1080,13 +1090,8 @@ function generateStringFormatCheck(
   }
 
   // Some string formats do runtime validation beyond their advertised pattern. For cheap pure utility checks, hoist the runtime function and call it so the fast path stays correct without cloning the utility logic into codegen.
-  if (fmt === "base64") {
-    const validator = addConstant(ctx, isValidBase64);
-    doc.write(`if (!${validator}(${accessor})) ${ctx.fail}`);
-    return accessor;
-  }
-  if (fmt === "base64url") {
-    const validator = addConstant(ctx, isValidBase64URL);
+  if (hasOwn.call(FORMAT_VALIDATORS, fmt)) {
+    const validator = addConstant(ctx, FORMAT_VALIDATORS[fmt]!);
     doc.write(`if (!${validator}(${accessor})) ${ctx.fail}`);
     return accessor;
   }
@@ -1094,26 +1099,6 @@ function generateStringFormatCheck(
     const validator = addConstant(ctx, isValidJWT);
     const alg = addConstant(ctx, (def as unknown as { alg?: util.JWTAlgorithm }).alg ?? null);
     doc.write(`if (!${validator}(${accessor}, ${alg})) ${ctx.fail}`);
-    return accessor;
-  }
-  if (fmt === "ipv6") {
-    const validator = addConstant(ctx, isValidIPv6);
-    doc.write(`if (!${validator}(${accessor})) ${ctx.fail}`);
-    return accessor;
-  }
-  if (fmt === "cidrv6") {
-    const validator = addConstant(ctx, isValidCIDRv6);
-    doc.write(`if (!${validator}(${accessor})) ${ctx.fail}`);
-    return accessor;
-  }
-  if (fmt === "credit_card") {
-    const validator = addConstant(ctx, isValidCreditCard);
-    doc.write(`if (!${validator}(${accessor})) ${ctx.fail}`);
-    return accessor;
-  }
-  if (fmt === "iban") {
-    const validator = addConstant(ctx, isValidIBAN);
-    doc.write(`if (!${validator}(${accessor})) ${ctx.fail}`);
     return accessor;
   }
   if (fmt === "emoji" && isDefaultEmojiPattern(def.pattern)) {
@@ -1506,6 +1491,16 @@ function generateDateCheck(doc: Doc, ctx: CompileContext, accessor: string): str
   return accessor;
 }
 
+// inline <= 6 known string keys as `===` checks instead of allocating a Set
+function emitSkipKnownKeys(doc: Doc, ctx: CompileContext, keys: string[], kVar: string): void {
+  if (keys.length === 0) return;
+  if (keys.length <= 6) {
+    doc.write(`if (${keys.map((k) => `${kVar} === ${util.esc(k)}`).join(" || ")}) continue;`);
+  } else {
+    doc.write(`if (${addConstant(ctx, new Set(keys))}.has(${kVar})) continue;`);
+  }
+}
+
 function generateObjectCheck(
   doc: Doc,
   ctx: CompileContext,
@@ -1540,7 +1535,7 @@ function generateObjectCheck(
   for (const key of allKeys) {
     const propSchema = propShape[key]!;
     const kx = keyExpr(key);
-    const isProto = typeof key === "string" && Object.prototype.hasOwnProperty.call(Object.prototype, key);
+    const isProto = typeof key === "string" && hasOwn.call(Object.prototype, key);
     // Always cache the property read: the runtime reads input[key] exactly once, so a getter must not be re-read by checks or output assembly.
     let inputVar: string;
     let presentExpr: string;
@@ -1616,16 +1611,6 @@ function generateObjectCheck(
   }
   // else: strip mode (no catchall) - unknown keys ignored, only include known keys
 
-  const emitSkipKnown = (d: Doc) => {
-    if (keys.length === 0) return;
-    if (keys.length <= 6) {
-      d.write(`if (${keys.map((k) => `k === ${util.esc(k)}`).join(" || ")}) continue;`);
-    } else {
-      const knownSet = addConstant(ctx, new Set(keys));
-      d.write(`if (${knownSet}.has(k)) continue;`);
-    }
-  };
-
   // defaulted required outputs keep their keys even when undefined
   const outputVar = newVar(ctx);
 
@@ -1635,7 +1620,7 @@ function generateObjectCheck(
       doc.write(`for (const k in ${accessor}) {`);
       doc.indented((d) => {
         d.write(`if (k === "__proto__") continue;`);
-        emitSkipKnown(d);
+        emitSkipKnownKeys(d, ctx, keys, "k");
         const valVar = newVar(ctx);
         d.write(`const ${valVar} = ${accessor}[k];`);
         compileChild(d, ctx, catchall!, valVar, false);
@@ -1672,7 +1657,7 @@ function generateObjectCheck(
     doc.indented((d) => {
       // Skip __proto__: assigning obj["__proto__"] on a plain {} replaces the prototype via the setter rather than adding an own property. Mirrors the runtime catchall fix (#5898).
       d.write(`if (k === "__proto__") continue;`);
-      emitSkipKnown(d);
+      emitSkipKnownKeys(d, ctx, keys, "k");
       if (unknownKeysMode === "passthrough") {
         d.write(`${outputVar}[k] = ${accessor}[k];`);
       } else {
@@ -2106,8 +2091,7 @@ function generateDefaultCheck(
   // `defaultValue` is a plain data property for immutable primitive defaults and programmatically rebuilt defs, and a getter for factories or mutable defaults that shallow-clone per parse
   const descriptor = Object.getOwnPropertyDescriptor(schema._zod.def, "defaultValue");
   const isGetter = Boolean(util.ownGet(descriptor));
-  const defaultVal =
-    descriptor && Object.prototype.hasOwnProperty.call(descriptor, "value") ? descriptor.value : undefined;
+  const defaultVal = descriptor && hasOwn.call(descriptor, "value") ? descriptor.value : undefined;
   const defaultExpr = descriptor
     ? isGetter
       ? `${addUserConstant(ctx, () => (schema._zod.def as unknown as { defaultValue: unknown }).defaultValue)}()`
@@ -2391,7 +2375,7 @@ function generateDiscriminatedUnionCheck(
   const discVar = newVar(ctx);
   const outputVar = buildsValue ? newVar(ctx) : null;
   const dk = util.esc(def.discriminator);
-  if (Object.prototype.hasOwnProperty.call(Object.prototype, def.discriminator)) {
+  if (hasOwn.call(Object.prototype, def.discriminator)) {
     const rawVar = newVar(ctx);
     doc.write(`const ${rawVar} = ${accessor}?.[${dk}];`);
     doc.write(
@@ -2596,7 +2580,7 @@ function generateRecordCheck(
       if (typeof key === "number") keysMatch = false;
     }
 
-    const hasOwnConst = rawKeys.length > 0 ? addConstant(ctx, Object.prototype.hasOwnProperty) : "";
+    const hasOwnConst = rawKeys.length > 0 ? addConstant(ctx, hasOwn) : "";
     const needsPresence = requiresPresenceCheck(def.valueType);
     const emitEntry = (d: Doc, rawExpr: string, inKeyExpr: string) => {
       const outKey = generateCheck(d, ctx, def.keyType, rawExpr, true);
@@ -2650,12 +2634,12 @@ function generateRecordCheck(
 
     // strict rejects unrecognized keys; loose passes them through only when building output
     if (!isLoose || outputVar) {
-      const hasOwnConst = addConstant(ctx, Object.prototype.hasOwnProperty);
-      const knownKeysConst = addConstant(ctx, new Set(inputKeys));
+      const hasOwnConst = addConstant(ctx, hasOwn);
+      const stringKeys = inputKeys.filter((k): k is string => typeof k === "string");
       doc.write(`for (const ${kVar} in ${accessor}) {`);
       doc.indented((d) => {
         d.write(`if (!${hasOwnConst}.call(${accessor}, ${kVar})) continue;`);
-        d.write(`if (${knownKeysConst}.has(${kVar})) continue;`);
+        emitSkipKnownKeys(d, ctx, stringKeys, kVar);
         if (isLoose) {
           d.write(`if (${kVar} !== "__proto__") ${outputVar}[${kVar}] = ${accessor}[${kVar}];`);
         } else {
@@ -2868,11 +2852,42 @@ function generateSetCheck(
 
   const outputVar = buildsValue ? newVar(ctx) : null;
   const valVar = newVar(ctx);
+  const bodyDoc = new Doc();
+  const prevDefinite = ctx.definite;
+  ctx.definite = true;
+  let valOutput: string | null;
+  let innerDefinite = false;
+  try {
+    valOutput = generateCheck(bodyDoc, ctx, def.valueType, valVar, buildsValue);
+    innerDefinite = ctx.definite;
+  } finally {
+    ctx.definite = prevDefinite && innerDefinite;
+  }
+
+  if (outputVar && innerDefinite && valOutput === valVar) {
+    // pure pass-through elements on a genuine Set can validate first and clone via V8's fast Set constructor
+    const fastVar = newVar(ctx);
+    const hasOwnConst = addConstant(ctx, hasOwn);
+    const setIterConst = addConstant(ctx, Set.prototype[Symbol.iterator]);
+    doc.write(
+      `const ${fastVar} = Object.getPrototypeOf(${accessor}) === Set.prototype && !${hasOwnConst}.call(${accessor}, Symbol.iterator) && Set.prototype[Symbol.iterator] === ${setIterConst};`
+    );
+    doc.write(`const ${outputVar} = ${fastVar} ? null : new Set();`);
+    doc.write(`for (const ${valVar} of ${accessor}) {`);
+    doc.indented((d) => {
+      for (const line of bodyDoc.content) d.write(line);
+      d.write(`if (!${fastVar}) ${outputVar}.add(${valVar});`);
+    });
+    doc.write(`}`);
+    const resVar = newVar(ctx);
+    doc.write(`const ${resVar} = ${fastVar} ? new Set(${accessor}) : ${outputVar};`);
+    return resVar;
+  }
 
   if (outputVar) doc.write(`const ${outputVar} = new Set();`);
   doc.write(`for (const ${valVar} of ${accessor}) {`);
   doc.indented((d) => {
-    const valOutput = generateCheck(d, ctx, def.valueType, valVar, buildsValue);
+    for (const line of bodyDoc.content) d.write(line);
     if (outputVar) d.write(`${outputVar}.add(${valOutput});`);
   });
   doc.write(`}`);

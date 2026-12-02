@@ -3290,3 +3290,51 @@ test("compile defers validator codegen, leaves source methods unmaterialized, in
   expect(compile(z.tuple([z.string(), z.number().default(9)]), { strict: true }).parse(["a"])).toEqual(["a", 9]);
   expect(compile(z.tuple([]), { strict: true }).parse([])).toEqual([]);
 });
+
+test("compiled set fast-clones pure plain Sets, preserves single-pass custom iterators, and exhaustive records inline small key checks", () => {
+  const numSet = z.set(z.number());
+  const numSetCode = compileFn(numSet, { debug: true }).code!;
+  expect(numSetCode).toContain("new Set(input)");
+  const cNumSet = compile(numSet, { strict: true });
+  const srcSet = new Set([1, 2, 3]);
+  const outSet = cNumSet.parse(srcSet);
+  expect(outSet).not.toBe(srcSet);
+  expect(Array.from(outSet)).toEqual([1, 2, 3]);
+  expect(cNumSet.safeParse(new Set([1, "bad" as any])).success).toBe(false);
+
+  // Set subclass with stateful custom iterator must be iterated only once
+  let subIterCalls = 0;
+  class SubSet extends Set<number> {
+    override [Symbol.iterator]() {
+      subIterCalls++;
+      return super[Symbol.iterator]();
+    }
+  }
+  const sub = new SubSet([4, 5]);
+  expect(Array.from(cNumSet.parse(sub))).toEqual([4, 5]);
+  expect(subIterCalls).toBe(1);
+
+  // plain Set with own [Symbol.iterator] getter must not trigger extra getter reads
+  let ownGetterCalls = 0;
+  const ownIterSet = new Set([6, 7]);
+  Object.defineProperty(ownIterSet, Symbol.iterator, {
+    configurable: true,
+    get() {
+      ownGetterCalls++;
+      return Set.prototype[Symbol.iterator];
+    },
+  });
+  expect(Array.from(cNumSet.parse(ownIterSet))).toEqual([6, 7]);
+  expect(ownGetterCalls).toBe(1);
+
+  // transforming or refined set elements keep per-element add path
+  expect(compileFn(z.set(z.string().trim()), { debug: true }).code).not.toContain("new Set(input)");
+  expect(compileFn(z.set(z.number().refine((n) => n > 0)), { debug: true }).code).not.toContain("new Set(input)");
+  expect(Array.from(compile(z.set(z.string().trim()), { strict: true }).parse(new Set([" a "])))).toEqual(["a"]);
+
+  // exhaustive record with <= 6 string keys inlines === skip checks instead of Set.has
+  const enumRec = z.record(z.enum(["a", "b", "c"]), z.number());
+  expect(compileFn(enumRec, { debug: true }).code).not.toContain(".has(");
+  expect(compile(enumRec, { strict: true }).parse({ a: 1, b: 2, c: 3 })).toEqual({ a: 1, b: 2, c: 3 });
+  expect(compile(enumRec, { strict: true }).safeParse({ a: 1, b: 2, c: 3, extra: 4 }).success).toBe(false);
+});
