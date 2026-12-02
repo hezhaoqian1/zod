@@ -786,7 +786,7 @@ export const $ZodCheckStringFormat: core.$constructor<$ZodCheckStringFormat> = /
           code: "invalid_format",
           format: def.format,
           input: payload.value,
-          pattern: p.toString(),
+          pattern: util.regexToString(p),
           inst,
           continue: !def.abort,
         });
@@ -827,7 +827,7 @@ export const $ZodCheckRegex: core.$constructor<$ZodCheckRegex> = /*@__PURE__*/ c
         code: "invalid_format",
         format: "regex",
         input: payload.value,
-        pattern: p.toString(),
+        pattern: util.regexToString(p),
         inst,
         continue: !def.abort,
       });

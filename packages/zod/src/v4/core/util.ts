@@ -806,6 +806,28 @@ export function escapeRegex(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+const _reToString = /*@__PURE__*/ (() => RegExp.prototype.toString)();
+const _reStrCache = /*@__PURE__*/ new WeakMap<RegExp, string>();
+
+// cache RegExp.prototype.toString for plain RegExps whose source/flags are immutable
+/** @internal */
+export function regexToString(p: RegExp): string {
+  if (
+    Object.getPrototypeOf(p) !== RegExp.prototype ||
+    p.toString !== _reToString ||
+    Object.prototype.hasOwnProperty.call(p, "source") ||
+    Object.prototype.hasOwnProperty.call(p, "flags")
+  ) {
+    return p.toString();
+  }
+  let s = _reStrCache.get(p);
+  if (s === undefined) {
+    s = _reToString.call(p);
+    _reStrCache.set(p, s);
+  }
+  return s;
+}
+
 // zod-specific utils
 export function clone<T extends schemas.$ZodType>(inst: T, def?: T["_zod"]["def"], params?: CloneParams): T {
   const cl = new inst._zod.constr(def ?? inst._zod.def);

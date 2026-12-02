@@ -775,7 +775,7 @@ export const $ZodEmoji: core.$constructor<$ZodEmoji> = /*@__PURE__*/ core.$const
           code: "invalid_format",
           format: "emoji",
           input: payload.value,
-          ...(p ? { pattern: p.toString() } : {}),
+          ...(p ? { pattern: util.regexToString(p) } : {}),
           inst,
           continue: !def.abort,
         });

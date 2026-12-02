@@ -1657,3 +1657,42 @@ test("length fast paths respect astral code points and pure overwrite checks kee
     expect(z.jwt().safeParse(bad).success).toBe(false);
   }
 });
+
+test("regex pattern issue formatting caches plain RegExps and bypasses custom overrides", () => {
+  const re = /^[a-z]+$/i;
+  const s = z.string().regex(re);
+  expect((s.safeParse("123").error!.issues[0] as any).pattern).toBe("/^[a-z]+$/i");
+  expect((s.safeParse("456").error!.issues[0] as any).pattern).toBe("/^[a-z]+$/i");
+
+  // post-cache own toString/source/flags overrides bypass the cache
+  re.toString = () => "/custom-toString/";
+  expect((s.safeParse("123").error!.issues[0] as any).pattern).toBe("/custom-toString/");
+  const reSrc = /^a$/;
+  const sSrc = z.string().regex(reSrc);
+  expect((sSrc.safeParse("b").error!.issues[0] as any).pattern).toBe("/^a$/");
+  Object.defineProperty(reSrc, "source", { value: "overridden", configurable: true });
+  expect((sSrc.safeParse("b").error!.issues[0] as any).pattern).toBe("/overridden/");
+  const reFlags = /^a$/;
+  const sFlags = z.string().regex(reFlags);
+  expect((sFlags.safeParse("b").error!.issues[0] as any).pattern).toBe("/^a$/");
+  Object.defineProperty(reFlags, "flags", { value: "gi", configurable: true });
+  expect((sFlags.safeParse("b").error!.issues[0] as any).pattern).toBe("/^a$/gi");
+
+  // RegExp subclasses bypass the cache and report live toString
+  let label = "/sub-1/";
+  class DynamicRe extends RegExp {
+    override toString() {
+      return label;
+    }
+  }
+  const sSub = z.string().regex(new DynamicRe("^a$"));
+  expect((sSub.safeParse("b").error!.issues[0] as any).pattern).toBe("/sub-1/");
+  label = "/sub-2/";
+  expect((sSub.safeParse("b").error!.issues[0] as any).pattern).toBe("/sub-2/");
+
+  // email and emoji format issues preserve exact pattern strings
+  const emailIss = z.email().safeParse("bad").error!.issues[0] as any;
+  expect(emailIss.pattern).toBe(z.email()._zod.def.pattern!.toString());
+  const emojiIss = z.emoji().safeParse("bad").error!.issues[0] as any;
+  expect(emojiIss.pattern).toBe(z.emoji()._zod.def.pattern!.toString());
+});
