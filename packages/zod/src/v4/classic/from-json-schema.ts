@@ -1115,8 +1115,9 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
       let shapeCount = 0;
       // Convert properties - mark optional ones
       if (properties) {
+        const checkOwn = !ctx.cleanProto || !isSchemaObject(properties);
         for (const key in properties) {
-          if (!ctx.cleanProto && !Object.prototype.hasOwnProperty.call(properties, key)) continue;
+          if (checkOwn && !Object.prototype.hasOwnProperty.call(properties, key)) continue;
           const propZodSchema = convertSchema(properties[key] as JSONSchema.JSONSchema, ctx);
           // If not in required array, make it optional. assignProp so a __proto__ key becomes an own property instead of hitting the inherited setter
           assignProp(shape, key, requiredSet?.has(key) ? propZodSchema : _schemas.optional(propZodSchema));
@@ -1433,7 +1434,7 @@ function convertSchema(rawSchema: JSONSchema.JSONSchema | boolean, ctx: Conversi
     baseSchema = _schemas._default(baseSchema, schema.default as any);
   }
 
-  // Collect non-description annotation metadata in a single pass over own enumerable keys (core/content metadata and unrecognized keys are all outside NON_METADATA_KEYS)
+  // collect non-description annotation metadata in one pass over own enumerable keys
   let extraMeta: Record<string, unknown> | undefined;
   for (const key in schema) {
     if (NON_METADATA_KEYS.has(key)) continue;
@@ -1473,8 +1474,16 @@ function convertSchema(rawSchema: JSONSchema.JSONSchema | boolean, ctx: Conversi
     if (schema.maxContains !== undefined) extraMeta = putMeta(extraMeta, "maxContains", schema.maxContains);
   }
   if (carriedMeta) {
-    if (!extraMeta) extraMeta = {};
-    Object.assign(extraMeta, carriedMeta);
+    if (!extraMeta) {
+      extraMeta = carriedMeta;
+    } else {
+      if (Object.prototype.hasOwnProperty.call(carriedMeta, "const")) {
+        assignProp(extraMeta, "const", carriedMeta.const);
+      }
+      if (Object.prototype.hasOwnProperty.call(carriedMeta, "enum")) {
+        assignProp(extraMeta, "enum", carriedMeta.enum);
+      }
+    }
   }
 
   if (extraMeta) {

@@ -2624,4 +2624,33 @@ test("fromJSONSchema clean-proto fast path falls back on enumerable built-ins, n
     delete (Object.prototype as any).maxLength;
   }
   expect(toJsonSchema.parse("long-string")).toBe("long-string");
+
+  // non-object `properties` must not leak inherited Array.prototype keys when Object.prototype is clean
+  let arrPropsSchema: any;
+  (Array.prototype as any).__zodExtraProp = { type: "number" };
+  try {
+    arrPropsSchema = fromJSONSchema({ type: "object", properties: [] as any });
+  } finally {
+    delete (Array.prototype as any).__zodExtraProp;
+  }
+  expect(Object.keys((arrPropsSchema as z.ZodObject).shape)).toEqual([]);
+
+  // carried `const`/`enum` metadata must not trigger inherited setters on Object.prototype
+  let setterHits = 0;
+  let carriedMetaRes: any;
+  const reg = z.registry<Record<string, unknown>>();
+  Object.defineProperty(Object.prototype, "const", {
+    configurable: true,
+    set() {
+      setterHits++;
+    },
+  });
+  try {
+    const s = fromJSONSchema({ const: { a: 1 }, title: "T" }, { registry: reg });
+    carriedMetaRes = reg.get(s);
+  } finally {
+    delete (Object.prototype as any).const;
+  }
+  expect(setterHits).toBe(0);
+  expect(carriedMetaRes).toEqual({ title: "T", const: { a: 1 } });
 });
