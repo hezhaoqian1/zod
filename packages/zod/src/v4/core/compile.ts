@@ -768,8 +768,9 @@ function comparisonOperand(ctx: CompileContext, value: number | bigint | Date): 
 }
 
 function comparisonAccessor(accessor: string, value: number | bigint | Date, knownType?: KnownValueType): string {
+  if (!(value instanceof Date)) return accessor;
   if (knownType === "date") return `${accessor}.getTime()`;
-  if (!knownType && value instanceof Date) return `(${accessor} instanceof Date ? ${accessor}.getTime() : ${accessor})`;
+  if (!knownType) return `(${accessor} instanceof Date ? ${accessor}.getTime() : ${accessor})`;
   return accessor;
 }
 
@@ -1065,6 +1066,19 @@ const FORMAT_VALIDATORS: Record<string, (val: string) => boolean> = {
   iban: isValidIBAN,
 };
 
+// genuine non-global/non-sticky RegExps ignore lastIndex in RegExp.prototype.test
+function needsLastIndexReset(pat: unknown): boolean {
+  return (
+    !(pat instanceof RegExp) ||
+    Object.getPrototypeOf(pat) !== RegExp.prototype ||
+    hasOwn.call(pat, "test") ||
+    hasOwn.call(pat, "global") ||
+    hasOwn.call(pat, "sticky") ||
+    pat.global ||
+    pat.sticky
+  );
+}
+
 // Returns the accessor holding the (possibly normalized) value after the check — url/normalize formats produce a new value like overwrite does. Never assigns to the incoming accessor: it may be a `const` or a property expression on user input.
 function generateStringFormatCheck(
   doc: Doc,
@@ -1094,13 +1108,14 @@ function generateStringFormatCheck(
   // custom formats run their own predicate ahead of built-in format names
   const customFn = (def as unknown as { fn?: unknown }).fn;
   if (typeof customFn === "function") {
+    const pat = def.pattern;
     if (
-      def.pattern instanceof RegExp &&
+      pat instanceof RegExp &&
       hasOwn.call(customFn, util.REGEX_FORMAT) &&
       (customFn as { [util.REGEX_FORMAT]?: boolean })[util.REGEX_FORMAT]
     ) {
-      const patternConst = addConstant(ctx, def.pattern);
-      if (def.pattern.global || def.pattern.sticky) doc.write(`${patternConst}.lastIndex = 0;`);
+      const patternConst = addConstant(ctx, pat);
+      doc.write(`${patternConst}.lastIndex = 0;`);
       doc.write(`if (!${patternConst}.test(${accessor})) ${ctx.fail}`);
       return accessor;
     }
@@ -1171,11 +1186,10 @@ function generateStringFormatCheck(
   }
 
   // Formats whose `pattern` IS the whole check. An allowlist rather than `if (def.pattern)`, because credit_card, base64 and ipv6 carry a shape-only pattern and validate the rest separately.
-  if (PATTERN_IS_COMPLETE.has(fmt) && def.pattern) {
-    const patternConst = addConstant(ctx, def.pattern);
-    if (!(def.pattern instanceof RegExp) || def.pattern.global || def.pattern.sticky) {
-      doc.write(`${patternConst}.lastIndex = 0;`);
-    }
+  const pat = PATTERN_IS_COMPLETE.has(fmt) ? def.pattern : undefined;
+  if (pat) {
+    const patternConst = addConstant(ctx, pat);
+    if (needsLastIndexReset(pat)) doc.write(`${patternConst}.lastIndex = 0;`);
     doc.write(`if (!${patternConst}.test(${accessor})) ${ctx.fail}`);
     return accessor;
   }

@@ -3400,11 +3400,21 @@ test("compiled Date comparisons, array/tuple length checks, and non-global regex
   lo.setTime(Number.NaN);
   expect(cDateRange.safeParse(new Date(1_500)).success).toBe(false);
 
-  // numeric/exclusive Date bounds and unknown-type Date bounds match runtime
+  // numeric/exclusive Date bounds preserve Date valueOf parity, and unknown-type Date bounds match runtime
   const dateExcl = z.date().check(z.gt(new Date(1_000)), z.lt(2_000));
   expectMatch(dateExcl, new Date(1_000));
   expectMatch(dateExcl, new Date(1_500));
   expectMatch(dateExcl, new Date(2_000));
+  const dateNumMax = z.date().max(2_000);
+  const cDateNumMax = compile(dateNumMax, { strict: true });
+  const hiValOf = new Date(1_000);
+  hiValOf.valueOf = () => 9_999;
+  const loValOf = new Date(5_000);
+  loValOf.valueOf = () => 1_000;
+  expect(dateNumMax.safeParse(hiValOf).success).toBe(false);
+  expect(cDateNumMax.safeParse(hiValOf).success).toBe(false);
+  expect(z.validate(dateNumMax, loValOf)).toBe(true);
+  expect(z.validate(cDateNumMax, loValOf)).toBe(true);
   const anyDateGte = z.any().check(z.gte(new Date(1_000)));
   expect(compileFn(anyDateGte, { debug: true }).code).toContain("instanceof Date ?");
   expectMatch(anyDateGte, new Date(1_000));
@@ -3425,14 +3435,18 @@ test("compiled Date comparisons, array/tuple length checks, and non-global regex
   expectMatch(tupBounds, ["a"]);
   expectMatch(tupBounds, ["a", "b"]);
 
-  // overwrite resets knownType so subsequent length checks still measure strings in code points
+  // overwrite and value-rewriting custom checks reset knownType so subsequent length checks measure strings in code points
   const arrToStr = z.array(z.string()).check(
     z.overwrite<any>(() => "😀"),
     z.minLength(2)
   );
   expectMatch(arrToStr, ["a"]);
+  const arrCheckToStr = z.array(z.string()).check((ctx) => {
+    (ctx as any).value = "😀";
+  }, z.minLength(2));
+  expectMatch(arrCheckToStr, ["a"]);
 
-  // non-global/non-sticky regexes omit lastIndex = 0 while global/sticky keep it
+  // non-global/non-sticky plain regexes omit lastIndex = 0 while global, sticky, subclass, and stringFormat keep it
   expect(compileFn(z.email(), { debug: true }).code!).not.toContain("lastIndex");
   expect(compileFn(z.string().regex(/^[a-z]+$/), { debug: true }).code!).not.toContain("lastIndex");
   const globalRe = z.string().regex(/^[a-z]+$/g);
@@ -3445,4 +3459,21 @@ test("compiled Date comparisons, array/tuple length checks, and non-global regex
   const cStickyRe = compile(stickyRe, { strict: true });
   expect(cStickyRe.parse("abc")).toBe("abc");
   expect(cStickyRe.parse("abc")).toBe("abc");
+  class LastIndexRe extends RegExp {
+    override test(s: string) {
+      return this.lastIndex === 0 && super.test(s);
+    }
+  }
+  const subRe = new LastIndexRe("^[a-z]+$");
+  subRe.lastIndex = 5;
+  const subFmt = z.stringFormat("myfmt", subRe);
+  const cSubFmt = compile(subFmt, { strict: true });
+  expect(z.validate(subFmt, "abc")).toBe(true);
+  subRe.lastIndex = 5;
+  expect(z.validate(cSubFmt, "abc")).toBe(true);
+  const subRe2 = new LastIndexRe("^[a-z]+$");
+  const subRegex = z.string().regex(subRe2);
+  const cSubRegex = compile(subRegex, { strict: true });
+  subRe2.lastIndex = 5;
+  expect(z.validate(cSubRegex, "abc")).toBe(true);
 });
