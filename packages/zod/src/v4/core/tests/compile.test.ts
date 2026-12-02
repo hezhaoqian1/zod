@@ -3435,6 +3435,38 @@ test("compiled Date comparisons, array/tuple length checks, and non-global regex
   expectMatch(tupBounds, ["a"]);
   expectMatch(tupBounds, ["a", "b"]);
 
+  // string min(1)/max(0)/length(0) drop codePointLength and known strings drop typeof string with tight 2*floor/ceil bounds
+  expect(compileFn(z.string().min(1), { debug: true }).code!).not.toContain("c0(");
+  expect(compileFn(z.string().max(0), { debug: true }).code!).not.toContain("c0(");
+  expect(compileFn(z.string().length(0), { debug: true }).code!).not.toContain("c0(");
+  const strMin3Code = compileFn(z.string().min(3), { debug: true }).code!;
+  expect(strMin3Code).not.toContain('=== "string"');
+  expect(strMin3Code).toContain("< 5");
+  const strMax5Code = compileFn(z.string().max(5), { debug: true }).code!;
+  expect(strMax5Code).not.toContain('=== "string"');
+  expect(strMax5Code).toContain("<= 10");
+  for (const s of [
+    "",
+    "a",
+    "ab",
+    "abc",
+    "\u{1F600}",
+    "\u{1F600}a",
+    "\u{1F600}".repeat(5),
+    `${"\u{1F600}".repeat(5)}a`,
+  ]) {
+    expectMatch(z.string().min(1), s);
+    expectMatch(z.string().min(1.5), s);
+    expectMatch(z.string().min(0.5), s);
+    expectMatch(z.string().min(3), s);
+    expectMatch(z.string().max(0), s);
+    expectMatch(z.string().max(0.5), s);
+    expectMatch(z.string().max(1.5), s);
+    expectMatch(z.string().max(5), s);
+    expectMatch(z.string().length(0), s);
+    expectMatch(z.string().length(5), s);
+  }
+
   // overwrite and value-rewriting custom checks reset knownType so subsequent length checks measure strings in code points
   const arrToStr = z.array(z.string()).check(
     z.overwrite<any>(() => "😀"),

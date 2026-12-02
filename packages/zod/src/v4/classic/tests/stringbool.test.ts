@@ -149,4 +149,20 @@ test("z.stringbool encodes empty-string tokens and snapshots caller arrays", () 
   expect(z.encode(sensitive, false)).toBe("NO");
   expect(sensitive._zod.bag.truthy).toEqual(["YES"]);
   expect(sensitive._zod.bag.falsy).toEqual(["NO"]);
+
+  // custom error object with empty message, bag isolation across default instances, and case-sensitive defaults
+  const emptyMsg = z.stringbool({ error: "" });
+  const bad = emptyMsg.safeParse("nope");
+  expect(bad.success).toBe(false);
+  if (!bad.success) expect(bad.error.issues[0]?.message).toBe("");
+
+  const sb1 = z.stringbool();
+  (sb1._zod.bag.truthy as string[]).push("mutated");
+  const sb2 = z.stringbool();
+  expect(sb2._zod.bag.truthy).toEqual(["true", "1", "yes", "on", "y", "enabled"]);
+  expect(sb2.safeParse("mutated").success).toBe(false);
+
+  const sensDef = z.stringbool({ case: "sensitive" });
+  expect(sensDef.parse("true")).toBe(true);
+  expect(sensDef.safeParse("TRUE").success).toBe(false);
 });

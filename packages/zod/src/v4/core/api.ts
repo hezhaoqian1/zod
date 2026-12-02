@@ -1745,6 +1745,11 @@ export interface $ZodStringBoolParams extends TypeParams {
   case?: "sensitive" | "insensitive" | undefined;
 }
 
+const DEFAULT_TRUTHY = ["true", "1", "yes", "on", "y", "enabled"];
+const DEFAULT_FALSY = ["false", "0", "no", "off", "n", "disabled"];
+const DEFAULT_TRUTHY_SET = /*@__PURE__*/ new Set(DEFAULT_TRUTHY);
+const DEFAULT_FALSY_SET = /*@__PURE__*/ new Set(DEFAULT_FALSY);
+
 // @__NO_SIDE_EFFECTS__
 export function _stringbool(
   Classes: {
@@ -1754,66 +1759,59 @@ export function _stringbool(
   },
   _params?: string | $ZodStringBoolParams
 ): schemas.$ZodCodec<schemas.$ZodString, schemas.$ZodBoolean> {
-  const params = util.normalizeParams(_params);
+  const params = _params !== undefined ? util.normalizeParams(_params) : undefined;
 
-  const caseSensitive = params.case === "sensitive";
-  const truthyArray = params.truthy
+  const caseSensitive = params?.case === "sensitive";
+  const truthyArray = params?.truthy
     ? caseSensitive
       ? [...params.truthy]
       : params.truthy.map((v) => (typeof v === "string" ? v.toLowerCase() : v))
-    : ["true", "1", "yes", "on", "y", "enabled"];
-  const falsyArray = params.falsy
+    : DEFAULT_TRUTHY.slice();
+  const falsyArray = params?.falsy
     ? caseSensitive
       ? [...params.falsy]
       : params.falsy.map((v) => (typeof v === "string" ? v.toLowerCase() : v))
-    : ["false", "0", "no", "off", "n", "disabled"];
+    : DEFAULT_FALSY.slice();
 
-  const truthySet = new Set(truthyArray);
-  const falsySet = new Set(falsyArray);
+  const truthySet = params?.truthy ? new Set(truthyArray) : DEFAULT_TRUTHY_SET;
+  const falsySet = params?.falsy ? new Set(falsyArray) : DEFAULT_FALSY_SET;
+  const trueOut = truthyArray[0] ?? "true";
+  const falseOut = falsyArray[0] ?? "false";
 
   const _Codec = Classes.Codec ?? schemas.$ZodCodec;
   const _Boolean = Classes.Boolean ?? schemas.$ZodBoolean;
   const _String = Classes.String ?? schemas.$ZodString;
+  const err = params?.error;
 
-  const stringSchema = new _String({ type: "string", error: params.error });
-  const booleanSchema = new _Boolean({ type: "boolean", error: params.error });
+  const stringSchema = new _String(err ? { type: "string", error: err } : { type: "string" });
+  const booleanSchema = new _Boolean(err ? { type: "boolean", error: err } : { type: "boolean" });
 
   const codec = new _Codec({
     type: "pipe",
     in: stringSchema as any,
     out: booleanSchema as any,
     transform: ((input: string, payload: schemas.ParsePayload<string>) => {
-      let data: string = input;
-      if (params.case !== "sensitive") data = data.toLowerCase();
-      if (truthySet.has(data)) {
-        return true;
-      } else if (falsySet.has(data)) {
-        return false;
-      } else {
-        payload.issues.push({
-          code: "invalid_value",
-          expected: "stringbool",
-          values: [...truthySet, ...falsySet],
-          input: payload.value,
-          inst: codec,
-          continue: false,
-        });
-        return {} as never;
-      }
+      const data = caseSensitive ? input : input.toLowerCase();
+      if (truthySet.has(data)) return true;
+      if (falsySet.has(data)) return false;
+      payload.issues.push({
+        code: "invalid_value",
+        expected: "stringbool",
+        values: [...truthySet, ...falsySet],
+        input: payload.value,
+        inst: codec,
+        continue: false,
+      });
+      return {} as never;
     }) as any,
-    reverseTransform: ((input: boolean, _payload: schemas.ParsePayload<boolean>) => {
-      if (input === true) {
-        return truthyArray[0] ?? "true";
-      } else {
-        return falsyArray[0] ?? "false";
-      }
-    }) as any,
-    error: params.error,
+    reverseTransform: ((input: boolean, _payload: schemas.ParsePayload<boolean>) =>
+      input === true ? trueOut : falseOut) as any,
+    error: err,
   }) as any;
 
   codec._zod.bag.truthy = truthyArray;
   codec._zod.bag.falsy = falsyArray;
-  codec._zod.bag.case = params.case ?? "insensitive";
+  codec._zod.bag.case = params?.case ?? "insensitive";
 
   return codec;
 }

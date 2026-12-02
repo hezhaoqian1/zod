@@ -1198,6 +1198,23 @@ test("length checks count Unicode code points, not UTF-16 code units", () => {
   expect(z.string().length(1).safeParse("\uD83D").success).toBe(true);
   expect(z.string().length(2).safeParse("\uDE00\uD83D").success).toBe(true);
 
+  // tight UTF-16 code-point bounds across min=1, integer, fractional, and oversized max boundaries
+  expect(z.string().min(1).safeParse("a").success).toBe(true);
+  expect(z.string().min(1).safeParse("\uD83D").success).toBe(true);
+  expect(z.string().min(1).safeParse("").success).toBe(false);
+  expect(z.string().min(2).safeParse("\u{1F600}").success).toBe(false);
+  expect(z.string().min(2).safeParse("\u{1F600}a").success).toBe(true);
+  expect(z.string().min(1.5).safeParse("\u{1F600}").success).toBe(false);
+  expect(z.string().min(1.5).safeParse("\u{1F600}a").success).toBe(true);
+  expect(z.string().min(0.5).safeParse("").success).toBe(false);
+  expect(z.string().min(0.5).safeParse("a").success).toBe(true);
+  expect(z.string().max(1.5).safeParse("\u{1F600}").success).toBe(true);
+  expect(z.string().max(1.5).safeParse("\u{1F600}a").success).toBe(false);
+  expect(z.string().max(0.5).safeParse("").success).toBe(true);
+  expect(z.string().max(0.5).safeParse("\u{1F600}").success).toBe(false);
+  expect(z.string().max(5).safeParse(`${five}a`).success).toBe(false);
+  expect(z.string().max(10).safeParse("a".repeat(20_000)).success).toBe(false);
+
   // the reported bound is still the declared one
   expect(
     z

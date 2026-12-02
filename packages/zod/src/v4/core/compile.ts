@@ -623,15 +623,17 @@ function generateChecks(
         break;
       case "min_length": {
         const min = numericOperand(def.minimum, "min_length");
+        const sureMin = Math.ceil(def.minimum) * 2 - 1;
         emitGuarded(!!when && !hasLength, "length", (d) => {
           const len =
-            knownType === "array"
+            knownType === "array" || sureMin <= Math.ceil(def.minimum)
               ? `${currentAccessor}.length`
               : codePointLengthVar(
                   d,
                   ctx,
                   currentAccessor,
-                  `${currentAccessor}.length >= ${min} && ${currentAccessor}.length < ${def.minimum * 2}`
+                  `${currentAccessor}.length >= ${min} && ${currentAccessor}.length < ${sureMin}`,
+                  knownType === "string"
                 );
           d.write(`if (!(${len} >= ${min})) ${ctx.fail}`);
         });
@@ -639,26 +641,35 @@ function generateChecks(
       }
       case "max_length": {
         const max = numericOperand(def.maximum, "max_length");
+        const max2 = Math.floor(def.maximum) * 2;
         emitGuarded(!!when && !hasLength, "length", (d) => {
           const len =
-            knownType === "array"
+            knownType === "array" || max2 <= def.maximum
               ? `${currentAccessor}.length`
-              : codePointLengthVar(d, ctx, currentAccessor, `${currentAccessor}.length > ${max}`);
+              : codePointLengthVar(
+                  d,
+                  ctx,
+                  currentAccessor,
+                  `${currentAccessor}.length > ${max} && ${currentAccessor}.length <= ${max2}`,
+                  knownType === "string"
+                );
           d.write(`if (!(${len} <= ${max})) ${ctx.fail}`);
         });
         break;
       }
       case "length_equals": {
         const exact = numericOperand(def.length, "length_equals");
+        const exact2 = Math.floor(def.length) * 2;
         emitGuarded(!!when && !hasLength, "length", (d) => {
           const len =
-            knownType === "array"
+            knownType === "array" || exact2 <= def.length
               ? `${currentAccessor}.length`
               : codePointLengthVar(
                   d,
                   ctx,
                   currentAccessor,
-                  `${currentAccessor}.length >= ${exact} && ${currentAccessor}.length <= ${def.length * 2}`
+                  `${currentAccessor}.length >= ${exact} && ${currentAccessor}.length <= ${exact2}`,
+                  knownType === "string"
                 );
           d.write(`if (${len} !== ${exact}) ${ctx.fail}`);
         });
@@ -730,10 +741,17 @@ function generateChecks(
 }
 
 // Emit the length operand for a length check, mirroring `$ZodCheckMinLength` and friends: strings measure in code points, everything else in `.length`. `inDoubt` is the caller's cheap UTF-16 bound test — outside it the unit count already settles the comparison, so the scan is skipped.
-function codePointLengthVar(doc: Doc, ctx: CompileContext, accessor: string, inDoubt: string): string {
+function codePointLengthVar(
+  doc: Doc,
+  ctx: CompileContext,
+  accessor: string,
+  inDoubt: string,
+  knownString = false
+): string {
   const cpLen = addConstant(ctx, util.codePointLength);
   const v = newVar(ctx);
-  doc.write(`const ${v} = typeof ${accessor} === "string" && ${inDoubt} ? ${cpLen}(${accessor}) : ${accessor}.length;`);
+  const cond = knownString ? inDoubt : `typeof ${accessor} === "string" && ${inDoubt}`;
+  doc.write(`const ${v} = ${cond} ? ${cpLen}(${accessor}) : ${accessor}.length;`);
   return v;
 }
 

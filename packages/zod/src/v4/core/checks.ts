@@ -604,18 +604,18 @@ export const $ZodCheckMaxLength: core.$constructor<$ZodCheckMaxLength> = /*@__PU
   (inst, def) => {
     $ZodCheck.init(inst, def);
 
-    inst._zod.def.when ??= util.whenHasLength;
+    if (!def.when) def.when = util.whenHasLength;
     const max = def.maximum;
+    const max2 = Math.floor(max) * 2;
 
     inst._zod.check = (payload) => {
       const input = payload.value;
       const units = input.length;
-      // Strings are measured in Unicode code points, not UTF-16 units. A code point is at most two units, so a string that already fits in units fits in code points; only an overflow has to be counted.
+      // a code point is 1–2 UTF-16 units, so units <= max always fits and units > 2*floor(max) always overflows in O(1)
       if (units <= max) return;
-      if (typeof input === "string" && util.codePointLength(input) <= max) return;
-      const origin = util.getLengthableOrigin(input);
+      if (units <= max2 && typeof input === "string" && util.codePointLength(input) <= max) return;
       payload.issues.push({
-        origin,
+        origin: util.getLengthableOrigin(input),
         code: "too_big",
         maximum: max,
         inclusive: true,
@@ -649,17 +649,17 @@ export const $ZodCheckMinLength: core.$constructor<$ZodCheckMinLength> = /*@__PU
   (inst, def) => {
     $ZodCheck.init(inst, def);
 
-    inst._zod.def.when ??= util.whenHasLength;
+    if (!def.when) def.when = util.whenHasLength;
     const min = def.minimum;
+    const sureMin = min % 1 ? min * 2 : min * 2 - 1;
 
     inst._zod.check = (payload) => {
       const input = payload.value;
       const units = input.length;
-      // A code point is one or two UTF-16 units, so fewer units than the floor can never reach it and twice the floor always clears it. Only in between is the exact count in doubt.
-      if (units >= min && (units >= min * 2 || typeof input !== "string" || util.codePointLength(input) >= min)) return;
-      const origin = util.getLengthableOrigin(input);
+      // a code point is 1–2 UTF-16 units, so units >= 2*ceil(min)-1 always clears min (including min=1 with zero scan)
+      if (units >= min && (units >= sureMin || typeof input !== "string" || util.codePointLength(input) >= min)) return;
       payload.issues.push({
-        origin,
+        origin: util.getLengthableOrigin(input),
         code: "too_small",
         minimum: min,
         inclusive: true,
