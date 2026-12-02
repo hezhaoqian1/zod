@@ -131,6 +131,35 @@ export interface CompileOptions {
  *   as a thrown `ZodCompileUnsupportedError` / `ZodCompileAsyncError` instead.
  * - The original schema is unchanged. The clone shares children by reference.
  */
+// plain own data-property wrapper so `_zod.bag` stays in V8 fast mode across N compiled schemas while deferring assert-only codegen until first call
+function makeLazyValidator(
+  bag: Record<string, unknown>,
+  parser: CompiledFn<unknown>,
+  make: (() => CompiledFn<unknown>) | undefined
+): CompiledFn<unknown> & { __rebind?: (next: Record<string, unknown>) => void } {
+  let targetBag: Record<string, unknown> | undefined = bag;
+  let built: CompiledFn<unknown> | undefined;
+  const lazy: CompiledFn<unknown> & { __rebind?: (next: Record<string, unknown>) => void } = (input: unknown) => {
+    if (!built) {
+      built = make!();
+      make = undefined;
+      lazy.definite = built.definite;
+      if (built.bails) lazy.bails = true;
+    }
+    if (targetBag && Object.prototype.hasOwnProperty.call(targetBag, "validator") && targetBag.validator === lazy) {
+      targetBag.validator = built;
+      targetBag = undefined;
+    }
+    return built(input);
+  };
+  lazy.definite = parser.definite;
+  if (parser.bails) lazy.bails = true;
+  lazy.__rebind = (next) => {
+    targetBag = next;
+  };
+  return lazy;
+}
+
 export function compile<T extends SomeType>(schema: T, options?: CompileOptions): T {
   try {
     const parser = compileFn(schema);
@@ -212,22 +241,14 @@ function withParserImpl<T extends SomeType>(
   (wrapped as { __originalRun?: typeof originalRun }).__originalRun = originalRun;
   const bag = clone._zod.bag;
   bag.fallbackRun = originalRun;
-  if (makeValidator) {
-    // defer assert-only codegen until validate() or bag.validator is read, then materialize as a plain own property
-    util.defProp(bag, "validator", {
-      configurable: true,
-      enumerable: true,
-      get(this: Record<string, unknown>) {
-        return util.own(this, "validator", makeValidator());
-      },
-      set(this: Record<string, unknown>, value: unknown) {
-        util.own(this, "validator", value);
-      },
-    });
-  } else {
-    // a supplied parser answers `validate` too: one implementation means parse and validate cannot disagree, and its undefined `definite` keeps the runtime re-parse on every rejection
-    bag.validator = parser as CompiledFn<unknown>;
-  }
+  // install a plain own data property (self-replacing lazy wrapper for compile(), supplied parser for withParser()) so bag stays in V8 fast mode
+  util.own(
+    bag,
+    "validator",
+    makeValidator
+      ? makeLazyValidator(bag, parser as CompiledFn<unknown>, makeValidator)
+      : (parser as CompiledFn<unknown>)
+  );
   clone._zod.run = wrapped;
 
   // The fast parse/safeParse closures fall back through the source schema's methods. If the source is shim- or wrapper-managed, those methods route into a compiled run and would execute user callbacks a third time on invalid input — the plain method → wrapper path is exactly 2x, so skip.
@@ -250,14 +271,16 @@ function extractUserMethod(
   for (let obj: any = source; obj; obj = Object.getPrototypeOf(obj)) {
     const desc = Object.getOwnPropertyDescriptor(obj, key);
     if (!desc) continue;
-    let fn: unknown = desc.value;
+    let fn: unknown;
     if (Object.prototype.hasOwnProperty.call(desc, "get")) {
-      if (obj !== source) {
+      if (obj !== source && desc.get) {
         try {
-          fn = desc.get!.call(null);
+          fn = desc.get.call(null);
         } catch {}
       }
       if (typeof fn !== "function") fn = source[key];
+    } else {
+      fn = desc.value;
     }
     return typeof fn === "function" ? (fn as (data: unknown, params?: unknown) => unknown) : undefined;
   }

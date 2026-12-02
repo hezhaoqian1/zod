@@ -39,9 +39,10 @@ core.globalConfig.postProcessor = (inst: any) => {
       // Only the run wrapper. Copying the compiled parse/safeParse closures would make their fallback re-enter this instance and run user callbacks a third time.
       inst._zod.run = compiled._zod.run;
       inst._zod.bag.fallbackRun = compiled._zod.bag.fallbackRun;
-      // copy validator descriptor without triggering lazy assert-only codegen
-      const valDesc = Object.getOwnPropertyDescriptor(compiled._zod.bag, "validator");
-      if (valDesc) core.util.defProp(inst._zod.bag, "validator", valDesc);
+      // rebind lazy validator wrapper onto `inst._zod.bag` as a plain own data property without triggering assert-only codegen
+      const val = compiled._zod.bag.validator as { __rebind?: (next: Record<string, unknown>) => void } | undefined;
+      val?.__rebind?.(inst._zod.bag);
+      core.util.own(inst._zod.bag, "validator", val);
     } catch {
       // Permanent fallback for unsupported schemas.
       inst._zod.run = originalRun;

@@ -3197,14 +3197,18 @@ test("compile defers validator codegen, leaves source methods unmaterialized, in
   expect(Object.prototype.hasOwnProperty.call(src, "safeParse")).toBe(false);
   expect(Object.prototype.hasOwnProperty.call(src, "parse")).toBe(false);
 
-  // bag.validator stays a lazy accessor until first read, then becomes a plain own data property
-  const lazyDesc = Object.getOwnPropertyDescriptor(compiled._zod.bag, "validator");
-  expect(typeof lazyDesc?.get).toBe("function");
+  // bag.validator is a plain own data property (never an accessor) that self-replaces on first call
+  const beforeDesc = Object.getOwnPropertyDescriptor(compiled._zod.bag, "validator");
+  expect(beforeDesc?.get).toBeUndefined();
+  expect(typeof beforeDesc?.value).toBe("function");
+  const lazyFn = compiled._zod.bag.validator;
   expect(z.validate(compiled, { a: "ok" })).toBe(true);
   expect(z.validate(compiled, { a: 1 })).toBe(false);
-  const ownDesc = Object.getOwnPropertyDescriptor(compiled._zod.bag, "validator");
-  expect(ownDesc?.get).toBeUndefined();
-  expect(typeof ownDesc?.value).toBe("function");
+  const builtFn = compiled._zod.bag.validator;
+  expect(typeof builtFn).toBe("function");
+  expect(builtFn).not.toBe(lazyFn);
+  expect(z.validate(compiled, { a: "ok" })).toBe(true);
+  expect(compiled._zod.bag.validator).toBe(builtFn);
 
   // detached safeParse/parse and invalid fallbacks still work
   const { safeParse, parse } = compiled;
@@ -3213,7 +3217,7 @@ test("compile defers validator codegen, leaves source methods unmaterialized, in
   expect(parse({ a: "hi" })).toEqual({ a: "hi" });
   expect(() => parse({ a: 1 })).toThrow();
 
-  // own user-overridden safeParse on source is captured for fallback (disable global shim so installCompiledUserMethods runs)
+  // own user-overridden safeParse and accessor descriptors ignore Object.prototype.value pollution
   const savedPost = z.core.globalConfig.postProcessor;
   z.core.globalConfig.postProcessor = undefined;
   try {
@@ -3229,6 +3233,26 @@ test("compile defers validator codegen, leaves source methods unmaterialized, in
     expect(customCalls).toBe(0);
     expect(customCompiled.safeParse(123).success).toBe(false);
     expect(customCalls).toBe(1);
+
+    // own getter descriptor on source must not inherit Object.prototype.value
+    const getterSrc = z.string();
+    Object.defineProperty(getterSrc, "safeParse", {
+      configurable: true,
+      get: () => () => ({ success: false as const, error: "real" }),
+    });
+    const setterOnlySrc = z.string();
+    Object.defineProperty(setterOnlySrc, "safeParse", { configurable: true, set() {} });
+    let getterRes: unknown;
+    let setterRes: { success: boolean };
+    (Object.prototype as any).value = () => ({ success: true, data: "polluted" });
+    try {
+      getterRes = compile(getterSrc, { strict: true }).safeParse(123);
+      setterRes = compile(setterOnlySrc, { strict: true }).safeParse(123);
+    } finally {
+      delete (Object.prototype as any).value;
+    }
+    expect(getterRes).toEqual({ success: false, error: "real" });
+    expect(setterRes.success).toBe(false);
   } finally {
     z.core.globalConfig.postProcessor = savedPost;
   }
