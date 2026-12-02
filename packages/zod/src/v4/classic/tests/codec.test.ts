@@ -928,3 +928,34 @@ test("object, tuple, and discriminatedUnion honor output optionality and fast di
   expect(wildDu.encode({ tag: "2", a: "hi" })).toEqual({ tag: "1", a: "hi" });
   expect(wildDu.encode({ tag: "2", b: 9 })).toEqual({ tag: "2", b: 9 });
 });
+
+test("object JIT backward encode parity across required, optout-optional, strict, catchall, symbol, refined, async", async () => {
+  const numStr = z.codec(z.string(), z.number(), { decode: (s) => Number(s), encode: (n) => String(n) });
+  const sym = Symbol("k");
+  const reqObj = z.object({ a: numStr, [sym]: numStr }).strict();
+  expect(reqObj.encode({ a: 1, [sym]: 2 })).toEqual({ a: "1", [sym]: "2" });
+  expect(reqObj.safeEncode({ a: 1, [sym]: 2, extra: 3 } as any).success).toBe(false);
+  expect(reqObj.safeEncode({ a: 1 } as any).success).toBe(false);
+  expect(reqObj.safeEncode({ a: "bad", [sym]: 2 } as any).success).toBe(false);
+
+  const catchObj = z.object({ a: numStr }).catchall(numStr);
+  expect(catchObj.encode({ a: 1, b: 2 } as any)).toEqual({ a: "1", b: "2" });
+
+  const refObj = z.object({ a: numStr }).refine((v) => v.a > 0);
+  expect(refObj.encode({ a: 5 })).toEqual({ a: "5" });
+  expect(refObj.safeEncode({ a: 0 }).success).toBe(false);
+
+  const asyncNum = z.codec(z.string(), z.number(), {
+    decode: async (s) => Number(s),
+    encode: async (n) => String(n),
+  });
+  expect(await z.object({ a: asyncNum, b: numStr }).encodeAsync({ a: 3, b: 4 })).toEqual({ a: "3", b: "4" });
+
+  // optout === "optional" with optin === undefined must still fall back to parseObject backward semantics
+  const emptyToUndef = z.codec(z.string(), z.string().optional(), {
+    decode: (s) => (s === "" ? undefined : s),
+    encode: (s) => s ?? "",
+  });
+  expect(z.object({ a: emptyToUndef }).encode({})).toEqual({ a: "" });
+  expect(z.object({ a: z.string().default("x"), b: z.string().optional() }).encode({ a: "hi" })).toEqual({ a: "hi" });
+});

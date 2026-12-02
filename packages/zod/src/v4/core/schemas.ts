@@ -2360,6 +2360,20 @@ function outPropValuesOf(schema: $ZodType): util.PropValues | undefined {
   return schema._zod.propValues;
 }
 
+function computeObjectPropValues(zod: $ZodObjectInternals): util.PropValues {
+  const shape = zod.def.shape;
+  const propValues: util.PropValues = {};
+  for (const key of Object.keys(shape)) {
+    const field = shape[key]!._zod;
+    if (field.values) {
+      const s = util.own(propValues, key, new Set(field.values));
+      // An omittable slot reads back as undefined at a discriminator lookup, so it has to claim undefined: two options that can both omit the key are not discriminable on it.
+      if (field.optin !== undefined) s.add(undefined);
+    }
+  }
+  return propValues;
+}
+
 export const $ZodObject: core.$constructor<$ZodObject> = /*@__PURE__*/ core.$constructor("$ZodObject", (inst, def) => {
   // requires cast because technically $ZodObject doesn't extend
   $ZodType.init(inst, def);
@@ -2371,19 +2385,7 @@ export const $ZodObject: core.$constructor<$ZodObject> = /*@__PURE__*/ core.$con
     if (sh) util.initShape(def, sh);
   }
 
-  util.defineLazyInternal(inst, "propValues", (zod) => {
-    const shape = zod.def.shape;
-    const propValues: util.PropValues = {};
-    for (const key of Object.keys(shape)) {
-      const field = shape[key]!._zod;
-      if (field.values) {
-        const s = util.own(propValues, key, new Set(field.values));
-        // An omittable slot reads back as undefined at a discriminator lookup, so it has to claim undefined: two options that can both omit the key are not discriminable on it.
-        if (field.optin !== undefined) s.add(undefined);
-      }
-    }
-    return propValues;
-  });
+  util.defineLazyInternal(inst, "propValues", computeObjectPropValues);
 
   let value!: ReturnType<typeof normalizeDef>;
   const memo = core.globalConfig.memoizer;
@@ -2545,8 +2547,20 @@ function generateObjectFastpass(
   const catchall = def.catchall;
   const syms = value.symbolKeys;
   const keys = value.allKeys.includes("__proto__") ? value.allKeys.filter((k) => k !== "__proto__") : value.allKeys;
-  // non-memoized all-required shapes allocate a single full object literal with exact in-object V8 shape
-  const allReq = !useMemo && keys.every((k) => shape[k]?._zod?.optin === undefined);
+  // non-memoized all-required shapes allocate a single full object literal with exact in-object V8 shape; when all fields also have optout === undefined, forward and backward semantics are identical
+  let allReq = !useMemo;
+  let backOk = allReq;
+  if (allReq) {
+    for (let i = 0; i < keys.length; i++) {
+      const ez = shape[keys[i]!]?._zod;
+      if (ez?.optin !== undefined) {
+        allReq = false;
+        backOk = false;
+        break;
+      }
+      if (ez?.optout !== undefined) backOk = false;
+    }
+  }
   // a symbol has no source literal, so it is read as `syms[i]` off the closed-over scope
   const scope: Record<string, any> = {
     shape,
@@ -2639,7 +2653,9 @@ function generateObjectFastpass(
     );
   }
   // closing `shape` in is what pays: turbofan specializes the parser against that one shape object, so every `shape[k]._zod.run` folds to a known callee. as a parameter it stays a generic load and measures 13% slower even with the forwarding frame gone
-  return doc.compile() as (payload: any, ctx: any) => any;
+  const fn = doc.compile() as ((payload: any, ctx: any) => any) & { _b?: 1 };
+  if (backOk) fn._b = 1;
+  return fn;
 }
 
 export const $ZodObjectJIT: core.$constructor<$ZodObject> = /*@__PURE__*/ core.$constructor(
@@ -2656,14 +2672,14 @@ export const $ZodObjectJIT: core.$constructor<$ZodObject> = /*@__PURE__*/ core.$
     const ownParse = (payload: ParsePayload<any>, ctx: ParseContextInternal) => {
       value ??= normalizeDef(def);
       const input = payload.value;
-      if (util.isObject(input) && fastEnabled && ctx?.jitless !== true && ctx?.direction !== "backward") {
+      if (util.isObject(input) && fastEnabled && ctx?.jitless !== true) {
         // delegate Object.prototype shape keys to parseObject so the JIT fastpath pays nothing for normal objects
         if (fastpass === undefined) {
           fastpass = value.allKeys.some((k) => k !== "__proto__" && typeof k === "string" && k in Object.prototype)
             ? false
             : generateObjectFastpass(inst, value, def, !!(memo && inst._zod.parse !== ownParse), memo);
         }
-        if (fastpass) return fastpass(payload, ctx);
+        if (fastpass && (ctx?.direction !== "backward" || fastpass._b)) return fastpass(payload, ctx);
       }
 
       return parseObject(inst, value, memo, payload, ctx);
@@ -3985,8 +4001,9 @@ export const $ZodRecord: core.$constructor<$ZodRecord> = /*@__PURE__*/ core.$con
         }
 
         let unrecognized!: string[];
-        for (const key in input) {
-          if (!Object.prototype.hasOwnProperty.call(input, key)) continue;
+        const inKeys = Object.keys(input);
+        for (let i = 0; i < inKeys.length; i++) {
+          const key = inKeys[i]!;
           if (!recordKeys!.has(key)) {
             if (def.mode === "loose") {
               // skip __proto__ so it can't replace the result prototype via the assignment setter on the plain {} we build into
@@ -4011,11 +4028,20 @@ export const $ZodRecord: core.$constructor<$ZodRecord> = /*@__PURE__*/ core.$con
       } else {
         // An enumerable key schema declares which keys the record owns, so a key outside the set is unrecognized. A non-enumerable one (regex, refine) is a constraint every key must satisfy, so a failing key is invalid. Only the former is reconcilable against the other side of an intersection.
         let unrecognized!: string[];
-        // Reflect.ownKeys for Symbol-key support; filter non-enumerable to match z.object()
-        const keys = Reflect.ownKeys(input);
+        // Object.keys hits V8's enum cache for strings; only scan symbols when own symbols exist
+        const strKeys = Object.keys(input);
+        const syms = Object.getOwnPropertySymbols(input);
+        let keys: PropertyKey[] = strKeys;
+        if (syms.length > 0) {
+          const enumSyms: symbol[] = [];
+          for (let i = 0; i < syms.length; i++) {
+            const sym = syms[i]!;
+            if (Object.prototype.propertyIsEnumerable.call(input, sym)) enumSyms.push(sym);
+          }
+          if (enumSyms.length > 0) keys = [...strKeys, ...enumSyms];
+        }
         for (let i = 0; i < keys.length; i++) {
           const key = keys[i]!;
-          if (!Object.prototype.propertyIsEnumerable.call(input, key)) continue;
           let keyResult = keyZod.run({ value: key, issues: [] }, ctx);
           if (keyResult instanceof Promise) throwAsyncKey(keyResult);
 

@@ -1236,3 +1236,24 @@ test("exhaustive record and looseRecord ignore enumerable Object.prototype prope
     expect(Object.prototype.hasOwnProperty.call(res, "__zodRecPollute")).toBe(false);
   }
 });
+
+test("record key scan preserves string/symbol order and skips non-enumerable keys", () => {
+  const symOk = Symbol("ok");
+  const symHidden = Symbol("hidden");
+  const input = Object.create(null);
+  input.b = 1;
+  input["0"] = 2;
+  input[symOk] = 3;
+  Object.defineProperty(input, "hidden", { value: 99, enumerable: false });
+  Object.defineProperty(input, symHidden, { value: 99, enumerable: false });
+
+  const symRec = z.record(z.union([z.string(), z.symbol()]), z.number());
+  const out = symRec.parse(input);
+  expect(Reflect.ownKeys(out)).toEqual(["0", "b", symOk]);
+  expect(out[symOk]).toBe(3);
+
+  const strRec = z.record(z.string(), z.number());
+  const err = strRec.safeParse(input);
+  expect(err.success).toBe(false);
+  if (!err.success) expect(err.error.issues[0]?.path).toEqual([symOk]);
+});
