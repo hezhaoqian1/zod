@@ -79,7 +79,9 @@ test("global mode installs the validator validate reads", () => {
 
   // Without this the shim leaves no validator behind, validate misses its fast path and answers from the runtime parser instead. Correct, so nothing else in the suite notices, and several times slower.
   const bag = schema._zod.bag as { validator?: (input: unknown) => unknown };
+  expect(typeof Object.getOwnPropertyDescriptor(bag, "validator")?.get).toBe("function");
   expect(typeof bag.validator).toBe("function");
+  expect(Object.getOwnPropertyDescriptor(bag, "validator")?.get).toBeUndefined();
 
   // a verdict rather than a rebuilt object, so this is the assert-mode codegen and not the parser
   expect(bag.validator!({ name: "ok", extra: 1 })).toBe(true);

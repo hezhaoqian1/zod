@@ -3188,3 +3188,81 @@ test("compiled unions, catch, exactOptional, optional(default), and tuple tails 
   expect(nested.parse("fallback")).toBe("fallback");
   expect(nested.safeParse({ opt: undefined, tag: "x" }).success).toBe(false);
 });
+
+test("compile defers validator codegen, leaves source methods unmaterialized, inlines small value sets, and builds fixed tuples via literals", () => {
+  const src = z.object({ a: z.string() });
+  const compiled = compile(src, { strict: true });
+
+  // compiling does not materialize bound safeParse/parse getters onto source
+  expect(Object.prototype.hasOwnProperty.call(src, "safeParse")).toBe(false);
+  expect(Object.prototype.hasOwnProperty.call(src, "parse")).toBe(false);
+
+  // bag.validator stays a lazy accessor until first read, then becomes a plain own data property
+  const lazyDesc = Object.getOwnPropertyDescriptor(compiled._zod.bag, "validator");
+  expect(typeof lazyDesc?.get).toBe("function");
+  expect(z.validate(compiled, { a: "ok" })).toBe(true);
+  expect(z.validate(compiled, { a: 1 })).toBe(false);
+  const ownDesc = Object.getOwnPropertyDescriptor(compiled._zod.bag, "validator");
+  expect(ownDesc?.get).toBeUndefined();
+  expect(typeof ownDesc?.value).toBe("function");
+
+  // detached safeParse/parse and invalid fallbacks still work
+  const { safeParse, parse } = compiled;
+  expect(safeParse({ a: "hi" })).toEqual({ success: true, data: { a: "hi" } });
+  expect(safeParse({ a: 1 }).success).toBe(false);
+  expect(parse({ a: "hi" })).toEqual({ a: "hi" });
+  expect(() => parse({ a: 1 })).toThrow();
+
+  // own user-overridden safeParse on source is captured for fallback (disable global shim so installCompiledUserMethods runs)
+  const savedPost = z.core.globalConfig.postProcessor;
+  z.core.globalConfig.postProcessor = undefined;
+  try {
+    let customCalls = 0;
+    const customSrc = z.string();
+    const orig = customSrc.safeParse;
+    customSrc.safeParse = ((d: unknown, p?: any) => {
+      customCalls++;
+      return orig(d, p);
+    }) as typeof customSrc.safeParse;
+    const customCompiled = compile(customSrc, { strict: true });
+    expect(customCompiled.safeParse("ok").success).toBe(true);
+    expect(customCalls).toBe(0);
+    expect(customCompiled.safeParse(123).success).toBe(false);
+    expect(customCalls).toBe(1);
+  } finally {
+    z.core.globalConfig.postProcessor = savedPost;
+  }
+
+  // small non-NaN primitive enums/literals/literal-unions inline !== without Set.has; NaN and >6 keep Set.has
+  const e4 = z.enum(["a", "b", "c", "d"]);
+  const l2 = z.literal(["x", "y"]);
+  const u2 = z.union([z.literal(1), z.literal(2)]);
+  for (const s of [e4, l2, u2]) {
+    expect(compileFn(s, { debug: true }).code).not.toContain(".has(");
+  }
+  expect(compile(e4, { strict: true }).parse("c")).toBe("c");
+  expect(compile(e4, { strict: true }).safeParse("z").success).toBe(false);
+  expect(compile(l2, { strict: true }).parse("y")).toBe("y");
+  expect(compile(u2, { strict: true }).parse(2)).toBe(2);
+
+  const lNan = z.literal([Number.NaN, 1]);
+  const e7 = z.enum(["a", "b", "c", "d", "e", "f", "g"]);
+  expect(compileFn(lNan, { debug: true }).code).toContain(".has(");
+  expect(compileFn(e7, { debug: true }).code).toContain(".has(");
+  expect(compile(lNan, { strict: true }).parse(Number.NaN)).toBeNaN();
+  expect(compile(e7, { strict: true }).parse("g")).toBe("g");
+
+  const lEmpty = z.literal([]);
+  expect(compileFn(lEmpty, { debug: true }).code).not.toContain(".has(");
+  expect(compile(lEmpty, { strict: true }).safeParse(undefined).success).toBe(false);
+
+  // fixed-length tuple uses single !== length check and packed array literal
+  const tup = z.tuple([z.string(), z.number(), z.boolean()]);
+  const tupCode = compileFn(tup, { debug: true }).code!;
+  expect(tupCode).toContain(".length !== 3");
+  expect(tupCode).not.toContain("= []");
+  expect(compile(tup, { strict: true }).parse(["a", 1, true])).toEqual(["a", 1, true]);
+  expect(compile(tup, { strict: true }).safeParse(["a", 1]).success).toBe(false);
+  expect(compile(z.tuple([z.string(), z.number().default(9)]), { strict: true }).parse(["a"])).toEqual(["a", 9]);
+  expect(compile(z.tuple([]), { strict: true }).parse([])).toEqual([]);
+});

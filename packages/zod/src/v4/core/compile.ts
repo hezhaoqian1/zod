@@ -134,10 +134,7 @@ export interface CompileOptions {
 export function compile<T extends SomeType>(schema: T, options?: CompileOptions): T {
   try {
     const parser = compileFn(schema);
-    const clone = withParser(schema, parser);
-    // withParser leaves the parser as its own validator; the generated assert-only variant is better when we have one
-    clone._zod.bag.validator = compileValidator(schema, parser as CompiledFn<unknown>);
-    return clone;
+    return withParserImpl(schema, parser, () => compileValidator(schema, parser as CompiledFn<unknown>));
   } catch (err) {
     if (options?.strict) throw err;
     // a schema we can't compile still has to work, so hand it back untouched on the runtime parser — the same silent fallback global mode already does
@@ -157,6 +154,14 @@ export function compile<T extends SomeType>(schema: T, options?: CompileOptions)
  * a parser where `new Function` is unavailable.
  */
 export function withParser<T extends SomeType>(schema: T, parser: (input: unknown) => core.output<T> | INVALID): T {
+  return withParserImpl(schema, parser);
+}
+
+function withParserImpl<T extends SomeType>(
+  schema: T,
+  parser: (input: unknown) => core.output<T> | INVALID,
+  makeValidator?: () => CompiledFn<unknown>
+): T {
   // generated code never receives the parse context, so only the runtime can close a reference cycle; compileFn refuses these too
   if (isRecursiveSchema(schema as any)) {
     throw new ZodCompileUnsupportedError("a schema whose subtree contains a reference cycle");
@@ -205,9 +210,24 @@ export function withParser<T extends SomeType>(schema: T, parser: (input: unknow
   };
   // Let later compiles of (or through) this run unwrap to the true runtime — both the global shim and repeated z.compile calls rely on this. The bag also carries the parser and the validator, so the standalone validate can skip the payload and wrapper on the happy path.
   (wrapped as { __originalRun?: typeof originalRun }).__originalRun = originalRun;
-  clone._zod.bag.fallbackRun = originalRun;
-  // a supplied parser answers `validate` too: one implementation means parse and validate cannot disagree, and its undefined `definite` keeps the runtime re-parse on every rejection
-  clone._zod.bag.validator = parser as CompiledFn<unknown>;
+  const bag = clone._zod.bag;
+  bag.fallbackRun = originalRun;
+  if (makeValidator) {
+    // defer assert-only codegen until validate() or bag.validator is read, then materialize as a plain own property
+    util.defProp(bag, "validator", {
+      configurable: true,
+      enumerable: true,
+      get(this: Record<string, unknown>) {
+        return util.own(this, "validator", makeValidator());
+      },
+      set(this: Record<string, unknown>, value: unknown) {
+        util.own(this, "validator", value);
+      },
+    });
+  } else {
+    // a supplied parser answers `validate` too: one implementation means parse and validate cannot disagree, and its undefined `definite` keeps the runtime re-parse on every rejection
+    bag.validator = parser as CompiledFn<unknown>;
+  }
   clone._zod.run = wrapped;
 
   // The fast parse/safeParse closures fall back through the source schema's methods. If the source is shim- or wrapper-managed, those methods route into a compiled run and would execute user callbacks a third time on invalid input — the plain method → wrapper path is exactly 2x, so skip.
@@ -222,33 +242,55 @@ function withFallbackParams(params: unknown): unknown {
     : { [FALLBACK_FLAG]: true };
 }
 
+// read a user method without triggering util.members's instance-binding getter on `source`
+function extractUserMethod(
+  source: Record<string, unknown>,
+  key: "safeParse" | "parse"
+): ((data: unknown, params?: unknown) => unknown) | undefined {
+  for (let obj: any = source; obj; obj = Object.getPrototypeOf(obj)) {
+    const desc = Object.getOwnPropertyDescriptor(obj, key);
+    if (!desc) continue;
+    let fn: unknown = desc.value;
+    if (Object.prototype.hasOwnProperty.call(desc, "get")) {
+      if (obj !== source) {
+        try {
+          fn = desc.get!.call(null);
+        } catch {}
+      }
+      if (typeof fn !== "function") fn = source[key];
+    }
+    return typeof fn === "function" ? (fn as (data: unknown, params?: unknown) => unknown) : undefined;
+  }
+  return undefined;
+}
+
 function installCompiledUserMethods<T extends SomeType>(
   target: T,
   source: T,
   parser: CompiledFn<core.output<T>>
 ): void {
   const targetAny = target as any;
-  const sourceAny = source as any;
+  const sourceAny = source as Record<string, unknown>;
 
-  if (typeof sourceAny.safeParse === "function") {
-    const originalSafeParse = sourceAny.safeParse;
+  const originalSafeParse = extractUserMethod(sourceAny, "safeParse");
+  if (originalSafeParse) {
     targetAny.safeParse = (data: unknown, params?: unknown) => {
       const out = parser(data);
       if (out !== INVALID) {
         return { success: true, data: out };
       }
-      return originalSafeParse(data, withFallbackParams(params));
+      return originalSafeParse.call(source, data, withFallbackParams(params));
     };
   }
 
-  if (typeof sourceAny.parse === "function") {
-    const originalParse = sourceAny.parse;
+  const originalParse = extractUserMethod(sourceAny, "parse");
+  if (originalParse) {
     targetAny.parse = (data: unknown, params?: unknown) => {
       const out = parser(data);
       if (out !== INVALID) {
         return out;
       }
-      return originalParse(data, withFallbackParams(params));
+      return originalParse.call(source, data, withFallbackParams(params));
     };
   }
 }
@@ -1952,29 +1994,47 @@ function generateArrayCheck(
   return outputVar;
 }
 
+// inline small non-NaN primitive sets as direct !== checks to avoid Set allocation and Set.has overhead
+function emitValueSetCheck(
+  doc: Doc,
+  ctx: CompileContext,
+  values: Iterable<unknown>,
+  accessor: string,
+  existingSet?: Set<unknown>
+): void {
+  const set = existingSet ?? new Set(values);
+  if (set.size === 0) {
+    doc.write(ctx.fail);
+    return;
+  }
+  if (set.size <= 6) {
+    const exprs: string[] = [];
+    for (const v of set) {
+      const expr = typeof v === "number" && Number.isNaN(v) ? null : primitiveExpr(v);
+      if (expr === null) break;
+      exprs.push(`${accessor} !== ${expr}`);
+    }
+    if (exprs.length === set.size) {
+      doc.write(`if (${exprs.join(" && ")}) ${ctx.fail}`);
+      return;
+    }
+  }
+  const setConst = addConstant(ctx, set);
+  doc.write(`if (!${setConst}.has(${accessor})) ${ctx.fail}`);
+}
+
 function generateLiteralCheck(doc: Doc, ctx: CompileContext, schema: SomeType, accessor: string): string {
   const def = schema._zod.def as unknown as { values: unknown[] };
   const values = def.values;
 
-  // Anything but a single value goes through Set.has: multi-value so every value participates, empty so nothing does — values[0] would be undefined and compile to an `!== undefined` check that accepts it. Single-value stays inlined for speed.
-  if (values.length !== 1) {
-    const literalSet = addConstant(ctx, new Set(values));
-    doc.write(`if (!${literalSet}.has(${accessor})) ${ctx.fail}`);
-    return accessor;
+  if (
+    values.length === 1 &&
+    !(typeof values[0] === "number" && Number.isNaN(values[0])) &&
+    primitiveExpr(values[0]) === null
+  ) {
+    throw new ZodCompileUnsupportedError(`literal type ${typeof values[0]}`);
   }
-
-  const value = values[0];
-  // `$ZodLiteral` matches with `values.has`, i.e. SameValueZero, so NaN matches itself. `x !== NaN` is true for every input, which would reject everything — hand it to the same Set form the multi-value path uses.
-  if (typeof value === "number" && Number.isNaN(value)) {
-    const literalSet = addConstant(ctx, new Set(values));
-    doc.write(`if (!${literalSet}.has(${accessor})) ${ctx.fail}`);
-    return accessor;
-  }
-  const expr = primitiveExpr(value);
-  if (expr === null) {
-    throw new ZodCompileUnsupportedError(`literal type ${typeof value}`);
-  }
-  doc.write(`if (${accessor} !== ${expr}) ${ctx.fail}`);
+  emitValueSetCheck(doc, ctx, values, accessor);
   return accessor;
 }
 
@@ -1984,8 +2044,7 @@ function generateEnumCheck(doc: Doc, ctx: CompileContext, schema: SomeType, acce
   if (!values) {
     throw new ZodCompileUnsupportedError("enum schema without enumerated values");
   }
-  const enumSet = addConstant(ctx, values);
-  doc.write(`if (!${enumSet}.has(${accessor})) ${ctx.fail}`);
+  emitValueSetCheck(doc, ctx, values, accessor, values);
   return accessor;
 }
 
@@ -2121,12 +2180,15 @@ function generateTupleCheck(
   if (rest) {
     doc.write(`if (${accessor}.length < ${optinStart}) ${ctx.fail}`);
     generateSizeGate(doc, ctx, schema, accessor, "length");
+  } else if (optinStart === items.length) {
+    doc.write(`if (${accessor}.length !== ${items.length}) ${ctx.fail}`);
   } else {
     doc.write(`if (${accessor}.length < ${optinStart} || ${accessor}.length > ${items.length}) ${ctx.fail}`);
   }
 
+  const fixedLiteral = !rest && optoutStart === items.length;
   const outputVar = buildsValue ? newVar(ctx) : null;
-  if (outputVar) {
+  if (outputVar && !fixedLiteral) {
     const init = rest
       ? optoutStart === items.length
         ? `new Array(${accessor}.length)`
@@ -2135,11 +2197,19 @@ function generateTupleCheck(
     doc.write(`const ${outputVar} = ${init};`);
   }
 
+  const fixedOutputs: string[] | null = outputVar && fixedLiteral ? [] : null;
   for (let i = 0; i < optoutStart; i++) {
     const elemVar = newVar(ctx);
     doc.write(`const ${elemVar} = ${accessor}[${i}];`);
     const elemOutput = compileChild(doc, ctx, items[i]!, elemVar, buildsValue);
-    if (outputVar && elemOutput !== null) doc.write(`${outputVar}[${i}] = ${elemOutput};`);
+    if (outputVar && elemOutput !== null) {
+      if (fixedOutputs) fixedOutputs.push(elemOutput);
+      else doc.write(`${outputVar}[${i}] = ${elemOutput};`);
+    }
+  }
+  if (fixedOutputs) {
+    doc.write(`const ${outputVar} = [${fixedOutputs.join(", ")}];`);
+    return outputVar;
   }
 
   if (optoutStart < items.length) {
@@ -2252,9 +2322,8 @@ function generateUnionCheck(
     (opt) => opt._zod.def.type === "literal" && !(opt._zod.def.checks as unknown[] | undefined)?.length
   );
   if (allLiterals) {
-    const values = new Set(options.flatMap((opt) => (opt._zod.def as unknown as { values: unknown[] }).values));
-    const valuesConst = addConstant(ctx, values);
-    doc.write(`if (!${valuesConst}.has(${accessor})) ${ctx.fail}`);
+    const values = options.flatMap((opt) => (opt._zod.def as unknown as { values: unknown[] }).values);
+    emitValueSetCheck(doc, ctx, values, accessor);
     return buildsValue ? accessor : null;
   }
 
