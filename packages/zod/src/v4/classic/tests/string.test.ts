@@ -503,6 +503,19 @@ test("jwt token", () => {
   expect(emptyObjRes).toBe(false);
   expect(arrRes).toBe(false);
   expect(validOmitTypRes).toBe(true);
+
+  // cached header still enforces distinct alg constraints, handles whitespace-padded/large headers, and evicts cleanly
+  expect(jwt.safeParse(d4).success).toBe(true);
+  expect(es256jwt.safeParse(d4).success).toBe(false);
+  const wsHeader = Buffer.from('  {"alg":"HS256","typ":"JWT"}  ', "latin1").toString("base64url");
+  expect(jwt.safeParse(`${wsHeader}.p.s`).success).toBe(true);
+  const bigToken = makeJwt({ alg: "HS256", pad: "x".repeat(5000) }, {});
+  expect(jwt.safeParse(bigToken).success).toBe(true);
+  expect(z.compile(jwt).safeParse(bigToken).success).toBe(true);
+  for (let i = 0; i < 40; i++) expect(jwt.safeParse(makeJwt({ alg: "HS256", i }, {})).success).toBe(true);
+  for (const nonObj of ["bnVsbA", "MTIz", "ImFiYyI", "bm90anNvbg"]) {
+    expect(jwt.safeParse(`${nonObj}.p.s`).success).toBe(false);
+  }
 });
 
 test("url validations", () => {
@@ -585,6 +598,40 @@ test("ipv6 and cidrv6 reject anything outside the address alphabet", () => {
     expect(z.ipv6().safeParse(`2001:db8::${c}1`).success).toBe(false);
     expect(z.ipv6().safeParse(`::1${c}`).success).toBe(false);
     expect(z.cidrv6().safeParse(`::1${c}/64`).success).toBe(false);
+  }
+
+  // WHATWG §3.5.5 IPv6 and CIDRv6 boundary parity across runtime and compile
+  for (const target of [z.ipv6(), z.compile(z.ipv6(), { strict: true })]) {
+    for (const ok of [
+      "0000:0000:0000:0000:0000:0000:255.255.255.255",
+      "1:2:3:4:5:6:7::",
+      "::1:2:3:4:5:6:7",
+      "1:2:3:4:5::192.168.1.1",
+      "::ffff:0.0.0.0",
+      "::ffff:255.255.255.255",
+    ]) {
+      expect(target.safeParse(ok).success).toBe(true);
+    }
+    for (const bad of [
+      "1:2:3:4:5:6:7::8",
+      "::1:2:3:4:5:6:7:8",
+      "1:2:3:4:5:6:7:8::",
+      "1:2:3:4:5:6::192.168.1.1",
+      "::ffff:01.2.3.4",
+      "::ffff:256.0.0.1",
+      "00000::1",
+      "1:2:3:4:5:6:7:",
+      ":::1",
+      "::1.2.3.4:5",
+      "::1a.2.3.4",
+    ]) {
+      expect(target.safeParse(bad).success).toBe(false);
+    }
+  }
+  for (const target of [z.cidrv6(), z.compile(z.cidrv6(), { strict: true })]) {
+    expect(target.safeParse("0000:0000:0000:0000:0000:0000:255.255.255.255/128").success).toBe(true);
+    expect(target.safeParse("1:2:3:4:5:6:7::8/64").success).toBe(false);
+    expect(target.safeParse("::ffff:01.2.3.4/96").success).toBe(false);
   }
 
   // A rejection has to surface as an issue, not just success: false.

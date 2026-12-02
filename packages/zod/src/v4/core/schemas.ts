@@ -1105,12 +1105,83 @@ export interface $ZodIPv6 extends $ZodType {
   _zod: $ZodIPv6Internals;
 }
 
-/** An IPv6 address is written with hex digits, colons and dots, and nothing else. The guard is what makes the check below an IPv6 check: `new URL("http://[...]")` parses an authority, not an address, so `@` and `\` re-delimit it and `"::@1\\"` validates against the host `0.0.0.1`. The URL parser also deletes ASCII tab, LF and CR rather than failing, which is how `"::1\n"` validated as `::1`. */
-const ipv6Alphabet = /^[0-9a-fA-F:.]+$/;
+// WHATWG URL §3.5.5 IPv6 parser over s[0..end), rejecting anything outside hex digits, ':' and embedded IPv4 octets
+function isValidIPv6Range(s: string, end: number): boolean {
+  if (end < 2 || end > 45) return false;
+  let i = 0;
+  let pieceIndex = 0;
+  let compress = -1;
+
+  if (s.charCodeAt(0) === 58) {
+    if (s.charCodeAt(1) !== 58) return false;
+    i = 2;
+    pieceIndex = 1;
+    compress = 1;
+  }
+
+  while (i < end) {
+    if (pieceIndex === 8) return false;
+    const c0 = s.charCodeAt(i);
+    if (c0 === 58) {
+      if (compress !== -1) return false;
+      i++;
+      pieceIndex++;
+      compress = pieceIndex;
+      continue;
+    }
+    let digits = 0;
+    let j = i;
+    while (j < end && digits < 4) {
+      const c = s.charCodeAt(j);
+      if ((c - 48) >>> 0 < 10 || ((c | 32) - 97) >>> 0 < 6) {
+        j++;
+        digits++;
+      } else {
+        break;
+      }
+    }
+    if (j < end && s.charCodeAt(j) === 46) {
+      if (digits === 0 || pieceIndex > 6) return false;
+      let numbersSeen = 0;
+      while (i < end) {
+        if (numbersSeen > 0) {
+          if (s.charCodeAt(i) !== 46 || numbersSeen >= 4) return false;
+          i++;
+        }
+        if (i >= end) return false;
+        const d0 = s.charCodeAt(i) - 48;
+        if (d0 >>> 0 > 9) return false;
+        let ipv4Piece = d0;
+        i++;
+        while (i < end) {
+          const d = s.charCodeAt(i) - 48;
+          if (d >>> 0 > 9) break;
+          if (ipv4Piece === 0) return false;
+          ipv4Piece = ipv4Piece * 10 + d;
+          if (ipv4Piece > 255) return false;
+          i++;
+        }
+        numbersSeen++;
+      }
+      if (numbersSeen !== 4) return false;
+      pieceIndex += 2;
+      break;
+    }
+    if (digits === 0) return false;
+    i = j;
+    pieceIndex++;
+    if (i < end) {
+      if (s.charCodeAt(i) !== 58) return false;
+      i++;
+      if (i === end) return false;
+    }
+  }
+
+  return compress !== -1 ? true : pieceIndex === 8;
+}
 
 export function isValidIPv6(value: string): boolean {
-  if (!ipv6Alphabet.test(value)) return false;
-  return canParseURL(`http://[${value}]`);
+  return isValidIPv6Range(value, value.length);
 }
 
 export const $ZodIPv6: core.$constructor<$ZodIPv6> = /*@__PURE__*/ core.$constructor("$ZodIPv6", (inst, def): void => {
@@ -1199,7 +1270,7 @@ export function isValidCIDRv6(value: string): boolean {
     prefixNum = prefixNum * 10 + d;
   }
   if (prefixNum > 128) return false;
-  return isValidIPv6(value.slice(0, slash));
+  return isValidIPv6Range(value, slash);
 }
 
 export const $ZodCIDRv6: core.$constructor<$ZodCIDRv6> = /*@__PURE__*/ core.$constructor(
@@ -1421,21 +1492,56 @@ export const $ZodIBAN: core.$constructor<$ZodIBAN> = /*@__PURE__*/ core.$constru
 
 //////////////////////////////   ZodJWT   //////////////////////////////
 
+let lastJwtH1 = "";
+let lastJwtA1 = "";
+let lastJwtH2 = "";
+let lastJwtA2 = "";
+
 export function isValidJWT(token: string, algorithm: util.JWTAlgorithm | null = null): boolean {
   try {
     const dot1 = token.indexOf(".");
     if (dot1 <= 0) return false;
     const dot2 = token.indexOf(".", dot1 + 1);
     if (dot2 === -1 || token.indexOf(".", dot2 + 1) !== -1) return false;
+    if (dot1 === lastJwtH1.length && token.startsWith(lastJwtH1)) {
+      return !algorithm || lastJwtA1 === algorithm;
+    }
+    if (dot1 === lastJwtH2.length && token.startsWith(lastJwtH2)) {
+      return !algorithm || lastJwtA2 === algorithm;
+    }
+    const rem = dot1 & 3;
+    if (rem === 1) return false;
     const header = token.slice(0, dot1);
     if (!base64urlCharset.test(header)) return false;
-    const base64 = header.replace(/-/g, "+").replace(/_/g, "/");
-    const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=");
+    const base64 =
+      header.indexOf("-") === -1 && header.indexOf("_") === -1 ? header : header.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = rem === 2 ? `${base64}==` : rem === 3 ? `${base64}=` : base64;
     // @ts-ignore
-    const parsedHeader = JSON.parse(atob(padded));
+    const decoded: string = atob(padded);
+    let lo = 0;
+    let hi = decoded.length - 1;
+    while (lo <= hi) {
+      const c = decoded.charCodeAt(lo);
+      if (c !== 32 && c !== 9 && c !== 10 && c !== 13) break;
+      lo++;
+    }
+    while (hi >= lo) {
+      const c = decoded.charCodeAt(hi);
+      if (c !== 32 && c !== 9 && c !== 10 && c !== 13) break;
+      hi--;
+    }
+    // skip JSON.parse SyntaxError stack capture on non-object decoded headers
+    if (lo >= hi || decoded.charCodeAt(lo) !== 123 || decoded.charCodeAt(hi) !== 125) return false;
+    const parsedHeader = JSON.parse(decoded);
     if (typeof parsedHeader !== "object" || parsedHeader === null || Array.isArray(parsedHeader)) return false;
     if (Object.prototype.hasOwnProperty.call(parsedHeader, "typ") && parsedHeader.typ !== "JWT") return false;
     if (!Object.prototype.hasOwnProperty.call(parsedHeader, "alg") || !parsedHeader.alg) return false;
+    if (dot1 <= 128 && typeof parsedHeader.alg === "string") {
+      lastJwtH2 = lastJwtH1;
+      lastJwtA2 = lastJwtA1;
+      lastJwtH1 = header;
+      lastJwtA1 = parsedHeader.alg;
+    }
     if (algorithm && parsedHeader.alg !== algorithm) return false;
     return true;
   } catch {
