@@ -1217,3 +1217,92 @@ test("$ZodIssueInvalidStringFormat types optional origin: 'string' (#6677)", () 
     expect(issue.origin).toBe("string");
   }
 });
+
+test("error formatters, prettifyError, toDotPath, and ZodError stay prototype-safe and order-exact", () => {
+  // toDotPath identifier boundary chars (a-z, A-Z, 0-9, _, $, empty, hyphen, unicode)
+  expect(z.core.toDotPath(["aZ0_$", "0", "a-b", "café", "", 2, Symbol("x"), { key: "k_1" }])).toBe(
+    'aZ0_$.0["a-b"]["café"][""][2]["Symbol(x)"].k_1'
+  );
+
+  // prettifyError: 0, 1 (root & pathed), already-sorted, and unsorted (without mutating input)
+  expect(z.prettifyError({ issues: [] })).toBe("");
+  expect(z.prettifyError({ issues: [{ message: "root", path: [] }] })).toBe("✖ root");
+  expect(z.prettifyError({ issues: [{ message: "leaf", path: ["a", 0] }] })).toBe("✖ leaf\n  → at a[0]");
+  const unsorted = [
+    { message: "deep", path: ["a", "b"] },
+    { message: "root", path: [] },
+    { message: "mid", path: ["x"] },
+  ];
+  expect(z.prettifyError({ issues: unsorted })).toBe("✖ root\n✖ mid\n  → at x\n✖ deep\n  → at a.b");
+  expect(unsorted.map((i) => i.message)).toEqual(["deep", "root", "mid"]);
+
+  // flattenError, formatError, and treeifyError resist Object.prototype.properties/items/0/setter pollution
+  let setterHits = 0;
+  const pollutedArr: unknown[] = [];
+  const pollutedProps: Record<string, unknown> = {};
+  Object.defineProperty(Object.prototype, "username", {
+    configurable: true,
+    set() {
+      setterHits++;
+    },
+  });
+  (Object.prototype as any).properties = pollutedProps;
+  (Object.prototype as any).items = pollutedArr;
+  (Object.prototype as any)[0] = { errors: ["polluted"] };
+  const err = new z.ZodError([
+    { code: "custom", path: ["username"], message: "bad user" },
+    { code: "custom", path: ["list", 0, "username"], message: "bad item" },
+  ]);
+  let flat: any;
+  let fmt: any;
+  let tree: any;
+  try {
+    flat = z.flattenError(err);
+    fmt = z.formatError(err);
+    tree = z.treeifyError(err);
+  } finally {
+    delete (Object.prototype as any).username;
+    delete (Object.prototype as any).properties;
+    delete (Object.prototype as any).items;
+    delete (Object.prototype as any)[0];
+  }
+  expect(setterHits).toBe(0);
+  expect(pollutedArr).toEqual([]);
+  expect(pollutedProps).toEqual({});
+  expect(flat.fieldErrors.username).toEqual(["bad user"]);
+  expect(fmt.username._errors).toEqual(["bad user"]);
+  expect(fmt.list[0].username._errors).toEqual(["bad item"]);
+  expect(tree.properties.username.errors).toEqual(["bad user"]);
+  expect(tree.properties.list.items[0].properties.username.errors).toEqual(["bad item"]);
+
+  // ZodError fast descriptors resist all 6 Object.prototype descriptor keys and null-proto init receiver
+  const nullTarget = Object.create(null);
+  expect(() => z.ZodError.init(nullTarget, [])).not.toThrow();
+  expect(nullTarget.issues).toEqual([]);
+  Object.assign(Object.prototype, {
+    value: "bad",
+    writable: false,
+    enumerable: false,
+    configurable: false,
+    get: () => "bad",
+    set: () => {},
+  });
+  let pollutedErr: z.ZodError;
+  let pollutedPlain: z.ZodError;
+  try {
+    pollutedErr = new z.ZodRealError([{ code: "custom", path: [], message: "ok" }]);
+    pollutedPlain = new z.ZodError([{ code: "custom", path: [], message: "ok2" }]);
+  } finally {
+    delete (Object.prototype as any).value;
+    delete (Object.prototype as any).writable;
+    delete (Object.prototype as any).enumerable;
+    delete (Object.prototype as any).configurable;
+    delete (Object.prototype as any).get;
+    delete (Object.prototype as any).set;
+  }
+  expect(Object.keys(pollutedErr)).toEqual(["name", "message"]);
+  expect(pollutedErr.message).toContain('"ok"');
+  expect(Object.keys(pollutedPlain)).toEqual(["name", "message"]);
+  expect(pollutedPlain.issues).toHaveLength(1);
+  expect(pollutedPlain.toString()).toContain('"ok2"');
+});

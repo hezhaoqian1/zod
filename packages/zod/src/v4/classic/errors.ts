@@ -1,5 +1,5 @@
 import * as core from "../core/index.js";
-import { $ZodError } from "../core/index.js";
+import type { $ZodError } from "../core/index.js";
 import * as util from "../core/util.js";
 
 /** @deprecated Use `z.core.$ZodIssue` from `@zod/core` instead, especially if you are building a library on top of Zod. */
@@ -26,6 +26,23 @@ export interface ZodError<T = unknown> extends $ZodError<T> {
  * intrinsics so that `init` on a foreign object — it accepts any object —
  * can never install an accessor onto a prototype we do not own. */
 const _installedErrorProtos = /* @__PURE__ */ new WeakSet<object>([Object.prototype, Error.prototype]);
+let _lastErrorProto: object | undefined;
+const OP = Object.prototype;
+
+// full-field descriptors hit v8's fast defineProperty path when Object.prototype is clean, falling back to null-proto under pollution
+const _messageDesc: PropertyDescriptor = {
+  get(this: ZodError): string {
+    const internals = this._zod as { def: core.$ZodIssue[]; message?: string };
+    internals.message ??= JSON.stringify(internals.def, util.jsonStringifyReplacer, 2);
+    return internals.message;
+  },
+  set(this: ZodError, value: string): void {
+    (this._zod as { message?: string }).message = value;
+  },
+  enumerable: true,
+  configurable: true,
+};
+const _nullMessageDesc: PropertyDescriptor = { __proto__: null, ..._messageDesc } as PropertyDescriptor;
 
 /* Helper methods live as non-enumerable lazy getters on the shared
  * prototype instead of own properties on every instance. On first
@@ -46,13 +63,30 @@ function _lazyMethod(proto: object, key: string, make: (self: ZodError) => unkno
 }
 
 const initializer = (inst: ZodError, issues: core.$ZodIssue[]) => {
-  $ZodError.init(inst, issues);
   inst.name = "ZodError";
+  const traits = (inst._zod as any).traits as Set<string>;
+  if (!traits.has("$ZodError")) {
+    traits.add("$ZodError");
+    Object.defineProperty(
+      inst,
+      "issues",
+      "get" in OP || "set" in OP
+        ? ({ __proto__: null, value: issues } as PropertyDescriptor)
+        : { value: issues, writable: false, enumerable: false, configurable: false }
+    );
+    Object.defineProperty(inst, "message", "value" in OP || "writable" in OP ? _nullMessageDesc : _messageDesc);
+  }
 
   const proto = Object.getPrototypeOf(inst);
-  if (_installedErrorProtos.has(proto)) return;
+  if (!proto || proto === _lastErrorProto) return;
+  if (_installedErrorProtos.has(proto)) {
+    _lastErrorProto = proto;
+    return;
+  }
   _installedErrorProtos.add(proto);
+  _lastErrorProto = proto;
 
+  _lazyMethod(proto, "toString", (self) => () => self.message);
   _lazyMethod(proto, "format", (self) => (mapper: any) => core.formatError(self, mapper));
   _lazyMethod(proto, "flatten", (self) => (mapper: any) => core.flattenError(self, mapper));
   _lazyMethod(proto, "addIssue", (self) => (issue: any) => {
