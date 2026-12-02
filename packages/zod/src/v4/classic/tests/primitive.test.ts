@@ -217,4 +217,39 @@ test("lazy _zod.values on literal, enum, undefined, and null preserves SameValue
   expect(hasOwn(n1._zod, "values")).toBe(false);
   n1._zod.values.add("extra" as never);
   expect(n2._zod.values).toEqual(new Set([null]));
+
+  // Object.prototype.values pollution must not block fresh defineLazyInternal installation
+  const FreshEnum = z.core.$constructor<z.core.$ZodEnum>("FreshEnumPolluted", (inst, def) => {
+    z.core.$ZodEnum.init(inst, def);
+  });
+  const FreshLit = z.core.$constructor<z.core.$ZodLiteral>("FreshLitPolluted", (inst, def) => {
+    z.core.$ZodLiteral.init(inst, def);
+  });
+  const FreshUndef = z.core.$constructor<z.core.$ZodUndefined>("FreshUndefPolluted", (inst, def) => {
+    z.core.$ZodUndefined.init(inst, def);
+  });
+  const FreshNull = z.core.$constructor<z.core.$ZodNull>("FreshNullPolluted", (inst, def) => {
+    z.core.$ZodNull.init(inst, def);
+  });
+  let enumOut: unknown;
+  let litOut: unknown;
+  let undefVals: unknown;
+  let nullVals: unknown;
+  (Object.prototype as any).values = "polluted";
+  try {
+    const fe = new FreshEnum({ type: "enum", entries: { a: "a", b: "b" } });
+    const fl = new FreshLit({ type: "literal", values: ["a", "b"] });
+    const fu = new FreshUndef({ type: "undefined" });
+    const fn = new FreshNull({ type: "null" });
+    enumOut = z.core.parse(fe, "a");
+    litOut = z.core.parse(fl, "b");
+    undefVals = fu._zod.values;
+    nullVals = fn._zod.values;
+  } finally {
+    delete (Object.prototype as any).values;
+  }
+  expect(enumOut).toBe("a");
+  expect(litOut).toBe("b");
+  expect(undefVals).toEqual(new Set([undefined]));
+  expect(nullVals).toEqual(new Set([null]));
 });

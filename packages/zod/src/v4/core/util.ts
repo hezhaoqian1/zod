@@ -1396,7 +1396,7 @@ export function defineLazyInternal<T extends { _zod: any }>(
   compute: (zod: T["_zod"]) => unknown
 ): void {
   const proto = Object.getPrototypeOf(inst._zod);
-  if (key in proto && installing !== inst._zod) {
+  if (Object.prototype.hasOwnProperty.call(proto, key) && installing !== inst._zod) {
     // A repeat construction: everything is installed already. Cleared here so the reference is not held past the first construction of every type.
     installing = undefined;
     return;
