@@ -534,10 +534,11 @@ function mirrorShape(
   target: object,
   source: schemas.$ZodObject,
   keys: PropertyKey[],
-  wrap?: ((value: any, key: PropertyKey) => any) | null
+  wrap?: ((value: any, key: PropertyKey) => any) | null,
+  raw: Record<PropertyKey, any> = sourceShape(source)
 ): void {
-  const raw = sourceShape(source);
-  for (const key of keys) {
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i]!;
     const desc = Object.getOwnPropertyDescriptor(raw, key);
     if (!desc?.enumerable) continue;
     if (ownGet(desc)) {
@@ -554,7 +555,9 @@ function mirrorShape(
 
 // same, for a plain shape a caller passed rather than a schema's
 function mirrorProps(target: object, source: Record<PropertyKey, any>): void {
-  for (const key of Reflect.ownKeys(source)) {
+  const keys = Reflect.ownKeys(source);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i]!;
     const desc = Object.getOwnPropertyDescriptor(source, key);
     if (!desc?.enumerable) continue;
     if (ownGet(desc)) deferProp(target, key, () => source[key as any]);
@@ -564,12 +567,12 @@ function mirrorProps(target: object, source: Record<PropertyKey, any>): void {
 
 export function mergeDefs(...defs: Record<string, any>[]): any {
   const out: Record<PropertyKey, any> = {};
-  let hasSpecial = false;
   for (let i = 0; i < defs.length; i++) {
     const def = defs[i]!;
-    for (const k of Reflect.ownKeys(def)) {
-      const d = Object.getOwnPropertyDescriptor(def, k)!;
-      if (!d.configurable) {
+    const keys = Reflect.ownKeys(def);
+    for (let j = 0; j < keys.length; j++) {
+      const k = keys[j]!;
+      if (i + 1 < defs.length) {
         let overridden = false;
         for (let m = i + 1; m < defs.length; m++) {
           if (Object.prototype.hasOwnProperty.call(defs[m]!, k)) {
@@ -579,15 +582,14 @@ export function mergeDefs(...defs: Record<string, any>[]): any {
         }
         if (overridden) continue;
       }
+      const d = Object.getOwnPropertyDescriptor(def, k)!;
       if (
         !Object.prototype.hasOwnProperty.call(d, "value") ||
         !d.enumerable ||
         !d.writable ||
         !d.configurable ||
-        k in Object.prototype ||
-        (hasSpecial && k in out)
+        k in Object.prototype
       ) {
-        hasSpecial = true;
         defProp(out, k, d);
       } else {
         out[k] = d.value;
@@ -595,6 +597,55 @@ export function mergeDefs(...defs: Record<string, any>[]): any {
     }
   }
   return out;
+}
+
+// clones an object def with a fresh lazy shape without redefining `shape`, keeping derived defs in v8 fast mode
+function cloneObjectDef(
+  def: Record<string, any>,
+  newShape: Record<PropertyKey, any>,
+  checks?: unknown,
+  catchallFrom?: schemas.$ZodObject
+): any {
+  const out: Record<PropertyKey, any> = {};
+  const names = Object.getOwnPropertyNames(def);
+  for (let i = 0; i < names.length; i++) {
+    const k = names[i]!;
+    if (k === "shape" || (checks !== undefined && k === "checks") || (catchallFrom !== undefined && k === "catchall")) {
+      continue;
+    }
+    const d = Object.getOwnPropertyDescriptor(def, k)!;
+    if (
+      !Object.prototype.hasOwnProperty.call(d, "value") ||
+      !d.enumerable ||
+      !d.writable ||
+      !d.configurable ||
+      k in Object.prototype
+    ) {
+      defProp(out, k, d);
+    } else {
+      out[k] = d.value;
+    }
+  }
+  const syms = Object.getOwnPropertySymbols(def);
+  for (let i = 0; i < syms.length; i++) {
+    const k = syms[i]!;
+    if (k === RAW_SHAPE) continue;
+    defProp(out, k, Object.getOwnPropertyDescriptor(def, k)!);
+  }
+  if (checks !== undefined) {
+    if ("checks" in Object.prototype) own(out, "checks", checks);
+    else out.checks = checks;
+  }
+  if (catchallFrom !== undefined) {
+    defProp(out, "catchall", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        return catchallFrom._zod.def.catchall;
+      },
+    });
+  }
+  return initShape(out, newShape);
 }
 
 /** Clones a schema def while overriding a single string property, preserving getters and descriptors. */
@@ -945,18 +996,20 @@ export function pick(schema: schemas.$ZodObject, mask: Record<string, unknown>):
     throw new Error(".pick() cannot be used on object schemas containing refinements");
   }
 
+  const raw = sourceShape(schema);
   const newShape: Writeable<schemas.$ZodShape> = {};
-  mirrorShape(newShape, schema, maskedKeys(schema, mask));
+  mirrorShape(newShape, schema, maskedKeys(raw, mask), undefined, raw);
 
-  return clone(schema, mergeDefs(currDef, { shape: newShape, checks: [] })) as any;
+  return clone(schema, cloneObjectDef(currDef, newShape, [])) as any;
 }
 
 // the mask keys that select something, checked against the source's shape without resolving it
-function maskedKeys(schema: schemas.$ZodObject, mask: object): PropertyKey[] {
-  const raw = sourceShape(schema);
+function maskedKeys(raw: Record<PropertyKey, any>, mask: object): PropertyKey[] {
+  const maskKeys = Reflect.ownKeys(mask);
   const keys: PropertyKey[] = [];
   // `for...in` skips symbols, so a symbol in the mask would select nothing
-  for (const key of Reflect.ownKeys(mask)) {
+  for (let i = 0; i < maskKeys.length; i++) {
+    const key = maskKeys[i]!;
     if (!Object.getOwnPropertyDescriptor(raw, key)?.enumerable) {
       throw new Error(`Unrecognized key: "${String(key)}"`);
     }
@@ -974,15 +1027,18 @@ export function omit(schema: schemas.$ZodObject, mask: object): any {
     throw new Error(".omit() cannot be used on object schemas containing refinements");
   }
 
-  const omitted = new Set(maskedKeys(schema, mask));
+  const raw = sourceShape(schema);
+  const omitted = new Set(maskedKeys(raw, mask));
+  const allKeys = Reflect.ownKeys(raw);
+  const kept: PropertyKey[] = [];
+  for (let i = 0; i < allKeys.length; i++) {
+    const key = allKeys[i]!;
+    if (!omitted.has(key)) kept.push(key);
+  }
   const newShape: Writeable<schemas.$ZodShape> = {};
-  mirrorShape(
-    newShape,
-    schema,
-    Reflect.ownKeys(sourceShape(schema)).filter((key) => !omitted.has(key))
-  );
+  mirrorShape(newShape, schema, kept, undefined, raw);
 
-  return clone(schema, mergeDefs(currDef, { shape: newShape, checks: [] }));
+  return clone(schema, cloneObjectDef(currDef, newShape, []));
 }
 
 export function extend(schema: schemas.$ZodObject, shape: schemas.$ZodShape): any {
@@ -990,25 +1046,31 @@ export function extend(schema: schemas.$ZodObject, shape: schemas.$ZodShape): an
     throw new Error("Invalid input to extend: expected a plain object");
   }
 
-  const checks = schema._zod.def.checks;
+  const currDef = schema._zod.def;
+  const checks = currDef.checks;
   const hasChecks = checks && checks.length > 0;
+  const raw = sourceShape(schema);
   if (hasChecks) {
     // Only throw if new shape overlaps with existing shape. Use getOwnPropertyDescriptor to check key existence without accessing values
-    const existingShape = sourceShape(schema);
-    for (const key of Reflect.ownKeys(shape)) {
-      if (Object.getOwnPropertyDescriptor(existingShape, key) !== undefined) {
+    const shapeKeys = Reflect.ownKeys(shape);
+    for (let i = 0; i < shapeKeys.length; i++) {
+      if (Object.getOwnPropertyDescriptor(raw, shapeKeys[i]!) !== undefined) {
         throw new Error("Cannot overwrite keys on object schemas containing refinements. Use `.safeExtend()` instead.");
       }
     }
   }
 
-  return clone(schema, mergeDefs(schema._zod.def, { shape: extended(schema, shape) })) as any;
+  return clone(schema, cloneObjectDef(currDef, extended(schema, shape, raw))) as any;
 }
 
 // the source's keys, then the caller's overlaid on top
-function extended(schema: schemas.$ZodObject, shape: schemas.$ZodShape): schemas.$ZodShape {
+function extended(
+  schema: schemas.$ZodObject,
+  shape: schemas.$ZodShape,
+  raw: Record<PropertyKey, any> = sourceShape(schema)
+): schemas.$ZodShape {
   const newShape: Writeable<schemas.$ZodShape> = {};
-  mirrorShape(newShape, schema, Reflect.ownKeys(sourceShape(schema)));
+  mirrorShape(newShape, schema, Reflect.ownKeys(raw), undefined, raw);
   mirrorProps(newShape, shape);
   return newShape;
 }
@@ -1017,7 +1079,7 @@ export function safeExtend(schema: schemas.$ZodObject, shape: schemas.$ZodShape)
   if (!isPlainObject(shape)) {
     throw new Error("Invalid input to safeExtend: expected a plain object");
   }
-  return clone(schema, mergeDefs(schema._zod.def, { shape: extended(schema, shape) })) as any;
+  return clone(schema, cloneObjectDef(schema._zod.def, extended(schema, shape))) as any;
 }
 
 export function merge(a: schemas.$ZodObject, b: schemas.$ZodObject): any {
@@ -1027,19 +1089,13 @@ export function merge(a: schemas.$ZodObject, b: schemas.$ZodObject): any {
   if (a._zod.def.checks?.length) {
     throw new Error(".merge() cannot be used on object schemas containing refinements. Use .safeExtend() instead.");
   }
+  const rawA = sourceShape(a);
+  const rawB = sourceShape(b);
   const newShape: Writeable<schemas.$ZodShape> = {};
-  mirrorShape(newShape, a, Reflect.ownKeys(sourceShape(a)));
-  mirrorShape(newShape, b, Reflect.ownKeys(sourceShape(b)));
+  mirrorShape(newShape, a, Reflect.ownKeys(rawA), undefined, rawA);
+  mirrorShape(newShape, b, Reflect.ownKeys(rawB), undefined, rawB);
 
-  const def = mergeDefs(a._zod.def, {
-    shape: newShape,
-    get catchall() {
-      return b._zod.def.catchall;
-    },
-    checks: b._zod.def.checks ?? [],
-  });
-
-  return clone(a, def) as any;
+  return clone(a, cloneObjectDef(a._zod.def, newShape, b._zod.def.checks ?? [], b)) as any;
 }
 
 export function partial(
@@ -1055,17 +1111,21 @@ export function partial(
     throw new Error(`.${name}() cannot be used on object schemas containing refinements`);
   }
 
-  const selected = mask ? new Set(maskedKeys(schema, mask)) : undefined;
+  const raw = sourceShape(schema);
+  const selected = mask ? new Set(maskedKeys(raw, mask)) : undefined;
   const newShape: Writeable<schemas.$ZodShape> = {};
   mirrorShape(
     newShape,
     schema,
-    Reflect.ownKeys(sourceShape(schema)),
+    Reflect.ownKeys(raw),
     Class &&
-      ((value, key) => (selected && !selected.has(key) ? value : new Class({ type: "optional", innerType: value })))
+      (selected
+        ? (value, key) => (selected.has(key) ? new Class({ type: "optional", innerType: value }) : value)
+        : (value) => new Class({ type: "optional", innerType: value })),
+    raw
   );
 
-  return clone(schema, mergeDefs(schema._zod.def, { shape: newShape, checks: [] })) as any;
+  return clone(schema, cloneObjectDef(currDef, newShape, [])) as any;
 }
 
 export function required(
@@ -1073,14 +1133,20 @@ export function required(
   schema: schemas.$ZodObject,
   mask: object | undefined
 ): any {
-  const selected = mask ? new Set(maskedKeys(schema, mask)) : undefined;
+  const raw = sourceShape(schema);
+  const selected = mask ? new Set(maskedKeys(raw, mask)) : undefined;
   const newShape: Writeable<schemas.$ZodShape> = {};
-  mirrorShape(newShape, schema, Reflect.ownKeys(sourceShape(schema)), (value, key) =>
-    // overwrite with non-optional
-    selected && !selected.has(key) ? value : new Class({ type: "nonoptional", innerType: value })
+  mirrorShape(
+    newShape,
+    schema,
+    Reflect.ownKeys(raw),
+    selected
+      ? (value, key) => (selected.has(key) ? new Class({ type: "nonoptional", innerType: value }) : value)
+      : (value) => new Class({ type: "nonoptional", innerType: value }),
+    raw
   );
 
-  return clone(schema, mergeDefs(schema._zod.def, { shape: newShape })) as any;
+  return clone(schema, cloneObjectDef(schema._zod.def, newShape)) as any;
 }
 
 export type Constructor<T, Def extends any[] = any[]> = new (...args: Def) => T;

@@ -300,6 +300,67 @@ test("mergeDefs preserves descriptors, symbols, __proto__, and overrides without
   expect(cloned.checks).toEqual(["next"]);
   expect(cloned.lazy).toBe(7);
   expect(reads2).toBe(1);
+
+  // 3-way mergeDefs skips earlier symbol/string getters without invoking them
+  let symReads = 0;
+  const s1: Record<PropertyKey, any> = {};
+  Object.defineProperty(s1, sym, {
+    get() {
+      symReads++;
+      return "s1";
+    },
+    configurable: true,
+    enumerable: true,
+  });
+  const m3 = z.core.util.mergeDefs(s1, { [sym]: "s2", k: 1 }, { [sym]: "s3", k: 2 });
+  expect(symReads).toBe(0);
+  expect(m3[sym]).toBe("s3");
+  expect(m3.k).toBe(2);
+
+  // derived object builders keep shape lazy, preserve custom def symbols/catchall getters, and guard Object.prototype.checks
+  let shapeReads = 0;
+  const lazyObj = z.object({
+    a: z.string(),
+    get b() {
+      shapeReads++;
+      return z.number();
+    },
+  });
+  (lazyObj._zod.def as any)[sym] = "kept";
+  let checksSetterHits = 0;
+  Object.defineProperty(Object.prototype, "checks", {
+    configurable: true,
+    set() {
+      checksSetterHits++;
+    },
+  });
+  let picked: any;
+  let omitted: any;
+  let extended: any;
+  let partialed: any;
+  let mergedObj: any;
+  let requiredObj: any;
+  try {
+    picked = lazyObj.pick({ b: true });
+    omitted = lazyObj.omit({ a: true });
+    extended = lazyObj.extend({ c: z.boolean() });
+    partialed = lazyObj.partial();
+    mergedObj = lazyObj.merge(z.strictObject({ d: z.string() }));
+    requiredObj = partialed.required();
+  } finally {
+    delete (Object.prototype as any).checks;
+  }
+  expect(shapeReads).toBe(0);
+  expect(checksSetterHits).toBe(0);
+  expect(picked._zod.def[sym]).toBe("kept");
+  expect(omitted._zod.def[sym]).toBe("kept");
+  expect(extended._zod.def[sym]).toBe("kept");
+  expect(partialed._zod.def[sym]).toBe("kept");
+  expect(mergedObj._zod.def[sym]).toBe("kept");
+  expect(requiredObj._zod.def[sym]).toBe("kept");
+  expect(mergedObj.safeParse({ a: "x", b: 1, d: "y", extra: 1 }).success).toBe(false);
+  expect(picked.parse({ b: 42 })).toEqual({ b: 42 });
+  expect(shapeReads).toBe(1);
 });
 
 test("detached methods on enum, date, map, set, file, and wrappers work without `this` binding", () => {
