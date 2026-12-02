@@ -238,6 +238,20 @@ test(".multipleOf() with negative divisor", () => {
   expect(schema.parse(15)).toEqual(15);
   expect(() => schema.parse(-7.5)).toThrow();
   expect(() => schema.parse(7.5)).toThrow();
+
+  // safe-integer fast path parity across runtime and compile for 0, -0, non-finite, and > MAX_SAFE_INTEGER
+  for (const s of [z.number().multipleOf(5), z.number().multipleOf(-5)]) {
+    for (const target of [s, z.compile(s, { strict: true })]) {
+      expect(target.safeParse(0).success).toBe(true);
+      expect(target.safeParse(-0).success).toBe(true);
+      expect(target.safeParse(Number.MAX_SAFE_INTEGER - 1).success).toBe(true);
+      expect(target.safeParse(Number.MAX_SAFE_INTEGER).success).toBe(false);
+      expect(target.safeParse(2 ** 54).success).toBe(false);
+      expect(target.safeParse(5 * 2 ** 53).success).toBe(true);
+      expect(target.safeParse(Number.POSITIVE_INFINITY).success).toBe(false);
+      expect(target.safeParse(Number.NaN).success).toBe(false);
+    }
+  }
 });
 
 test(".multipleOf() with scientific notation (multi-digit exponents)", () => {

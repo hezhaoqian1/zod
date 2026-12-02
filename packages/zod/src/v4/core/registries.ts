@@ -22,6 +22,20 @@ export type $replace<Meta, S extends $ZodType> = Meta extends object | $output |
           : { [K in keyof Meta]: $replace<Meta[K], S> }
   : Meta;
 
+function setMetaProp(target: any, key: PropertyKey, value: unknown): void {
+  if (key in target) {
+    Object.defineProperty(target, key, {
+      __proto__: null,
+      value,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    } as any);
+  } else {
+    target[key] = value;
+  }
+}
+
 type MetadataType = object | undefined;
 export class $ZodRegistry<Meta extends MetadataType = MetadataType, Schema extends $ZodType = $ZodType> {
   _meta!: Meta;
@@ -62,18 +76,47 @@ export class $ZodRegistry<Meta extends MetadataType = MetadataType, Schema exten
   }
 
   get<S extends Schema>(schema: S): $replace<Meta, S> | undefined {
-    const own = this._map.get(schema);
+    const own: any = this._map.get(schema);
     // inherit metadata
-    const p = schema._zod.parent as Schema;
-    if (p) {
-      const parentMeta: any = this.get(p);
-      if (!parentMeta) return own as any;
-      const pm: any = { ...parentMeta };
-      delete pm.id; // do not inherit id
-      const f = { ...pm, ...own } as any;
-      return own !== undefined || Reflect.ownKeys(f).length ? f : undefined;
+    let p = schema._zod.parent as Schema | undefined;
+    if (!p) return own;
+    let parentMeta: any;
+    while (p) {
+      const m = this._map.get(p);
+      if (m !== undefined) {
+        parentMeta = p._zod.parent ? this.get(p) : m;
+        break;
+      }
+      p = p._zod.parent as Schema | undefined;
     }
-    return own as any;
+    if (!parentMeta) return own;
+    if (typeof parentMeta === "object" && Object.prototype.propertyIsEnumerable.call(parentMeta, "id")) {
+      // copy own enumerable keys except `id` into a fast-mode object without `delete`
+      const f: any = {};
+      let hasKey = false;
+      for (const k in parentMeta) {
+        if (k !== "id" && Object.prototype.hasOwnProperty.call(parentMeta, k)) {
+          setMetaProp(f, k, parentMeta[k]);
+          hasKey = true;
+        }
+      }
+      const syms = Object.getOwnPropertySymbols(parentMeta);
+      for (let i = 0; i < syms.length; i++) {
+        const sym = syms[i]!;
+        if (Object.prototype.propertyIsEnumerable.call(parentMeta, sym)) {
+          setMetaProp(f, sym, parentMeta[sym]);
+          hasKey = true;
+        }
+      }
+      if (own !== undefined) return { ...f, ...own };
+      return hasKey ? f : undefined;
+    }
+    if (own !== undefined) return { ...parentMeta, ...own };
+    const f: any = { ...parentMeta };
+    for (const k in f) {
+      if (Object.prototype.hasOwnProperty.call(f, k)) return f;
+    }
+    return Object.getOwnPropertySymbols(f).length ? f : undefined;
   }
 
   has(schema: Schema): boolean {

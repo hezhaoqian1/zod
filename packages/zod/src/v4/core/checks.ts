@@ -186,6 +186,8 @@ export const $ZodCheckMultipleOf: core.$constructor<$ZodCheckMultipleOf<number |
     $ZodCheck.init(inst, def);
     const step = def.value;
     const isBigInt = typeof step === "bigint";
+    const isSafeIntStep =
+      !isBigInt && Number.isInteger(step) && step !== 0 && Math.abs(step) <= Number.MAX_SAFE_INTEGER;
 
     inst._zod.check = (payload) => {
       const input = payload.value;
@@ -194,7 +196,9 @@ export const $ZodCheckMultipleOf: core.$constructor<$ZodCheckMultipleOf<number |
       const isMultiple = isBigInt
         ? // `value % 0n` throws, and nothing is a multiple of zero — the number branch already fails this way via NaN
           (step as bigint) !== BigInt(0) && (input as bigint) % (step as bigint) === BigInt(0)
-        : util.floatSafeRemainder(input as number, step as number) === 0;
+        : isSafeIntStep && Math.abs(input as number) <= Number.MAX_SAFE_INTEGER
+          ? (input as number) % (step as number) === 0
+          : util.floatSafeRemainder(input as number, step as number) === 0;
 
       if (isMultiple) return;
       payload.issues.push({
@@ -979,8 +983,7 @@ export const $ZodCheckStartsWith: core.$constructor<$ZodCheckStartsWith> = /*@__
   (inst, def) => {
     $ZodCheck.init(inst, def);
 
-    const pattern = new RegExp(`^${util.escapeRegex(def.prefix)}.*`);
-    def.pattern ??= pattern;
+    def.pattern ??= new RegExp(`^${util.escapeRegex(def.prefix)}.*`);
     inst._zod.check = (payload) => {
       if (payload.value.startsWith(def.prefix)) return;
       payload.issues.push({
@@ -1017,8 +1020,7 @@ export const $ZodCheckEndsWith: core.$constructor<$ZodCheckEndsWith> = /*@__PURE
   (inst, def) => {
     $ZodCheck.init(inst, def);
 
-    const pattern = new RegExp(`.*${util.escapeRegex(def.suffix)}$`);
-    def.pattern ??= pattern;
+    def.pattern ??= new RegExp(`.*${util.escapeRegex(def.suffix)}$`);
     inst._zod.check = (payload) => {
       if (payload.value.endsWith(def.suffix)) return;
       payload.issues.push({
@@ -1195,13 +1197,19 @@ export const $ZodCheckMimeType: core.$constructor<$ZodCheckMimeType> = /*@__PURE
   "$ZodCheckMimeType",
   (inst, def) => {
     $ZodCheck.init(inst, def);
-    const mimeSet = new Set(def.mime);
+    const mimes = def.mime.slice();
+    def.mime = mimes;
+    const len = mimes.length;
+    const m0 = mimes[0];
+    const m1 = mimes[1];
+    const mimeSet = len > 2 ? new Set(mimes) : undefined;
     inst._zod.check = (payload) => {
-      if (mimeSet.has(payload.value.type)) return;
+      const t = payload.value.type;
+      if (mimeSet ? mimeSet.has(t) : len === 1 ? t === m0 : len === 2 && (t === m0 || t === m1)) return;
       payload.issues.push({
         code: "invalid_value",
         values: def.mime,
-        input: payload.value.type,
+        input: t,
         inst,
         continue: !def.abort,
       });

@@ -134,3 +134,27 @@ test("File-less environments reject cleanly without ReferenceError in runtime, c
     (globalThis as any).File = prev;
   }
 });
+
+test("mime fast paths handle 0, 1, 2, and 3+ types with caller snapshot isolation", () => {
+  const png = new File(["a"], "a.png", { type: "image/png" });
+  const jpg = new File(["a"], "a.jpg", { type: "image/jpeg" });
+  const gif = new File(["a"], "a.gif", { type: "image/gif" });
+
+  expect(z.file().mime([]).safeParse(png).success).toBe(false);
+  const oneList: any = ["image/png"];
+  const s1 = z.file().mime(oneList);
+  oneList[0] = "image/gif";
+  expect(s1.safeParse(png).success).toBe(true);
+  expect(s1.safeParse(gif).success).toBe(false);
+
+  const twoList: any = ["image/png", "image/jpeg"];
+  const s2 = z.file().mime(twoList);
+  twoList[1] = "image/gif";
+  expect(s2.safeParse(png).success).toBe(true);
+  expect(s2.safeParse(jpg).success).toBe(true);
+  expect(s2.safeParse(gif).success).toBe(false);
+
+  const s3 = z.file().mime(["image/png", "image/jpeg", "image/gif"]);
+  expect(s3.safeParse(gif).success).toBe(true);
+  expect(s3.safeParse(new File(["a"], "a.txt", { type: "text/plain" })).success).toBe(false);
+});

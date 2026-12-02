@@ -842,9 +842,15 @@ function generateMultipleOfCheck(
       ctx.bails = true;
       doc.write(`if (typeof ${accessor} !== "number") ${ctx.fail}`);
     }
-    // float `%` has precision drift on sub-integer steps; defer to util.floatSafeRemainder
+    // float `%` has precision drift on sub-integer steps; inline exact `%` for safe-integer steps on safe-range values
     const remainder = addConstant(ctx, util.floatSafeRemainder);
-    doc.write(`if (${remainder}(${accessor}, ${step}) !== 0) ${ctx.fail}`);
+    if (Number.isInteger(def.value) && def.value !== 0 && Math.abs(def.value) <= Number.MAX_SAFE_INTEGER) {
+      doc.write(
+        `if (Math.abs(${accessor}) <= 9007199254740991 ? ${accessor} % ${step} !== 0 : ${remainder}(${accessor}, ${step}) !== 0) ${ctx.fail}`
+      );
+    } else {
+      doc.write(`if (${remainder}(${accessor}, ${step}) !== 0) ${ctx.fail}`);
+    }
   }
 }
 
@@ -912,10 +918,13 @@ function generateMimeTypeCheck(
   accessor: string
 ): void {
   const mimeTypes = def.mime;
-  if (mimeTypes && mimeTypes.length > 0) {
-    const mimeSet = addConstant(ctx, new Set(mimeTypes));
-    doc.write(`if (!${mimeSet}.has(${accessor}.type)) ${ctx.fail}`);
+  if (!mimeTypes || mimeTypes.length === 0) {
+    doc.write(ctx.fail);
+    return;
   }
+  const typeVar = newVar(ctx);
+  doc.write(`const ${typeVar} = ${accessor}.type;`);
+  emitValueSetCheck(doc, ctx, mimeTypes, typeVar);
 }
 
 // asserts each named property in place; children compile assert-only because z.properties never rebuilds its input

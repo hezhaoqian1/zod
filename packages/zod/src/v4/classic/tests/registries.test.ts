@@ -322,4 +322,35 @@ test("get() preserves symbol and empty-object metadata across parent chains", ()
   // explicit empty metadata on child still returns {} even when parent has only id
   regId.add(idChild, {});
   expect(regId.get(idChild)).toEqual({});
+
+  // inherited id stripping preserves symbol keys and resists Object.prototype setter/enumerable pollution
+  const sym2 = Symbol("sym2");
+  const regP = z.registry<Record<PropertyKey, unknown>>();
+  const pBase = z.string();
+  const pChild = pBase.min(1).max(5);
+  regP.add(pBase, { id: "P", title: "ok", [sym2]: 42 });
+  let inherited: Record<PropertyKey, unknown> | undefined;
+  let emptyPolluted: Record<PropertyKey, unknown> | undefined;
+  const eBase = z.string();
+  const eChild = eBase.min(1);
+  regP.add(eBase, {});
+  Object.defineProperty(Object.prototype, "title", {
+    configurable: true,
+    enumerable: true,
+    get() {
+      return "bad";
+    },
+    set() {
+      throw new Error("polluted setter");
+    },
+  });
+  try {
+    inherited = regP.get(pChild);
+    emptyPolluted = regP.get(eChild);
+  } finally {
+    delete (Object.prototype as any).title;
+  }
+  expect(inherited).toEqual({ title: "ok", [sym2]: 42 });
+  expect(Object.prototype.hasOwnProperty.call(inherited, "id")).toBe(false);
+  expect(emptyPolluted).toBeUndefined();
 });
