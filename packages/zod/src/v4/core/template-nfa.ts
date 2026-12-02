@@ -97,7 +97,6 @@ interface NfaFrame {
   steps: number;
   curStep: number;
   pendingCount: number;
-  strDirty: boolean;
   strRing: number[][] | undefined;
   repBuf: Int32Array[] | undefined;
   repHead: Int32Array | undefined;
@@ -546,6 +545,131 @@ function needsLinearMatcher(src: string): boolean {
   return topAlt && varQuants >= 1;
 }
 
+const DOT_RANGES = /*@__PURE__*/ new Uint16Array([0, 9, 11, 12, 14, 0x2027, 0x202a, 0xffff]);
+const EMPTY_RANGES = /*@__PURE__*/ new Uint16Array(0);
+
+function rangesDisjoint(a: Uint16Array, b: Uint16Array): boolean {
+  let i = 0;
+  let j = 0;
+  const al = a.length;
+  const bl = b.length;
+  while (i < al && j < bl) {
+    if (a[i + 1]! < b[j]!) i += 2;
+    else if (b[j + 1]! < a[i]!) j += 2;
+    else return false;
+  }
+  return true;
+}
+
+function rangesUnion(a: Uint16Array, b: Uint16Array): Uint16Array {
+  if (a.length === 0) return b;
+  if (b.length === 0) return a;
+  const raw: number[] = [];
+  let i = 0;
+  let j = 0;
+  const al = a.length;
+  const bl = b.length;
+  while (i < al || j < bl) {
+    let lo: number;
+    let hi: number;
+    if (j >= bl || (i < al && a[i]! <= b[j]!)) {
+      lo = a[i]!;
+      hi = a[i + 1]!;
+      i += 2;
+    } else {
+      lo = b[j]!;
+      hi = b[j + 1]!;
+      j += 2;
+    }
+    const n = raw.length;
+    if (n > 0 && lo <= raw[n - 1]! + 1) {
+      if (hi > raw[n - 1]!) raw[n - 1] = hi;
+    } else {
+      raw.push(lo, hi);
+    }
+  }
+  return new Uint16Array(raw);
+}
+
+// verify right-to-left LL(1) disjointness so every choice and variable atom quantifier has at most one character transition (provable linear steps in V8 RegExp)
+function checkLl1(
+  node: NfaNode,
+  follow: Uint16Array,
+  depth: number,
+  budget: { n: number }
+): { first: Uint16Array; nullable: boolean } | null {
+  if (depth > 32 || ++budget.n > 256) return null;
+  if (node.k === 0) return { first: new Uint16Array([node.c, node.c]), nullable: false };
+  if (node.k === 1) return { first: DOT_RANGES, nullable: false };
+  if (node.k === 2) return node.r.length > 0 ? { first: node.r, nullable: false } : null;
+  if (node.k === 3 || node.k === 7) return null;
+  if (node.k === 4) {
+    const arr = node.a;
+    let tailFirst = EMPTY_RANGES;
+    let tailNullable = true;
+    for (let i = arr.length - 1; i >= 0; i--) {
+      const effFollow = tailNullable ? rangesUnion(tailFirst, follow) : tailFirst;
+      const res = checkLl1(arr[i]!, effFollow, depth + 1, budget);
+      if (!res) return null;
+      tailFirst = res.nullable ? rangesUnion(res.first, tailFirst) : res.first;
+      tailNullable = res.nullable && tailNullable;
+    }
+    return { first: tailFirst, nullable: tailNullable };
+  }
+  if (node.k === 5) {
+    const branches = node.b;
+    if (branches.length === 0) return null;
+    let altFirst = EMPTY_RANGES;
+    let altNullable = false;
+    for (let i = 0; i < branches.length; i++) {
+      const res = checkLl1(branches[i]!, follow, depth + 1, budget);
+      if (!res) return null;
+      if (res.nullable) {
+        if (altNullable) return null;
+        altNullable = true;
+      }
+      if (!rangesDisjoint(altFirst, res.first)) return null;
+      altFirst = rangesUnion(altFirst, res.first);
+    }
+    if (altNullable && !rangesDisjoint(altFirst, follow)) return null;
+    return { first: altFirst, nullable: altNullable };
+  }
+  const { x, lo, hi } = node;
+  if (hi !== -1 && lo > hi) return null;
+  if (lo === 0 && hi === 0) return { first: EMPTY_RANGES, nullable: true };
+  if (lo === 0 && hi === 1) {
+    const res = checkLl1(x, follow, depth + 1, budget);
+    if (!res || res.nullable || !rangesDisjoint(res.first, follow)) return null;
+    return { first: res.first, nullable: true };
+  }
+  if (lo === hi) {
+    if (lo === 1) return checkLl1(x, follow, depth + 1, budget);
+    return x.k <= 2 ? checkLl1(x, follow, depth + 1, budget) : null;
+  }
+  // variable quantifier: allow only single character/class/dot atoms whose alphabet is strictly disjoint from follow
+  if (x.k > 2) return null;
+  const atom = checkLl1(x, EMPTY_RANGES, depth + 1, budget);
+  if (!atom || !rangesDisjoint(atom.first, follow)) return null;
+  return { first: atom.first, nullable: lo === 0 };
+}
+
+function isLl1Safe(ast: NfaNode): boolean {
+  if (ast.k !== 4) return false;
+  const arr = ast.a;
+  if (arr.length < 2) return false;
+  const first = arr[0]!;
+  const last = arr[arr.length - 1]!;
+  if (first.k !== 3 || first.o !== NFA_START || last.k !== 3 || last.o !== NFA_END) return false;
+  let tailFirst = EMPTY_RANGES;
+  const budget = { n: 0 };
+  for (let i = arr.length - 2; i >= 1; i--) {
+    const res = checkLl1(arr[i]!, tailFirst, 0, budget);
+    if (!res) return false;
+    tailFirst = res.nullable ? rangesUnion(res.first, tailFirst) : res.first;
+  }
+  return true;
+}
+
 function isNfaAnchoredStart(node: NfaNode, depth = 0): boolean {
   if (depth > NFA_MAX_DEPTH) return false;
   if (node.k === 3) return node.o === NFA_START;
@@ -947,7 +1071,7 @@ function sliceNode(seq: NfaNode[], off: number): NfaNode {
   return rem <= 0 ? { k: 4, a: [] } : rem === 1 ? seq[off]! : { k: 4, a: off === 0 ? seq : seq.slice(off) };
 }
 
-function factorAltSlices(items: NfaNode[][], off: number, depth: number): NfaNode {
+function factorAltSlices(items: NfaNode[][], off: number, depth: number, meta?: { rewritten: boolean }): NfaNode {
   if (items.length === 1) return sliceNode(items[0]!, off);
   // collapse shared literal prefix iteratively to avoid deep recursion on long strings
   const prefix: NfaNode[] = [];
@@ -966,6 +1090,7 @@ function factorAltSlices(items: NfaNode[][], off: number, depth: number): NfaNod
     prefix.push(h0);
     off++;
   }
+  if (meta && prefix.length > 0) meta.rewritten = true;
   const groups = new Map<number, NfaNode[][]>();
   const out: NfaNode[] = [];
   let hasEmpty = false;
@@ -975,6 +1100,8 @@ function factorAltSlices(items: NfaNode[][], off: number, depth: number): NfaNod
       if (!hasEmpty) {
         hasEmpty = true;
         out.push({ k: 4, a: [] });
+      } else if (meta) {
+        meta.rewritten = true;
       }
     } else if (h.k === 0 && depth < NFA_MAX_DEPTH) {
       const g = groups.get(h.c);
@@ -988,7 +1115,8 @@ function factorAltSlices(items: NfaNode[][], off: number, depth: number): NfaNod
     if (g.length === 1) {
       out.push(sliceNode(g[0]!, off));
     } else {
-      const sub = factorAltSlices(g, off + 1, depth + 1);
+      if (meta) meta.rewritten = true;
+      const sub = factorAltSlices(g, off + 1, depth + 1, meta);
       out.push({ k: 4, a: sub.k === 4 ? [{ k: 0, c }, ...sub.a] : [{ k: 0, c }, sub] });
     }
   }
@@ -1002,16 +1130,18 @@ function factorAltSlices(items: NfaNode[][], off: number, depth: number): NfaNod
   return { k: 4, a: prefix };
 }
 
-function factorAlt(branches: NfaNode[]): NfaNode {
+function factorAlt(branches: NfaNode[], meta?: { rewritten: boolean }): NfaNode {
   const flat: NfaNode[][] = [];
   for (const b of branches) {
-    if (b.k === 5) for (const sb of b.b) flat.push(sb.k === 4 ? sb.a : [sb]);
-    else flat.push(b.k === 4 ? b.a : [b]);
+    if (b.k === 5) {
+      if (meta) meta.rewritten = true;
+      for (const sb of b.b) flat.push(sb.k === 4 ? sb.a : [sb]);
+    } else flat.push(b.k === 4 ? b.a : [b]);
   }
-  return factorAltSlices(flat, 0, 0);
+  return factorAltSlices(flat, 0, 0, meta);
 }
 
-function parseTemplateNFA(src: string, relaxBackrefs = false): NfaNode | null {
+function parseTemplateNFA(src: string, relaxBackrefs = false, meta?: { rewritten: boolean }): NfaNode | null {
   const len = src.length;
   const { captures, hasNamed } = scanCaptureInfo(src);
   let i = 0;
@@ -1102,17 +1232,21 @@ function parseTemplateNFA(src: string, relaxBackrefs = false): NfaNode | null {
     if (lo < 0) return atom;
     if (hi >= 0 && lo > hi) return null;
     if (i < len && src.charCodeAt(i) === 63) i++;
+    if (lo === 0 && hi === 0 && meta) meta.rewritten = true;
     if (atom.k === 3) {
       if (!fromGroup) return null;
+      if (meta) meta.rewritten = true;
       // grouped zero-width assertion: 0 min always matches empty; >= 1 is idempotent
       return lo === 0 ? { k: 4, a: [] } : atom;
     }
     if (atom.k === 7) {
       if (atom.behind && !fromGroup) return null;
+      if (meta) meta.rewritten = true;
       // side-effect-free lookaround: 0 min always matches empty; >= 1 is idempotent
       return lo === 0 ? { k: 4, a: [] } : atom;
     }
     if (atom.k === 6) {
+      if (meta) meta.rewritten = true;
       const a = atom.lo;
       const b = atom.hi;
       if ((a === 0 && b === 0) || (lo === 0 && hi === 0)) return { k: 4, a: [] };
@@ -1171,7 +1305,7 @@ function parseTemplateNFA(src: string, relaxBackrefs = false): NfaNode | null {
         inner = lastSeq;
       } else {
         cur.branches.push(lastSeq);
-        inner = factorAlt(cur.branches);
+        inner = factorAlt(cur.branches, meta);
       }
       const grouped: NfaNode =
         cur.laMode === 0
@@ -1218,6 +1352,7 @@ function parseTemplateNFA(src: string, relaxBackrefs = false): NfaNode | null {
         } else {
           const mod = parseModifierGroup(src, i);
           if (!mod) return null;
+          if (meta) meta.rewritten = true;
           flags = (flags | mod.add) & ~mod.rem;
           i = mod.next;
         }
@@ -1270,7 +1405,7 @@ function parseTemplateNFA(src: string, relaxBackrefs = false): NfaNode | null {
   const lastSeq = popSeq(items, 0);
   if (!top.branches) return lastSeq;
   top.branches.push(lastSeq);
-  return factorAlt(top.branches);
+  return factorAlt(top.branches, meta);
 }
 
 function isLineTerm(c: number): boolean {
@@ -1321,7 +1456,6 @@ function getNfaFrame(depth: number, stateCount: number, repCount: number, hasStr
       steps: 0,
       curStep: 0,
       pendingCount: 0,
-      strDirty: false,
       strRing: undefined,
       repBuf: undefined,
       repHead: undefined,
@@ -1338,17 +1472,23 @@ function getNfaFrame(depth: number, stateCount: number, repCount: number, hasStr
     frame.vis = new Int32Array(cap);
     frame.stack = new Int32Array(cap);
   }
-  frame.pendingCount = 0;
-  if (hasStrings) {
-    if (!frame.strRing) {
-      const ring: number[][] = new Array(128);
-      for (let k = 0; k < 128; k++) ring[k] = [];
-      frame.strRing = ring;
-      frame.strDirty = false;
-    } else if (frame.strDirty) {
-      for (let k = 0; k < 128; k++) frame.strRing[k]!.length = 0;
-      frame.strDirty = false;
+  // drainStrRing keeps pendingCount exact, so strRing only needs clearing after an early match or throw
+  if (frame.pendingCount > 0) {
+    const ring = frame.strRing!;
+    let rem = frame.pendingCount;
+    for (let k = 0; rem > 0 && k < 128; k++) {
+      const b = ring[k]!;
+      if (b.length > 0) {
+        rem -= b.length;
+        b.length = 0;
+      }
     }
+    frame.pendingCount = 0;
+  }
+  if (hasStrings && !frame.strRing) {
+    const ring: number[][] = new Array(128);
+    for (let k = 0; k < 128; k++) ring[k] = [];
+    frame.strRing = ring;
   }
   if (repCount > 0) {
     if (!frame.repHead || frame.repHead.length < repCount) {
@@ -1885,7 +2025,6 @@ function addNfaState(
       if (matchPos >= 0 && matchPos + slen <= len && input.startsWith(str, matchPos)) {
         frame.strRing![(frame.curStep + slen) & 127]!.push(out1[s]!);
         frame.pendingCount++;
-        frame.strDirty = true;
       }
     } else if (o >= NFA_START) {
       if (evalAssert(o, arg[s]!, pos, len, input, nfa.lookaheads, laCtx, depth)) {
@@ -1921,32 +2060,32 @@ function drainStrRing(
   const bucket = frame.strRing![nextStep & 127]!;
   const bLen = bucket.length;
   if (bLen === 0) return dstLen;
-  frame.pendingCount -= bLen;
   let n = dstLen;
-  for (let k = 0; k < bLen; k++) {
-    n = addNfaState(
-      dst,
-      n,
-      bucket[k]!,
-      nextPos,
-      len,
-      input,
-      nfa,
-      frame,
-      gen,
-      stopOnMatch,
-      forward,
-      depth,
-      laCtx,
-      grpStates
-    );
-    if (n < 0) {
-      bucket.length = 0;
-      return -1;
+  try {
+    for (let k = 0; k < bLen; k++) {
+      n = addNfaState(
+        dst,
+        n,
+        bucket[k]!,
+        nextPos,
+        len,
+        input,
+        nfa,
+        frame,
+        gen,
+        stopOnMatch,
+        forward,
+        depth,
+        laCtx,
+        grpStates
+      );
+      if (n < 0) return -1;
     }
+    return n;
+  } finally {
+    frame.pendingCount -= bLen;
+    bucket.length = 0;
   }
-  bucket.length = 0;
-  return n;
 }
 
 function stepNfa(
@@ -2802,20 +2941,30 @@ export function makeTemplateMatcher(pattern: RegExp, source: string, fast: strin
     const res = runTemplateNFA(nfa, input);
     return res !== null ? res : runFallback(input);
   };
-  return {
+  const matcher = {
     test(input: string): boolean {
       if (compiled !== undefined) {
         return compiled instanceof RegExp ? compiled.test(input) : runOrFallback(compiled, input);
       }
       if (ast === undefined) {
-        ast = parseTemplateNFA(src);
+        const meta = { rewritten: false };
+        ast = parseTemplateNFA(src, false, meta);
         if (!ast) {
           return runFallback(input);
+        }
+        if (fast === source && !meta.rewritten && isLl1Safe(ast)) {
+          compiled = pattern;
+          ast = undefined;
+          matcher.test = (s: string) => pattern.test(s);
+          return pattern.test(input);
         }
         const nfa = compileNfaNode(ast, [], { used: 0 }, true, true, -1, new Map());
         if (nfa) {
           compiled = nfa;
-          if (nfa.groupRepeats.length === 0 && nfa.lookaheads.length === 0) ast = undefined;
+          if (nfa.groupRepeats.length === 0 && nfa.lookaheads.length === 0) {
+            ast = undefined;
+            matcher.test = (s: string) => runOrFallback(nfa, s);
+          }
           return runOrFallback(nfa, input);
         }
       }
@@ -2847,4 +2996,5 @@ export function makeTemplateMatcher(pattern: RegExp, source: string, fast: strin
       return runFallback(input);
     },
   };
+  return matcher;
 }

@@ -1433,3 +1433,53 @@ test("backreference parts do not poison unrelated template literal parts into ba
   expect(sCtrlPlus.safeParse("aa\\cccb!").success).toBe(true);
   expect(sCtrlPlus.safeParse("aa\\b!").success).toBe(false);
 });
+
+test("LL(1) fast path, rewritten-AST ReDoS guard, and strRing pendingCount cleanup", () => {
+  const ll1Cases: [z.ZodTemplateLiteral<string>, string, string, string][] = [
+    [z.templateLiteral(["user_", z.number()]), "user_-42.5", "user_abc", `user_${"1".repeat(50_000)}!`],
+    [z.templateLiteral([z.number(), "px"]), "12.5px", "12.5em", `${"1".repeat(50_000)}!`],
+    [
+      z.templateLiteral(["v", z.int(), ".", z.int()]),
+      "v12.34",
+      "v12.3.4",
+      `v${"1".repeat(25_000)}.${"2".repeat(25_000)}!`,
+    ],
+    [z.templateLiteral([z.boolean(), "_", z.number()]), "false_0.25", "maybe_1", `true_${"9".repeat(50_000)}!`],
+  ];
+  for (const [schema, ok, bad, hostile] of ll1Cases) {
+    const detached = schema._zod.matcher.test;
+    expect(detached(ok)).toBe(true);
+    expect(detached(bad)).toBe(false);
+    for (const target of [schema, z.compile(schema, { strict: true })]) {
+      expect(target.safeParse(ok).success).toBe(true);
+      expect(target.safeParse(bad).success).toBe(false);
+      const t0 = performance.now();
+      expect(target.safeParse(hostile).success).toBe(false);
+      expect(performance.now() - t0).toBeLessThan(50);
+    }
+  }
+
+  // AST-rewritten or non-LL(1) patterns must not bypass NFA onto raw pattern
+  const guarded: [z.ZodTemplateLiteral<string>, string, string][] = [
+    [z.templateLiteral([z.string().regex(/^(?:a+)+b$/)]), "aaab", `${"a".repeat(32)}!`],
+    [z.templateLiteral([z.string().regex(/^(?:a*)*b$/)]), "aaab", `${"a".repeat(32)}!`],
+    [z.templateLiteral([z.string().regex(/^(?:a|a)+b$/)]), "aaab", `${"a".repeat(32)}!`],
+    [z.templateLiteral([z.string().regex(/^(?:ab|ac)+d$/)]), "abacd", `${"ab".repeat(30)}!`],
+    [z.templateLiteral([z.string().regex(/^(?:a+){0}(?:b+)+c$/)]), "bbbc", `${"b".repeat(32)}!`],
+    [z.templateLiteral([z.string().regex(/^(?i:a+)+b$/)]), "AaAb", `${"a".repeat(32)}!`],
+    [z.templateLiteral([z.string().regex(/^a+b?a+c$/)]), "aaaac", `${"a".repeat(5_000)}!`],
+  ];
+  for (const [schema, ok, hostile] of guarded) {
+    expect(schema.safeParse(ok).success).toBe(true);
+    const t0 = performance.now();
+    expect(schema.safeParse(hostile).success).toBe(false);
+    expect(performance.now() - t0).toBeLessThan(50);
+  }
+
+  // early lookahead match leaves a queued NFA_STR pending in strRing; subsequent runs must clear it cleanly
+  const earlyPending = z.templateLiteral([z.string().regex(/(?=a|abcdef)/), z.string(), "-", z.string()]);
+  const otherLa = z.templateLiteral([z.string().regex(/(?=zzzzzz)/), z.string(), "-", z.string()]);
+  expect(earlyPending.safeParse("abcdef-x").success).toBe(true);
+  expect(otherLa.safeParse("xxxxxx-x").success).toBe(false);
+  expect(otherLa.safeParse("zzzzzz-x").success).toBe(true);
+});
