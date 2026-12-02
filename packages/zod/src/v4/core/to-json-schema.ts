@@ -13,15 +13,49 @@ function own(obj: object, key: PropertyKey): any {
   return hasOwn(obj, key) ? (obj as Record<PropertyKey, any>)[key] : undefined;
 }
 
-function assignProps<T extends object>(target: T, ...sources: object[]): T {
-  for (const source of sources) {
-    for (const key of Reflect.ownKeys(source)) {
-      if (Object.prototype.propertyIsEnumerable.call(source, key)) {
-        assignProp(target, key, (source as any)[key]);
-      }
-    }
-  }
+function setProp(target: Record<string, any>, key: string, val: unknown): void {
+  if (key in target) assignProp(target, key, val);
+  else target[key] = val;
+}
+
+function assignProps<T extends object>(target: T, source: object): T {
+  for (const key of Object.keys(source)) setProp(target, key, (source as Record<string, unknown>)[key]);
   return target;
+}
+
+const NOOP_OVERRIDE = () => {};
+const CLONE_FALLBACK = {};
+
+// direct JSON-equivalent clone for plain objects/arrays; bails to native JSON round-trip for toJSON/exotics/bigint
+function cloneJSON(val: unknown, visiting: Set<object>): unknown {
+  if (val === null || typeof val === "string" || typeof val === "boolean") return val;
+  if (typeof val === "number") return Number.isFinite(val) ? (val === 0 ? 0 : val) : null;
+  if (typeof val !== "object") {
+    if (typeof val === "bigint") throw CLONE_FALLBACK;
+    return undefined;
+  }
+  if (visiting.has(val)) throw new TypeError();
+  if (typeof (val as { toJSON?: unknown }).toJSON === "function") throw CLONE_FALLBACK;
+  if (Array.isArray(val)) {
+    visiting.add(val);
+    const out = new Array(val.length);
+    for (let i = 0; i < val.length; i++) {
+      const el = cloneJSON(val[i], visiting);
+      out[i] = el === undefined ? null : el;
+    }
+    visiting.delete(val);
+    return out;
+  }
+  const proto = Object.getPrototypeOf(val);
+  if (proto !== Object.prototype && proto !== null) throw CLONE_FALLBACK;
+  visiting.add(val);
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(val)) {
+    const v = cloneJSON((val as Record<string, unknown>)[k], visiting);
+    if (v !== undefined) setProp(out, k, v);
+  }
+  visiting.delete(val);
+  return out;
 }
 
 export type Processor<T extends schemas.$ZodType = schemas.$ZodType> = (
@@ -185,7 +219,7 @@ export function initializeContext(params: JSONSchemaGeneratorParams): ToJSONSche
     metadataRegistry: params?.metadata ?? globalRegistry,
     target,
     unrepresentable: (params?.unrepresentable as ToJSONSchemaContext["unrepresentable"]) ?? "throw",
-    override: (params?.override as any) ?? (() => {}),
+    override: (params?.override as any) ?? NOOP_OVERRIDE,
     io: params?.io ?? "output",
     counter: 0,
     seen: new Map(),
@@ -222,9 +256,11 @@ export function handleUnrepresentable(
 }
 
 function countOverwrites(schema: schemas.$ZodType): number {
+  const checks = schema._zod.def.checks;
+  if (!checks) return 0;
   let n = 0;
-  for (const ch of schema._zod.def.checks ?? []) {
-    if (ch._zod.def.check === "overwrite") n++;
+  for (let i = 0; i < checks.length; i++) {
+    if (checks[i]!._zod.def.check === "overwrite") n++;
   }
   return n;
 }
@@ -240,7 +276,8 @@ export function processSchema<T extends schemas.$ZodType>(
   ctx: ToJSONSchemaContext,
   _params: ProcessParams = { path: [], schemaPath: [] }
 ): JSONSchema.BaseSchema {
-  const def = schema._zod.def as schemas.$ZodTypes["_zod"]["def"];
+  const zod = schema._zod;
+  const def = zod.def as schemas.$ZodTypes["_zod"]["def"];
 
   // check for schema in seens
   const seen = ctx.seen.get(schema);
@@ -264,44 +301,45 @@ export function processSchema<T extends schemas.$ZodType>(
   ctx.sharedEmitDoneFor = undefined;
 
   // custom method overrides default behavior
-  const overrideSchema = schema._zod.toJSONSchema?.();
+  const overrideSchema = zod.toJSONSchema?.();
   if (overrideSchema) {
     result.schema = overrideSchema as any;
     result.isOverride = true;
   } else {
-    const params = {
-      ..._params,
-      schemaPath: [..._params.schemaPath, schema],
-      path: _params.path,
-    };
-
-    const ownProc = hasOwn(schema._zod, "processJSONSchema") ? schema._zod.processJSONSchema : undefined;
-    const zodProto = Object.getPrototypeOf(schema._zod);
-    const protoProc = hasOwn(schema._zod, "_processJSONSchema")
-      ? schema._zod._processJSONSchema
-      : zodProto && zodProto !== Object.prototype && hasOwn(zodProto, "_processJSONSchema")
-        ? zodProto._processJSONSchema
-        : undefined;
-    if (ownProc) {
-      ownProc(ctx, result.schema, params);
-    } else if (protoProc) {
-      protoProc(schema, ctx, result.schema, params);
-    } else {
-      const _json = result.schema;
-      const processor = ctx.processors[def.type];
-      if (!processor) {
-        throw new Error(`[toJSONSchema]: Non-representable type encountered: ${def.type}`);
+    const schemaPath = _params.schemaPath;
+    schemaPath.push(schema);
+    try {
+      const ownProc = hasOwn(zod, "processJSONSchema") ? zod.processJSONSchema : undefined;
+      const zodProto = ownProc ? undefined : Object.getPrototypeOf(zod);
+      const protoProc = ownProc
+        ? undefined
+        : hasOwn(zod, "_processJSONSchema")
+          ? zod._processJSONSchema
+          : zodProto && zodProto !== Object.prototype && hasOwn(zodProto, "_processJSONSchema")
+            ? zodProto._processJSONSchema
+            : undefined;
+      if (ownProc) {
+        ownProc(ctx, result.schema, _params);
+      } else if (protoProc) {
+        protoProc(schema, ctx, result.schema, _params);
+      } else {
+        const processor = ctx.processors[def.type];
+        if (!processor) {
+          throw new Error(`[toJSONSchema]: Non-representable type encountered: ${def.type}`);
+        }
+        processor(schema, ctx, result.schema, _params);
       }
-      processor(schema, ctx, _json, params);
-    }
 
-    const parent = schema._zod.parent as T;
+      const parent = zod.parent as T;
 
-    if (parent && canInheritParent(schema, parent, ctx)) {
-      // Also set ref if processor didn't (for inheritance)
-      if (!result.ref) result.ref = parent;
-      processSchema(parent, ctx, params);
-      ctx.seen.get(parent)!.isParent = true;
+      if (parent && canInheritParent(schema, parent, ctx)) {
+        // Also set ref if processor didn't (for inheritance)
+        if (!result.ref) result.ref = parent;
+        processSchema(parent, ctx, _params);
+        ctx.seen.get(parent)!.isParent = true;
+      }
+    } finally {
+      schemaPath.pop();
     }
   }
 
@@ -309,20 +347,24 @@ export function processSchema<T extends schemas.$ZodType>(
   const meta = ctx.metadataRegistry.get(schema);
   if (meta) assignProps(result.schema, meta);
 
-  if (ctx.io === "input" && isTransforming(schema)) {
+  if (
+    ctx.io === "input" &&
+    (hasOwn(result.schema, "examples") || hasOwn(result.schema, "default")) &&
+    isTransforming(schema)
+  ) {
     // examples/defaults only apply to output type of pipe
     delete result.schema.examples;
     delete result.schema.default;
   }
 
   // set prefault as default
-  if (ctx.io === "input" && hasOwn(result.schema, "_prefault")) result.schema.default ??= result.schema._prefault;
-  delete result.schema._prefault;
+  if (hasOwn(result.schema, "_prefault")) {
+    if (ctx.io === "input") result.schema.default ??= result.schema._prefault;
+    delete result.schema._prefault;
+  }
 
   // pulling fresh from ctx.seen in case it was overwritten
-  const _result = ctx.seen.get(schema)!;
-
-  return _result.schema;
+  return ctx.seen.get(schema)!.schema;
 }
 
 /** @deprecated Renamed to `processSchema`. An export alias declares no binding, so it is safe to keep. */
@@ -347,17 +389,23 @@ export function extractDefs<T extends schemas.$ZodType>(
   if (ctx.external && ctx.sharedDefsExtractedFor === ctx.external) return;
 
   // Track ids to detect duplicates across different schemas
-  const idToSchema = new Map<string, schemas.$ZodType>();
-  for (const entry of ctx.seen.entries()) {
-    const id = ctx.metadataRegistry.get(entry[0])?.id;
+  let idToSchema: Map<string, schemas.$ZodType> | undefined;
+  let idSchemas: Set<schemas.$ZodType> | undefined;
+  for (const s of ctx.seen.keys()) {
+    const id = ctx.metadataRegistry.get(s)?.id;
     if (id) {
+      if (!idToSchema) {
+        idToSchema = new Map();
+        idSchemas = new Set();
+      }
       const existing = idToSchema.get(id);
-      if (existing && existing !== entry[0]) {
+      if (existing && existing !== s) {
         throw new Error(
           `Duplicate schema id "${id}" detected during JSON Schema conversion. Two different schemas cannot share the same id when converted together.`
         );
       }
-      idToSchema.set(id, entry[0]);
+      idToSchema.set(id, s);
+      idSchemas!.add(s);
     }
   }
 
@@ -451,8 +499,7 @@ export function extractDefs<T extends schemas.$ZodType>(
     }
 
     // extract schemas with `id` meta
-    const id = ctx.metadataRegistry.get(entry[0])?.id;
-    if (id) {
+    if (idSchemas?.has(entry[0])) {
       extractToDef(entry);
       continue;
     }
@@ -950,6 +997,8 @@ export function finalize<T extends schemas.$ZodType>(
   if (!root) throw new Error("Unprocessed schema. This is a bug in Zod.");
 
   // flatten refs - inherit properties from parent schemas
+  const hasOverride = ctx.override !== NOOP_OVERRIDE;
+  const legacyRef = ctx.target === "draft-07" || ctx.target === "draft-04" || ctx.target === "openapi-3.0";
   const flattenRef = (zodSchema: schemas.$ZodType) => {
     const seen = ctx.seen.get(zodSchema);
 
@@ -957,8 +1006,6 @@ export function finalize<T extends schemas.$ZodType>(
     if (!seen || seen.ref === null) return;
 
     const schema = seen.def ?? seen.schema;
-    const _cached = { ...schema };
-
     const ref = seen.ref;
     seen.ref = null; // prevent infinite recursion
 
@@ -968,31 +1015,21 @@ export function finalize<T extends schemas.$ZodType>(
       const refSeen = ctx.seen.get(ref)!;
       const refSchema = refSeen.schema;
       const inherited = seen.inherit ? seen.inherit(refSchema) : refSchema;
+      const isParentRef = zodSchema._zod.parent === ref;
 
-      // merge referenced schema into current
-      if (
-        own(inherited, "$ref") &&
-        (ctx.target === "draft-07" || ctx.target === "draft-04" || ctx.target === "openapi-3.0")
-      ) {
+      // merge referenced schema into current without overwriting child keys
+      if (own(inherited, "$ref") && legacyRef) {
         // older drafts can't combine $ref with other properties
         const allOf = own(schema, "allOf") ?? [];
         allOf.push(inherited);
         schema.allOf = allOf;
+      } else if (isParentRef) {
+        // for parent chains only $ref and allOf survive onto the refined child
+        if (hasOwn(inherited, "$ref") && !hasOwn(schema, "$ref")) (schema as any).$ref = inherited.$ref;
+        if (hasOwn(inherited, "allOf") && !hasOwn(schema, "allOf")) (schema as any).allOf = inherited.allOf;
       } else {
-        assignProps(schema, inherited);
-      }
-      // restore child's own properties (child wins)
-      assignProps(schema, _cached);
-
-      const isParentRef = zodSchema._zod.parent === ref;
-
-      // For parent chain, child is a refinement - remove parent-only properties
-      if (isParentRef) {
-        for (const key of Object.keys(schema)) {
-          if (key === "$ref" || key === "allOf") continue;
-          if (!hasOwn(_cached, key)) {
-            delete schema[key];
-          }
+        for (const key of Object.keys(inherited)) {
+          if (!hasOwn(schema, key)) setProp(schema, key, (inherited as Record<string, unknown>)[key]);
         }
       }
 
@@ -1029,17 +1066,20 @@ export function finalize<T extends schemas.$ZodType>(
     }
 
     // execute overrides
-    ctx.override({
-      zodSchema: zodSchema as schemas.$ZodTypes,
-      jsonSchema: schema,
-      path: seen.path ?? [],
-    });
+    if (hasOverride) {
+      ctx.override({
+        zodSchema: zodSchema as schemas.$ZodTypes,
+        jsonSchema: schema,
+        path: seen.path ?? [],
+      });
+    }
   };
 
   // Flattening walks the whole map and clears each `ref` as it goes, so a second call over the same map is a no-op scan. Skip it outright once it has run for a registry conversion.
   if (!ctx.external || ctx.sharedEmitDoneFor !== ctx.external) {
-    for (const entry of [...ctx.seen.entries()].reverse()) {
-      flattenRef(entry[0]);
+    const seenKeys = Array.from(ctx.seen.keys());
+    for (let i = seenKeys.length - 1; i >= 0; i--) {
+      flattenRef(seenKeys[i]!);
     }
 
     flattenAllAnyOf(ctx);
@@ -1109,37 +1149,42 @@ export function finalize<T extends schemas.$ZodType>(
 
   // build defs object. With `external`, `defs` is the shared object every schema writes into, so the same entries are reassigned on every call. Without it, `defs` is fresh per call and must be rebuilt.
   const defs: JSONSchema.BaseSchema["$defs"] = ctx.external?.defs ?? {};
+  let hasDefs = false;
   if (!ctx.external || ctx.sharedEmitDoneFor !== ctx.external) {
-    for (const entry of ctx.seen.entries()) {
-      const seen = entry[1];
+    for (const seen of ctx.seen.values()) {
       if (seen.def && seen.defId) {
         if (seen.def.id === seen.defId) delete seen.def.id;
-        assignProp(defs, seen.defId, seen.def);
+        setProp(defs, seen.defId, seen.def);
+        hasDefs = true;
       }
     }
     if (ctx.extraDefs) {
       for (const [defId, def] of ctx.extraDefs) {
-        assignProp(defs, defId, def);
+        setProp(defs, defId, def);
+        hasDefs = true;
       }
     }
   }
   if (ctx.external) ctx.sharedEmitDoneFor = ctx.external;
 
   // set definitions in result
-  if (ctx.external) {
-  } else {
-    if (Object.keys(defs).length > 0) {
-      if (ctx.target === "draft-2020-12") {
-        result.$defs = defs;
-      } else {
-        result.definitions = defs;
-      }
+  if (!ctx.external && hasDefs) {
+    if (ctx.target === "draft-2020-12") {
+      result.$defs = defs;
+    } else {
+      result.definitions = defs;
     }
   }
 
   try {
-    // this "finalizes" this schema and ensures all cycles are removed each call to finalize() is functionally independent though the seen map is shared
-    const finalized = JSON.parse(JSON.stringify(result));
+    // clone result cleanly without cycles so each finalize() call is independent even when the seen map is shared
+    let finalized: ZodStandardJSONSchemaPayload<T>;
+    try {
+      finalized = cloneJSON(result, new Set()) as ZodStandardJSONSchemaPayload<T>;
+    } catch (err) {
+      if (err !== CLONE_FALLBACK) throw err;
+      finalized = JSON.parse(JSON.stringify(result));
+    }
     defProp(finalized, "~standard", {
       value: {
         ...schema["~standard"],

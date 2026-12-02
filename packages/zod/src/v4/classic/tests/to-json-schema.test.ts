@@ -5812,3 +5812,81 @@ test("toJSONSchema objectProcessor, isTransforming, and foldObjects ignore enume
   expect(protoAllOf).toEqual([]);
   expect(draft7NoRefOut).toEqual(expectedDraft7NoRef);
 });
+
+test("toJSONSchema cloneJSON matches JSON round-trip semantics and isolates DAG/cycles/io:input", () => {
+  const shared = { tag: "shared" };
+  const selfToJSON: Record<string, unknown> = { ok: true };
+  selfToJSON.toJSON = function () {
+    return this;
+  };
+  const withProto = JSON.parse('{"__proto__":{"p":1},"a":1}');
+  const out = z.toJSONSchema(z.string(), {
+    override: ({ jsonSchema }) => {
+      jsonSchema.negZero = -0;
+      jsonSchema.specialNums = [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, -0];
+      jsonSchema.dropped = undefined;
+      jsonSchema.fn = () => 1;
+      jsonSchema.arr = [1, undefined, () => 2, Symbol("s")];
+      jsonSchema.date = new Date("2025-01-02T03:04:05.000Z");
+      jsonSchema.selfToJSON = selfToJSON;
+      jsonSchema.boxed = [new Number(7), new Number(Number.NaN), new String("hi"), new Boolean(false)];
+      jsonSchema.dagA = shared;
+      jsonSchema.dagB = shared;
+      jsonSchema.withProto = withProto;
+    },
+  }) as any;
+
+  expect(Object.is(out.negZero, 0)).toBe(true);
+  expect(out.specialNums).toEqual([null, null, null, 0]);
+  expect(Object.prototype.hasOwnProperty.call(out, "dropped")).toBe(false);
+  expect(Object.prototype.hasOwnProperty.call(out, "fn")).toBe(false);
+  expect(out.arr).toEqual([1, null, null, null]);
+  expect(out.date).toBe("2025-01-02T03:04:05.000Z");
+  expect(out.selfToJSON).toEqual({ ok: true });
+  expect(out.boxed).toEqual([7, null, "hi", false]);
+  expect(out.dagA).toEqual({ tag: "shared" });
+  expect(out.dagA).not.toBe(out.dagB);
+  const protoKey = "__proto__";
+  expect(Object.getPrototypeOf(out.withProto)).toBe(Object.prototype);
+  expect(Object.prototype.hasOwnProperty.call(out.withProto, protoKey)).toBe(true);
+  expect(out.withProto[protoKey]).toEqual({ p: 1 });
+
+  // bigint, boxed BigInt, and cyclic objects throw the standard JSON conversion error
+  expect(() =>
+    z.toJSONSchema(z.string(), {
+      override: ({ jsonSchema }) => {
+        jsonSchema.bad = 1n;
+      },
+    })
+  ).toThrow("Error converting schema to JSON.");
+  expect(() =>
+    z.toJSONSchema(z.string(), {
+      override: ({ jsonSchema }) => {
+        jsonSchema.bad = Object(1n);
+      },
+    })
+  ).toThrow("Error converting schema to JSON.");
+
+  // io: "input" strips default/examples on transforming objects while keeping non-transforming ones
+  const txObj = z
+    .object({ a: z.string().transform((s) => s.length) })
+    .meta({ default: { a: 1 }, examples: [{ a: 2 }] });
+  const txIn = z.toJSONSchema(txObj, { io: "input" });
+  expect(txIn.default).toBeUndefined();
+  expect(txIn.examples).toBeUndefined();
+  const plainObj = z.object({ a: z.string() }).meta({ default: { a: "x" }, examples: [{ a: "y" }] });
+  const plainIn = z.toJSONSchema(plainObj, { io: "input" });
+  expect(plainIn.default).toEqual({ a: "x" });
+  expect(plainIn.examples).toEqual([{ a: "y" }]);
+
+  // processSchema restores caller schemaPath even if conversion throws
+  const cyc: z.ZodTypeAny = z.object({ next: z.lazy(() => cyc).optional() });
+  const ctx = z.core.initializeContext({ processors: {}, cycles: "throw" });
+  const params = { path: [] as (string | number)[], schemaPath: [] as z.core.$ZodType[] };
+  expect(() => z.core.processSchema(cyc, ctx, params)).not.toThrow();
+  expect(params.schemaPath).toEqual([]);
+  const badCtx = z.core.initializeContext({ processors: {}, unrepresentable: "throw" });
+  const badParams = { path: [] as (string | number)[], schemaPath: [] as z.core.$ZodType[] };
+  expect(() => z.core.processSchema(z.object({ d: z.date() }), badCtx, badParams)).toThrow();
+  expect(badParams.schemaPath).toEqual([]);
+});

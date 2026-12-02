@@ -104,14 +104,21 @@ const contributors: Record<string, Contributor> = {
   mime_type: (agg, def) => intersectMime(agg, def.mime),
 };
 
+const EMPTY_AGG: CheckAggregate<any> = {};
+
 export function aggregateChecks<N extends Bound = Bound>(
   schema: schemas.$ZodType,
   io?: "input" | "output"
 ): CheckAggregate<N> {
+  const zod = schema._zod;
+  const def = zod.def;
+  const isCheck = zod.traits.has("$ZodCheck");
+  const hasBag = Object.prototype.hasOwnProperty.call(zod, "bag");
+  if (!isCheck && (!def.checks || !def.checks.length) && !hasBag) return EMPTY_AGG;
+
   const agg: CheckAggregate = {};
-  const def = schema._zod.def;
   // a format schema is its own first check, same rule as $ZodType init
-  const list: checks.$ZodCheck[] = schema._zod.traits.has("$ZodCheck")
+  const list: checks.$ZodCheck[] = isCheck
     ? [schema as unknown as checks.$ZodCheck, ...(def.checks ?? [])]
     : (def.checks ?? []);
 
@@ -130,22 +137,20 @@ export function aggregateChecks<N extends Bound = Bound>(
   if (first !== -1) {
     // isolate third-party onattach writes to the active side of the overwrite so inactive checks in schema._zod.bag cannot leak back
     const active = io === "input" ? list.slice(0, first) : list.slice(last + 1);
-    let stub: { _zod: { def: typeof def; traits: typeof schema._zod.traits; bag: Record<string, any> } } | undefined;
+    let stub: { _zod: { def: typeof def; traits: typeof zod.traits; bag: Record<string, any> } } | undefined;
     for (const ch of active) {
       const fn = contributors[ch._zod.def.check];
       if (fn) {
         fn(agg, ch._zod.def, ch);
       } else if (ch._zod.onattach?.length) {
-        stub ??= { _zod: { def, traits: schema._zod.traits, bag: {} } };
+        stub ??= { _zod: { def, traits: zod.traits, bag: {} } };
         for (const hook of ch._zod.onattach) hook(stub as any);
       }
     }
     bag = stub?._zod.bag;
   } else {
     for (const ch of list) contributors[ch._zod.def.check]?.(agg, ch._zod.def, ch);
-    bag = Object.prototype.hasOwnProperty.call(schema._zod, "bag")
-      ? (schema._zod.bag as Omit<CheckAggregate, "multipleOf"> & { multipleOf?: number })
-      : undefined;
+    bag = hasBag ? (zod.bag as Omit<CheckAggregate, "multipleOf"> & { multipleOf?: number }) : undefined;
   }
 
   // reconcile with the bag so third-party onattach contributions still land; first-party residue is never tighter than the fold, so merging it back is idempotent for one and additive for the other
@@ -485,26 +490,22 @@ export const objectProcessor: Processor<schemas.$ZodObject> = (schema, ctx, _jso
   }
 
   json.type = "object";
-  json.properties = {};
+  const props: Record<string, JSONSchema.BaseSchema> = {};
+  json.properties = props;
 
   const keys = Object.keys(shape);
-  for (const key of keys) {
-    // assignProp so a __proto__ key becomes an own property instead of hitting the inherited setter on the plain {} we build into
-    assignProp(
-      json.properties,
-      key,
-      processSchema(shape[key]!, ctx as any, {
-        ...params,
-        path: [...params.path, "properties", key],
-      })
-    );
-  }
-
-  // required keys
+  const isInput = ctx.io === "input";
   const requiredKeys: string[] = [];
   for (const key of keys) {
     const field = shape[key]!;
-    if (ctx.io === "input" ? inputOptin(field) === undefined : field._zod.optout === undefined) {
+    const fieldSchema = processSchema(field, ctx as any, {
+      ...params,
+      path: [...params.path, "properties", key],
+    });
+    // assignProp when key hits prototype/existing slots so __proto__ stays an own data property
+    if (key in props) assignProp(props, key, fieldSchema);
+    else props[key] = fieldSchema;
+    if (isInput ? inputOptin(field) === undefined : field._zod.optout === undefined) {
       requiredKeys.push(key);
     }
   }
