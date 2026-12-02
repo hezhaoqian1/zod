@@ -23,9 +23,9 @@ const NOOP_OVERRIDE = () => {};
 const CLONE_FALLBACK = {};
 
 // direct JSON-equivalent clone for plain objects/arrays; bails to native JSON round-trip for toJSON/exotics/bigint
-function _cloneJSON(val: unknown, visiting: Set<object>): unknown {
+function _cloneJSON(val: unknown, visiting?: Set<object>): unknown {
   if (val === null || typeof val === "string" || typeof val === "boolean") return val;
-  if (typeof val === "number") return Number.isFinite(val) ? (val === 0 ? 0 : val) : null;
+  if (typeof val === "number") return Number.isFinite(val) ? val || 0 : null;
   if (typeof val !== "object") {
     if (
       typeof val === "bigint" ||
@@ -35,34 +35,64 @@ function _cloneJSON(val: unknown, visiting: Set<object>): unknown {
     }
     return undefined;
   }
-  if (visiting.has(val)) throw new TypeError();
+  if (visiting?.has(val)) throw new TypeError();
   if (typeof (val as { toJSON?: unknown }).toJSON === "function") throw CLONE_FALLBACK;
   if (Array.isArray(val)) {
-    visiting.add(val);
-    const out = new Array(val.length);
-    for (let i = 0; i < val.length; i++) {
-      const el = _cloneJSON(val[i], visiting);
-      out[i] = el === undefined ? null : el;
+    const len = val.length;
+    const out = new Array(len);
+    let added = false;
+    for (let i = 0; i < len; i++) {
+      const item = val[i];
+      if (item === null || typeof item === "string" || typeof item === "boolean") {
+        out[i] = item;
+      } else if (typeof item === "number") {
+        out[i] = Number.isFinite(item) ? item || 0 : null;
+      } else if (item === undefined) {
+        out[i] = null;
+      } else {
+        if (!added) {
+          visiting ??= new Set();
+          visiting.add(val);
+          added = true;
+        }
+        out[i] = _cloneJSON(item, visiting) ?? null;
+      }
     }
-    visiting.delete(val);
+    if (added) visiting!.delete(val);
     return out;
   }
   const proto = Object.getPrototypeOf(val);
   if (proto !== Object.prototype && proto !== null) throw CLONE_FALLBACK;
-  visiting.add(val);
   const out: Record<string, unknown> = {};
-  for (const k of Object.keys(val)) {
-    const v = _cloneJSON((val as Record<string, unknown>)[k], visiting);
-    if (v !== undefined) assignProp(out, k, v);
+  let added = false;
+  for (const k in val) {
+    if (proto !== null && !hasOwn(val, k)) continue;
+    const raw = (val as Record<string, unknown>)[k];
+    if (raw === undefined) continue;
+    let v: unknown;
+    if (raw === null || typeof raw === "string" || typeof raw === "boolean") {
+      v = raw;
+    } else if (typeof raw === "number") {
+      v = Number.isFinite(raw) ? raw || 0 : null;
+    } else {
+      if (!added) {
+        visiting ??= new Set();
+        visiting.add(val);
+        added = true;
+      }
+      v = _cloneJSON(raw, visiting);
+      if (v === undefined) continue;
+    }
+    assignProp(out, k, v);
   }
-  visiting.delete(val);
+  if (added) visiting!.delete(val);
   return out;
 }
 
 /** @internal */
 export function cloneJSON(val: unknown): unknown {
   try {
-    return _cloneJSON(val, new Set());
+    return _cloneJSON(val);
   } catch (err) {
     if (err !== CLONE_FALLBACK) throw err;
     return JSON.parse(JSON.stringify(val));
@@ -281,6 +311,40 @@ function canInheritParent(schema: schemas.$ZodType, parent: schemas.$ZodType, ct
   return ctx.io !== "output" || countOverwrites(schema) === countOverwrites(parent);
 }
 
+// internal bookkeeping attached only to one-shot contexts so JSONSchemaGenerator and registry modes keep full scans
+type InternalContext = ToJSONSchemaContext & {
+  _oneShot?: boolean | undefined;
+  _hasMetaId?: boolean | undefined;
+  _hasCycle?: boolean | undefined;
+  _hasDefs?: boolean | undefined;
+};
+
+// skip ancestor chain walks in one-shot inline mode when no ancestor can contribute metadata, $ref, or custom emission
+function needsParentWalk(parent: schemas.$ZodType, child: schemas.$ZodType, ctx: InternalContext): boolean {
+  if (!ctx._oneShot || ctx.override !== NOOP_OVERRIDE || ctx.reused === "ref" || ctx.external) {
+    return canInheritParent(child, parent, ctx);
+  }
+  let p: schemas.$ZodType | undefined = parent;
+  let prev: schemas.$ZodType = child;
+  let hops = 0;
+  while (p) {
+    if (!canInheritParent(prev, p, ctx)) return false;
+    if (
+      ++hops > 64 ||
+      ctx.seen.has(p) ||
+      ctx.metadataRegistry.get(p) !== undefined ||
+      p._zod.toJSONSchema !== undefined ||
+      (p._zod.processJSONSchema !== undefined && hasOwn(p._zod, "processJSONSchema")) ||
+      p._zod._processJSONSchema !== prev._zod._processJSONSchema
+    ) {
+      return true;
+    }
+    prev = p;
+    p = p._zod.parent;
+  }
+  return false;
+}
+
 // never rename this back to `process`: bundler polyfills inject a top-level `const process` that a lexical declaration of the same name collides with (#6397)
 export function processSchema<T extends schemas.$ZodType>(
   schema: T,
@@ -289,6 +353,7 @@ export function processSchema<T extends schemas.$ZodType>(
 ): JSONSchema.BaseSchema {
   const zod = schema._zod;
   const def = zod.def as schemas.$ZodTypes["_zod"]["def"];
+  const ictx = ctx as InternalContext;
 
   // check for schema in seens
   const seen = ctx.seen.get(schema);
@@ -300,6 +365,7 @@ export function processSchema<T extends schemas.$ZodType>(
     const isCycle = _params.schemaPath.includes(schema);
     if (isCycle) {
       seen.cycle = _params.path;
+      ictx._hasCycle = true;
     }
 
     return seen.schema;
@@ -311,6 +377,7 @@ export function processSchema<T extends schemas.$ZodType>(
   ctx.sharedDefsExtractedFor = undefined;
   ctx.sharedEmitDoneFor = undefined;
 
+  let ownProc: ((ctx: ToJSONSchemaContext, json: JSONSchema.BaseSchema, params: ProcessParams) => void) | undefined;
   // custom method overrides default behavior
   const overrideSchema = zod.toJSONSchema?.();
   if (overrideSchema) {
@@ -320,15 +387,19 @@ export function processSchema<T extends schemas.$ZodType>(
     const schemaPath = _params.schemaPath;
     schemaPath.push(schema);
     try {
-      const ownProc = hasOwn(zod, "processJSONSchema") ? zod.processJSONSchema : undefined;
-      const zodProto = ownProc ? undefined : Object.getPrototypeOf(zod);
-      const protoProc = ownProc
-        ? undefined
-        : hasOwn(zod, "_processJSONSchema")
-          ? zod._processJSONSchema
-          : zodProto && zodProto !== Object.prototype && hasOwn(zodProto, "_processJSONSchema")
-            ? zodProto._processJSONSchema
-            : undefined;
+      ownProc =
+        zod.processJSONSchema !== undefined && hasOwn(zod, "processJSONSchema") ? zod.processJSONSchema : undefined;
+      let protoProc: Processor | undefined;
+      if (!ownProc && zod._processJSONSchema !== undefined) {
+        if (hasOwn(zod, "_processJSONSchema")) {
+          protoProc = zod._processJSONSchema;
+        } else {
+          const zodProto = Object.getPrototypeOf(zod);
+          if (zodProto && zodProto !== Object.prototype && hasOwn(zodProto, "_processJSONSchema")) {
+            protoProc = zodProto._processJSONSchema;
+          }
+        }
+      }
       if (ownProc) {
         ownProc(ctx, result.schema, _params);
       } else if (protoProc) {
@@ -343,7 +414,7 @@ export function processSchema<T extends schemas.$ZodType>(
 
       const parent = zod.parent as T;
 
-      if (parent && canInheritParent(schema, parent, ctx)) {
+      if (parent && needsParentWalk(parent, schema, ictx)) {
         // Also set ref if processor didn't (for inheritance)
         if (!result.ref) result.ref = parent;
         processSchema(parent, ctx, _params);
@@ -356,7 +427,10 @@ export function processSchema<T extends schemas.$ZodType>(
 
   // metadata
   const meta = ctx.metadataRegistry.get(schema);
-  if (meta) assignProps(result.schema, meta);
+  if (meta) {
+    if (meta.id) ictx._hasMetaId = true;
+    assignProps(result.schema, meta);
+  }
 
   if (
     ctx.io === "input" &&
@@ -374,8 +448,8 @@ export function processSchema<T extends schemas.$ZodType>(
     delete result.schema._prefault;
   }
 
-  // pulling fresh from ctx.seen in case it was overwritten
-  return ctx.seen.get(schema)!.schema;
+  // pulling fresh from ctx.seen only when a custom processor may have replaced the entry
+  return ownProc ? ctx.seen.get(schema)!.schema : result.schema;
 }
 
 /** @deprecated Renamed to `processSchema`. An export alias declares no binding, so it is safe to keep. */
@@ -399,35 +473,16 @@ export function extractDefs<T extends schemas.$ZodType>(
   // With `external` set, every registered schema resolves through the external branch of `makeURI`, so the root branch below produces the same ref the external branch would — this pass is identical whichever schema it is called with, and only needs to run once.
   if (ctx.external && ctx.sharedDefsExtractedFor === ctx.external) return;
 
-  // Track ids to detect duplicates across different schemas
-  let idToSchema: Map<string, schemas.$ZodType> | undefined;
-  let idSchemas: Set<schemas.$ZodType> | undefined;
-  for (const s of ctx.seen.keys()) {
-    const id = ctx.metadataRegistry.get(s)?.id;
-    if (id) {
-      if (!idToSchema) {
-        idToSchema = new Map();
-        idSchemas = new Set();
-      }
-      const existing = idToSchema.get(id);
-      if (existing && existing !== s) {
-        throw new Error(
-          `Duplicate schema id "${id}" detected during JSON Schema conversion. Two different schemas cannot share the same id when converted together.`
-        );
-      }
-      idToSchema.set(id, s);
-      idSchemas!.add(s);
-    }
-  }
+  const ictx = ctx as InternalContext;
+  const defsSegment = ctx.target === "draft-2020-12" ? "$defs" : "definitions";
 
   // returns a ref to the schema defId will be empty if the ref points to an external schema (or #)
-  const makeURI = (entry: [schemas.$ZodType<unknown, unknown>, Seen]): { ref: string; defId?: string } => {
+  const makeURI = (s: schemas.$ZodType, seen: Seen): { ref: string; defId?: string } => {
     // comparing the seen objects because sometimes multiple schemas map to the same seen object. e.g. lazy
 
     // external is configured
-    const defsSegment = ctx.target === "draft-2020-12" ? "$defs" : "definitions";
     if (ctx.external) {
-      const externalId = ctx.external.registry.get(entry[0])?.id; // ?? "__shared";// `__schema${ctx.counter++}`;
+      const externalId = ctx.external.registry.get(s)?.id; // ?? "__shared";// `__schema${ctx.counter++}`;
 
       // check if schema is in the external registry
       const uriGenerator = ctx.external.uri ?? ((id: string) => id);
@@ -436,8 +491,8 @@ export function extractDefs<T extends schemas.$ZodType>(
       }
 
       // otherwise, add to __shared
-      const id: string = entry[1].defId ?? (entry[1].schema.id as string) ?? `schema${ctx.counter++}`;
-      entry[1].defId = id; // set defId so it will be reused if needed
+      const id: string = seen.defId ?? (seen.schema.id as string) ?? `schema${ctx.counter++}`;
+      seen.defId = id; // set defId so it will be reused if needed
       return { defId: id, ref: `${uriGenerator("__shared")}#/${defsSegment}/${encodeJSONPointerSegment(id)}` };
     }
 
@@ -445,41 +500,71 @@ export function extractDefs<T extends schemas.$ZodType>(
     const defUriPrefix = `${uriPrefix}/${defsSegment}/`;
 
     // an id-less root has nowhere to be extracted to, so it stays inline and self-references as `#`
-    if (entry[1] === root && !entry[1].schema.id) {
+    if (seen === root && !seen.schema.id) {
       return { ref: uriPrefix };
     }
 
     // self-contained schema
-    const defId = entry[1].schema.id ?? `__schema${ctx.counter++}`;
+    const defId = seen.schema.id ?? `__schema${ctx.counter++}`;
     return { defId, ref: defUriPrefix + encodeJSONPointerSegment(defId) };
   };
 
   // stored cached version in `def` property remove all properties, set $ref
-  const extractToDef = (entry: [schemas.$ZodType<unknown, unknown>, Seen]): void => {
+  const extractToDef = (s: schemas.$ZodType, seen: Seen): void => {
     // if the schema is already a reference, do not extract it
-    if (own(entry[1].schema, "$ref")) {
+    if (own(seen.schema, "$ref")) {
       return;
     }
-    const seen = entry[1];
-    const { ref, defId } = makeURI(entry);
+    const { ref, defId } = makeURI(s, seen);
 
     seen.def = { ...seen.schema };
     // defId won't be set if the schema is a reference to an external schema or if the schema is the root schema
-    if (defId) seen.defId = defId;
-    // wipe away all properties except $ref
-    const schema = seen.schema;
-    for (const key of Object.keys(schema)) {
-      delete schema[key];
+    if (defId) {
+      seen.defId = defId;
+      ictx._hasDefs = true;
     }
-    schema.$ref = ref;
+    // wipe away all properties except $ref
+    const targetSchema = seen.schema;
+    for (const key of Object.keys(targetSchema)) {
+      delete targetSchema[key];
+    }
+    targetSchema.$ref = ref;
   };
+
+  // one-shot inline conversion with no ids, cycles, or external registry only extracts the root
+  if (ictx._oneShot && !ctx.external && !ictx._hasMetaId && !ictx._hasCycle && ctx.reused !== "ref") {
+    extractToDef(schema, root);
+    return;
+  }
+
+  // Track ids to detect duplicates across different schemas
+  let idToSchema: Map<string, schemas.$ZodType> | undefined;
+  let idSchemas: Set<schemas.$ZodType> | undefined;
+  if (!ictx._oneShot || ictx._hasMetaId) {
+    for (const s of ctx.seen.keys()) {
+      const id = ctx.metadataRegistry.get(s)?.id;
+      if (id) {
+        if (!idToSchema) {
+          idToSchema = new Map();
+          idSchemas = new Set();
+        }
+        const existing = idToSchema.get(id);
+        if (existing && existing !== s) {
+          throw new Error(
+            `Duplicate schema id "${id}" detected during JSON Schema conversion. Two different schemas cannot share the same id when converted together.`
+          );
+        }
+        idToSchema.set(id, s);
+        idSchemas!.add(s);
+      }
+    }
+  }
 
   // throw on cycles
 
   // break cycles
-  if (ctx.cycles === "throw") {
-    for (const entry of ctx.seen.entries()) {
-      const seen = entry[1];
+  if (ctx.cycles === "throw" && (!ictx._oneShot || ictx._hasCycle)) {
+    for (const seen of ctx.seen.values()) {
       if (seen.cycle) {
         throw new Error(
           "Cycle detected: " +
@@ -491,44 +576,40 @@ export function extractDefs<T extends schemas.$ZodType>(
   }
 
   // extract schemas into $defs
-  for (const entry of ctx.seen.entries()) {
-    const seen = entry[1];
-
+  ctx.seen.forEach((seen, s) => {
     // convert root schema to # $ref
-    if (schema === entry[0]) {
-      extractToDef(entry); // this has special handling for the root schema
-      continue;
+    if (schema === s) {
+      extractToDef(s, seen); // this has special handling for the root schema
+      return;
     }
 
     // extract schemas that are in the external registry
     if (ctx.external) {
-      const ext = ctx.external.registry.get(entry[0])?.id;
-      if (schema !== entry[0] && ext) {
-        extractToDef(entry);
-        continue;
+      const ext = ctx.external.registry.get(s)?.id;
+      if (ext) {
+        extractToDef(s, seen);
+        return;
       }
     }
 
     // extract schemas with `id` meta
-    if (idSchemas?.has(entry[0])) {
-      extractToDef(entry);
-      continue;
+    if (idSchemas?.has(s)) {
+      extractToDef(s, seen);
+      return;
     }
 
     // break cycles
     if (seen.cycle) {
       // any
-      extractToDef(entry);
-      continue;
+      extractToDef(s, seen);
+      return;
     }
 
     // extract reused schemas
-    if (seen.count > 1) {
-      if (ctx.reused === "ref") {
-        extractToDef(entry);
-      }
+    if (seen.count > 1 && ctx.reused === "ref") {
+      extractToDef(s, seen);
     }
-  }
+  });
 
   if (ctx.external) ctx.sharedDefsExtractedFor = ctx.external;
 }
@@ -563,11 +644,18 @@ function flattenAnyOf(schema: JSONSchema.BaseSchema, visiting?: Set<JSONSchema.B
   if (flat) schema.anyOf = flat;
 }
 
-function flattenAllAnyOf(ctx: ToJSONSchemaContext): void {
+function flattenAllAnyOf(ctx: ToJSONSchemaContext, compact?: boolean): void {
   const isOA30 = ctx.target === "openapi-3.0";
+  let targets: JSONSchema.BaseSchema[] | undefined;
   for (const seen of ctx.seen.values()) {
     const target = seen.def ?? seen.schema;
-    flattenAnyOf(target);
+    if (hasOwn(target, "anyOf")) {
+      flattenAnyOf(target);
+      if (compact && !isOA30) {
+        targets ??= [];
+        targets.push(target);
+      }
+    }
     if (
       isOA30 &&
       hasOwn(target, "items") &&
@@ -577,6 +665,9 @@ function flattenAllAnyOf(ctx: ToJSONSchemaContext): void {
     ) {
       flattenAnyOf(target.items as JSONSchema.BaseSchema);
     }
+  }
+  if (targets) {
+    for (let i = 0; i < targets.length; i++) compactTypeUnion(targets[i]!);
   }
 }
 
@@ -781,6 +872,7 @@ function openDeclinedIntersections(ctx: ToJSONSchemaContext, root: Seen, decline
     if (root.defId || ctx.external || !supportsUnevaluated) return;
     const defId = allocDefId();
     root.defId = defId;
+    (ctx as InternalContext)._hasDefs = true;
     const newRef = makeDefRef(defId);
     byRef.delete("#");
     byRef.set(newRef, root);
@@ -1086,6 +1178,7 @@ export function finalize<T extends schemas.$ZodType>(
     }
   };
 
+  const ictx = ctx as InternalContext;
   // Flattening walks the whole map and clears each `ref` as it goes, so a second call over the same map is a no-op scan. Skip it outright once it has run for a registry conversion.
   if (!ctx.external || ctx.sharedEmitDoneFor !== ctx.external) {
     const seenKeys = Array.from(ctx.seen.keys());
@@ -1093,13 +1186,7 @@ export function finalize<T extends schemas.$ZodType>(
       flattenRef(seenKeys[i]!);
     }
 
-    flattenAllAnyOf(ctx);
-
-    if (ctx.target !== "openapi-3.0") {
-      for (const seen of ctx.seen.values()) {
-        compactTypeUnion(seen.def ?? seen.schema);
-      }
-    }
+    flattenAllAnyOf(ctx, true);
 
     for (const rewrite of ctx.deferred) rewrite();
 
@@ -1155,13 +1242,16 @@ export function finalize<T extends schemas.$ZodType>(
   assignProps(result, root.defId ? root.schema : (root.def ?? root.schema));
 
   // The `id` in `.meta()` is a Zod-specific registration tag used to extract schemas into $defs — it is not user-facing JSON Schema metadata. Strip it from the output body where it would otherwise leak. The id is preserved implicitly via the $defs key (and via $ref paths).
-  const rootMetaId = ctx.metadataRegistry.get(schema)?.id;
-  if (rootMetaId !== undefined && result.id === rootMetaId) delete result.id;
+  if (!ictx._oneShot || ictx._hasMetaId) {
+    const rootMetaId = ctx.metadataRegistry.get(schema)?.id;
+    if (rootMetaId !== undefined && result.id === rootMetaId) delete result.id;
+  }
 
   // build defs object. With `external`, `defs` is the shared object every schema writes into, so the same entries are reassigned on every call. Without it, `defs` is fresh per call and must be rebuilt.
-  const defs: JSONSchema.BaseSchema["$defs"] = ctx.external?.defs ?? {};
+  let defs: JSONSchema.BaseSchema["$defs"] | undefined = ctx.external?.defs;
   let hasDefs = false;
-  if (!ctx.external || ctx.sharedEmitDoneFor !== ctx.external) {
+  if ((!ctx.external || ctx.sharedEmitDoneFor !== ctx.external) && (!ictx._oneShot || ictx._hasDefs || ctx.extraDefs)) {
+    defs ??= {};
     for (const seen of ctx.seen.values()) {
       if (seen.def && seen.defId) {
         if (seen.def.id === seen.defId) delete seen.def.id;
@@ -1179,7 +1269,7 @@ export function finalize<T extends schemas.$ZodType>(
   if (ctx.external) ctx.sharedEmitDoneFor = ctx.external;
 
   // set definitions in result
-  if (!ctx.external && hasDefs) {
+  if (!ctx.external && hasDefs && defs) {
     if (ctx.target === "draft-2020-12") {
       result.$defs = defs;
     } else {
@@ -1288,6 +1378,7 @@ export const createToJSONSchemaMethod =
   <T extends schemas.$ZodType>(schema: T, processors: Record<string, Processor> = {}) =>
   (params?: ToJSONSchemaParams): ZodStandardJSONSchemaPayload<T> => {
     const ctx = initializeContext({ ...params, processors });
+    (ctx as InternalContext)._oneShot = true;
     processSchema(schema, ctx);
     extractDefs(ctx, schema);
     return finalize(ctx, schema);
@@ -1319,6 +1410,7 @@ export const createStandardJSONSchemaMethod =
       throw new Error(`Unsupported target: ${String(resolved)}`);
     }
     const ctx = initializeContext({ ...(libraryOptions ?? {}), target: resolved, io, processors });
+    (ctx as InternalContext)._oneShot = true;
     processSchema(schema, ctx);
     extractDefs(ctx, schema);
     return finalize(ctx, schema);

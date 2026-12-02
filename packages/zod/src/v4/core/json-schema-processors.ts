@@ -211,17 +211,16 @@ export const stringProcessor: Processor<schemas.$ZodString> = (schema, ctx, _jso
   }
   if (contentEncoding) json.contentEncoding = contentEncoding;
   if (patterns && patterns.size > 0) {
-    const patternList = [...patterns].map(exactPattern);
-    if (patternList.length === 1) json.pattern = patternList[0]!.source;
-    else if (patternList.length > 1) {
-      json.allOf = [
-        ...patternList.map((regex) => ({
-          ...(ctx.target === "draft-07" || ctx.target === "draft-04" || ctx.target === "openapi-3.0"
-            ? ({ type: "string" } as const)
-            : {}),
-          pattern: regex.source,
-        })),
-      ];
+    if (patterns.size === 1) {
+      json.pattern = exactPattern(patterns.values().next().value!).source;
+    } else {
+      const patternList = [...patterns].map(exactPattern);
+      json.allOf = patternList.map((regex) => ({
+        ...(ctx.target === "draft-07" || ctx.target === "draft-04" || ctx.target === "openapi-3.0"
+          ? ({ type: "string" } as const)
+          : {}),
+        pattern: regex.source,
+      }));
     }
   }
 };
@@ -454,7 +453,7 @@ export const arrayProcessor: Processor<schemas.$ZodArray> = (schema, ctx, _json,
 
   json.type = "array";
   json.items = processSchema(def.element, ctx as any, {
-    ...params,
+    schemaPath: params.schemaPath,
     path: [...params.path, "items"],
   });
 };
@@ -499,7 +498,7 @@ export const objectProcessor: Processor<schemas.$ZodObject> = (schema, ctx, _jso
   for (const key of keys) {
     const field = shape[key]!;
     const fieldSchema = processSchema(field, ctx as any, {
-      ...params,
+      schemaPath: params.schemaPath,
       path: [...params.path, "properties", key],
     });
     assignProp(props, key, fieldSchema);
@@ -521,7 +520,7 @@ export const objectProcessor: Processor<schemas.$ZodObject> = (schema, ctx, _jso
     if (ctx.io === "output") json.additionalProperties = false;
   } else if (def.catchall) {
     json.additionalProperties = processSchema(def.catchall, ctx as any, {
-      ...params,
+      schemaPath: params.schemaPath,
       path: [...params.path, "additionalProperties"],
     });
   }
@@ -531,10 +530,11 @@ export const unionProcessor: Processor<schemas.$ZodUnion> = (schema, ctx, json, 
   const def = schema._zod.def as schemas.$ZodUnionDef;
   // Exclusive unions (inclusive === false) use oneOf (exactly one match) instead of anyOf (one or more matches). This includes both z.xor() and discriminated unions
   const isExclusive = def.inclusive === false;
+  const branchKey = isExclusive ? "oneOf" : "anyOf";
   const options = def.options.map((x, i) =>
     processSchema(x, ctx as any, {
-      ...params,
-      path: [...params.path, isExclusive ? "oneOf" : "anyOf", i],
+      schemaPath: params.schemaPath,
+      path: [...params.path, branchKey, i],
     })
   );
   if (isExclusive) {
@@ -997,6 +997,7 @@ export function toJSONSchema(
 
   // Single schema case
   const ctx = initializeContext({ ...params, processors: allProcessors });
+  (ctx as { _oneShot?: boolean })._oneShot = true;
   processSchema(input, ctx as any);
   extractDefs(ctx as any, input);
   return finalize(ctx as any, input);

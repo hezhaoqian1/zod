@@ -5893,3 +5893,47 @@ test("toJSONSchema cloneJSON matches JSON round-trip semantics and isolates DAG/
   expect(() => z.core.processSchema(z.object({ d: z.date() }), badCtx, badParams)).toThrow();
   expect(badParams.schemaPath).toEqual([]);
 });
+
+test("one-shot toJSONSchema parent skip, two-phase anyOf compaction, and lazy cloneJSON match full path", () => {
+  // deep ancestor id metadata still triggers parent extraction in one-shot mode
+  const Base = z.string().min(1).meta({ id: "BaseId" });
+  const Derived = Base.max(10).regex(/^[a-z]+$/);
+  const derivedOut = z.toJSONSchema(z.object({ x: Derived }));
+  expect(derivedOut.$defs?.BaseId).toEqual({ type: "string", minLength: 1 });
+  expect((derivedOut.properties as any).x.$ref).toBe("#/$defs/BaseId");
+
+  // cyclic refined parent still inherits $ref in one-shot mode
+  const Node: z.ZodTypeAny = z.object({ next: z.lazy(() => Node).optional() });
+  const RefinedNode = Node.refine(() => true);
+  const cycOut = z.toJSONSchema(RefinedNode);
+  expect((cycOut.properties as any).next.$ref).toBe("#/$defs/__schema0");
+
+  // outer non-compactible anyOf flattens inner compactible anyOf before compactTypeUnion runs
+  const innerUnion = z.union([z.number(), z.boolean()]);
+  const outerUnion = z.union([innerUnion, z.string().min(5)]);
+  const unionOut = z.toJSONSchema(outerUnion);
+  expect(unionOut.anyOf).toEqual([{ type: "number" }, { type: "boolean" }, { type: "string", minLength: 5 }]);
+
+  // lazy visiting cloneJSON preserves -0, NaN, sparse arrays, and rejects cycles
+  const sparse = new Array(3);
+  sparse[1] = "mid";
+  const cloned = z.toJSONSchema(z.string(), {
+    override: ({ jsonSchema }) => {
+      jsonSchema.negZero = -0;
+      jsonSchema.badNum = Number.NaN;
+      jsonSchema.sparse = sparse;
+    },
+  }) as any;
+  expect(Object.is(cloned.negZero, 0)).toBe(true);
+  expect(cloned.badNum).toBeNull();
+  expect(cloned.sparse).toEqual([null, "mid", null]);
+  expect(() =>
+    z.toJSONSchema(z.string(), {
+      override: ({ jsonSchema }) => {
+        const self: any = {};
+        self.loop = self;
+        jsonSchema.bad = self;
+      },
+    })
+  ).toThrow("Error converting schema to JSON.");
+});
