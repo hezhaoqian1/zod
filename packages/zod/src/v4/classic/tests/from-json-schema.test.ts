@@ -2581,3 +2581,47 @@ test("fromJSONSchema cloneJSON input validation, callable toJSON, and assignProp
   expect(target[protoKey]).toEqual({ p: 1 });
   expect(target.clean).toBe(2);
 });
+
+test("fromJSONSchema clean-proto fast path falls back on enumerable built-ins, non-enumerable keywords, and toJSON pollution", () => {
+  // enumerable Object.prototype built-in must not leak into shape or metadata
+  const origToString = Object.getOwnPropertyDescriptor(Object.prototype, "toString")!;
+  let enumLeakSchema: any;
+  let enumLeakMeta: any;
+  Object.defineProperty(Object.prototype, "toString", { ...origToString, enumerable: true });
+  try {
+    enumLeakSchema = fromJSONSchema({
+      type: "object",
+      properties: { a: { type: "string", $id: "id-a", contentEncoding: "base64", "x-tag": 1 } },
+      required: ["a"],
+    });
+    enumLeakMeta = z.globalRegistry.get((enumLeakSchema as z.ZodObject).shape.a);
+  } finally {
+    Object.defineProperty(Object.prototype, "toString", origToString);
+  }
+  expect(Object.keys((enumLeakSchema as z.ZodObject).shape)).toEqual(["a"]);
+  expect(enumLeakMeta).toEqual({ $id: "id-a", contentEncoding: "base64", "x-tag": 1 });
+
+  // non-enumerable keyword on Object.prototype must not affect conversion
+  let nonEnumSchema: any;
+  Object.defineProperty(Object.prototype, "minLength", { value: 99, enumerable: false, configurable: true });
+  try {
+    nonEnumSchema = fromJSONSchema({ type: "string" });
+  } finally {
+    delete (Object.prototype as any).minLength;
+  }
+  expect(nonEnumSchema.parse("a")).toBe("a");
+
+  // pollution triggered inside toJSON during cloneJSON must still trigger nullCopy fallback
+  let toJsonSchema: any;
+  try {
+    toJsonSchema = fromJSONSchema({
+      toJSON() {
+        (Object.prototype as any).maxLength = 1;
+        return { type: "string" };
+      },
+    } as any);
+  } finally {
+    delete (Object.prototype as any).maxLength;
+  }
+  expect(toJsonSchema.parse("long-string")).toBe("long-string");
+});

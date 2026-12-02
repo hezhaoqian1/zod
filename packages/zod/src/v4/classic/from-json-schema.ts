@@ -72,27 +72,20 @@ interface FromJSONSchemaParams {
 
 interface ConversionContext {
   version: JSONSchemaVersion;
-  refs: Map<string, ZodType>;
-  processing: Set<string>;
+  refs: Map<string, ZodType> | undefined;
+  processing: Set<string> | undefined;
   rootSchema: JSONSchema.JSONSchema;
   registry: $ZodRegistry<any>;
+  cleanProto: boolean;
 }
 
-// Keys that are recognized and handled by the conversion logic
-const RECOGNIZED_KEYS = /*@__PURE__*/ new Set([
+// recognized keywords that are not copied into annotation metadata (excludes core/content metadata keys so one loop captures both)
+const NON_METADATA_KEYS = /*@__PURE__*/ new Set([
   // Schema identification
   "$schema",
   "$ref",
   "$defs",
   "definitions",
-  // Core schema keywords
-  "$id",
-  "id",
-  "$comment",
-  "$anchor",
-  "$vocabulary",
-  "$dynamicRef",
-  "$dynamicAnchor",
   // Type
   "type",
   "enum",
@@ -134,10 +127,6 @@ const RECOGNIZED_KEYS = /*@__PURE__*/ new Set([
   // Already handled metadata
   "description",
   "default",
-  // Content
-  "contentEncoding",
-  "contentMediaType",
-  "contentSchema",
   // Unsupported (error-throwing)
   "unevaluatedItems",
   "unevaluatedProperties",
@@ -151,19 +140,48 @@ const RECOGNIZED_KEYS = /*@__PURE__*/ new Set([
   "readOnly",
 ]);
 
-const CORE_METADATA_KEYS = [
-  "$id",
-  "id",
-  "$comment",
-  "$anchor",
-  "$vocabulary",
-  "$dynamicRef",
-  "$dynamicAnchor",
-] as const;
-const CONTENT_METADATA_KEYS = ["contentEncoding", "contentMediaType", "contentSchema"] as const;
+const BUILTIN_OP_KEYS = /*@__PURE__*/ new Set([
+  "constructor",
+  "__defineGetter__",
+  "__defineSetter__",
+  "hasOwnProperty",
+  "__lookupGetter__",
+  "__lookupSetter__",
+  "isPrototypeOf",
+  "propertyIsEnumerable",
+  "toString",
+  "valueOf",
+  "__proto__",
+  "toLocaleString",
+]);
+const _EMPTY_OBJ = {};
+
+// true when Object.prototype carries only non-enumerable built-ins (none are JSON Schema keywords)
+function isCleanObjectProto(): boolean {
+  for (const _ in _EMPTY_OBJ) return false;
+  const names = Object.getOwnPropertyNames(Object.prototype);
+  for (let i = 0; i < names.length; i++) {
+    if (!BUILTIN_OP_KEYS.has(names[i]!)) return false;
+  }
+  return true;
+}
 
 function isSchemaObject(value: unknown): value is JSONSchema.JSONSchema {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function addCheck<T>(list: core.$ZodCheck<T>[] | undefined, ch: core.$ZodCheck<T>): core.$ZodCheck<T>[] {
+  if (list) {
+    list.push(ch);
+    return list;
+  }
+  return [ch];
+}
+
+function putMeta(meta: Record<string, unknown> | undefined, key: string, value: unknown): Record<string, unknown> {
+  if (!meta) meta = {};
+  assignProp(meta, key, value);
+  return meta;
 }
 
 // shallow copy with a null prototype so keyword reads ignore Object.prototype pollution
@@ -573,22 +591,32 @@ function guardDomain(
 }
 
 function resolveRefSchema(refPath: string, ctx: ConversionContext): ZodType {
-  if (ctx.refs.has(refPath)) {
+  if (ctx.refs?.has(refPath)) {
     return ctx.refs.get(refPath)!;
   }
-  if (ctx.processing.has(refPath)) {
+  if (ctx.processing?.has(refPath)) {
     return z.lazy(() => {
-      if (!ctx.refs.has(refPath)) {
+      if (!ctx.refs?.has(refPath)) {
         throw new Error(`Circular reference not resolved: ${refPath}`);
       }
       return ctx.refs.get(refPath)!;
     });
   }
-  ctx.processing.add(refPath);
+  let processing = ctx.processing;
+  if (!processing) {
+    processing = new Set();
+    ctx.processing = processing;
+  }
+  processing.add(refPath);
   const resolved = resolveRef(refPath, ctx);
   const refSchema = convertSchema(resolved, ctx);
-  ctx.refs.set(refPath, refSchema);
-  ctx.processing.delete(refPath);
+  let refs = ctx.refs;
+  if (!refs) {
+    refs = new Map();
+    ctx.refs = refs;
+  }
+  refs.set(refPath, refSchema);
+  processing.delete(refPath);
   return refSchema;
 }
 
@@ -629,9 +657,30 @@ function jsonEquals(a: unknown, b: unknown): boolean {
 }
 
 function allMatchJsonType(values: unknown[], type: string | string[]): boolean {
-  const types = Array.isArray(type) ? type : [type];
-  if (types.length === 0 || !types.every((t) => Object.prototype.hasOwnProperty.call(TYPE_CHECKS, t))) return false;
-  return values.every((v) => types.some((t) => TYPE_CHECKS[t]!(v)));
+  if (!Array.isArray(type)) {
+    if (!Object.prototype.hasOwnProperty.call(TYPE_CHECKS, type)) return false;
+    const check = TYPE_CHECKS[type]!;
+    for (let i = 0; i < values.length; i++) {
+      if (!check(values[i])) return false;
+    }
+    return true;
+  }
+  if (type.length === 0) return false;
+  for (let i = 0; i < type.length; i++) {
+    if (!Object.prototype.hasOwnProperty.call(TYPE_CHECKS, type[i]!)) return false;
+  }
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i];
+    let matched = false;
+    for (let j = 0; j < type.length; j++) {
+      if (TYPE_CHECKS[type[j]!]!(v)) {
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) return false;
+  }
+  return true;
 }
 
 function hasAssertionKeywords(schema: JSONSchema.JSONSchema): boolean {
@@ -679,7 +728,19 @@ function convertEnum(enumValues: unknown[]): ZodType {
   if (enumValues.length === 1) {
     return convertConst(enumValues[0]!);
   }
-  if (enumValues.some((v) => !isJsonPrimitive(v))) {
+  let allStrings = true;
+  let hasNonPrimitive = false;
+  for (let i = 0; i < enumValues.length; i++) {
+    const v = enumValues[i];
+    if (typeof v !== "string") {
+      allStrings = false;
+      if (!isJsonPrimitive(v)) {
+        hasNonPrimitive = true;
+        break;
+      }
+    }
+  }
+  if (hasNonPrimitive) {
     return z.any().check((payload) => {
       if (!enumValues.some((v) => jsonEquals(payload.value, v))) {
         payload.issues.push({
@@ -690,15 +751,11 @@ function convertEnum(enumValues: unknown[]): ZodType {
       }
     });
   }
-  if (enumValues.every((v) => typeof v === "string")) {
+  if (allStrings) {
     return z.enum(enumValues as [string, ...string[]]);
   }
   const literalSchemas = enumValues.map((v) => z.literal(v as string | number | boolean | null));
-  return z.union([literalSchemas[0]!, literalSchemas[1]!, ...literalSchemas.slice(2)] as [
-    ZodType,
-    ZodType,
-    ...ZodType[],
-  ]);
+  return z.union(literalSchemas as unknown as [ZodType, ZodType, ...ZodType[]]);
 }
 
 function applyTypelessAssertions(
@@ -781,11 +838,16 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
     return resolveRefSchema(schema.$ref, ctx);
   }
 
-  if (
-    schema.required !== undefined &&
-    (!Array.isArray(schema.required) || !schema.required.every((k) => typeof k === "string"))
-  ) {
-    throw new Error("required must be an array of strings");
+  const required = schema.required;
+  if (required !== undefined) {
+    if (!Array.isArray(required)) {
+      throw new Error("required must be an array of strings");
+    }
+    for (let i = 0; i < required.length; i++) {
+      if (typeof required[i] !== "string") {
+        throw new Error("required must be an array of strings");
+      }
+    }
   }
   if (schema.enum !== undefined && !Array.isArray(schema.enum)) {
     throw new Error("enum must be an array");
@@ -891,141 +953,143 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
 
   switch (type) {
     case "string": {
-      const checks: core.$ZodCheck<string>[] = [];
+      let fmt: core.$ZodCheck<string> | undefined;
 
       // Apply format using Zod format checks
       if (schema.format) {
         switch (schema.format) {
           case "email":
-            checks.push(z.email());
+            fmt = z.email();
             break;
           case "idn-email":
-            checks.push(z.email({ pattern: idnEmail }));
+            fmt = z.email({ pattern: idnEmail });
             break;
           case "uri":
           case "uri-reference":
-            checks.push(z.url());
+            fmt = z.url();
             break;
           case "uuid":
           case "guid":
-            checks.push(z.uuid());
+            fmt = z.uuid();
             break;
           case "date-time":
-            checks.push(z.iso.datetime({ offset: true }));
+            fmt = z.iso.datetime({ offset: true });
             break;
           case "date":
-            checks.push(z.iso.date());
+            fmt = z.iso.date();
             break;
           case "time":
-            checks.push(z.regex(fullTime));
+            fmt = z.regex(fullTime);
             break;
           case "duration":
-            checks.push(z.iso.duration());
+            fmt = z.iso.duration();
             break;
           case "hostname":
-            checks.push(z.hostname());
+            fmt = z.hostname();
             break;
           case "ipv4":
-            checks.push(z.ipv4());
+            fmt = z.ipv4();
             break;
           case "ipv6":
-            checks.push(z.ipv6());
+            fmt = z.ipv6();
             break;
           case "mac":
-            checks.push(z.mac());
+            fmt = z.mac();
             break;
           case "cidr":
-            checks.push(z.cidrv4());
+            fmt = z.cidrv4();
             break;
           case "cidr-v6":
-            checks.push(z.cidrv6());
+            fmt = z.cidrv6();
             break;
           case "base64":
-            checks.push(z.base64());
+            fmt = z.base64();
             break;
           case "base64url":
-            checks.push(z.base64url());
+            fmt = z.base64url();
             break;
           case "e164":
-            checks.push(z.e164());
+            fmt = z.e164();
             break;
           case "credit_card":
-            checks.push(z.creditCard());
+            fmt = z.creditCard();
             break;
           case "iban":
-            checks.push(z.iban());
+            fmt = z.iban();
             break;
           case "jwt":
-            checks.push(z.jwt());
+            fmt = z.jwt();
             break;
           case "emoji":
-            checks.push(z.emoji());
+            fmt = z.emoji();
             break;
           case "nanoid":
-            checks.push(z.nanoid());
+            fmt = z.nanoid();
             break;
           case "cuid":
-            checks.push(z.cuid());
+            fmt = z.cuid();
             break;
           case "cuid2":
-            checks.push(z.cuid2());
+            fmt = z.cuid2();
             break;
           case "ulid":
-            checks.push(z.ulid());
+            fmt = z.ulid();
             break;
           case "xid":
-            checks.push(z.xid());
+            fmt = z.xid();
             break;
           case "ksuid":
-            checks.push(z.ksuid());
+            fmt = z.ksuid();
             break;
         }
         // Note: json-string format is not currently supported by Zod; custom formats are ignored
       }
 
+      let checks: core.$ZodCheck<string>[] | undefined = fmt ? [fmt] : undefined;
+
       // Apply constraints
       if (typeof schema.minLength === "number") {
-        checks.push(z.minLength(schema.minLength));
+        checks = addCheck(checks, z.minLength(schema.minLength));
       }
       if (typeof schema.maxLength === "number") {
-        checks.push(z.maxLength(schema.maxLength));
+        checks = addCheck(checks, z.maxLength(schema.maxLength));
       }
       if (schema.pattern) {
         // JSON Schema patterns are not implicitly anchored (match anywhere in string)
-        checks.push(z.regex(compilePattern(schema.pattern)));
+        checks = addCheck(checks, z.regex(compilePattern(schema.pattern)));
       }
 
-      zodSchema = checks.length ? new _schemas.ZodString({ type: "string", checks }) : z.string();
+      zodSchema = checks ? new _schemas.ZodString({ type: "string", checks }) : z.string();
       break;
     }
 
     case "number":
     case "integer": {
-      const checks: core.$ZodCheck<number>[] = [];
-      if (type === "integer") checks.push(_schemas.int());
+      let checks: core.$ZodCheck<number>[] | undefined;
+      if (type === "integer") checks = [_schemas.int()];
 
       // In draft-04, `exclusiveMinimum: true` makes the sibling `minimum` exclusive rather than an independent bound, so the inclusive `.min()` is skipped; emitting it too would be dominated by the exclusive check and report a second, weaker issue.
       if (typeof schema.minimum === "number" && schema.exclusiveMinimum !== true) {
-        checks.push(_checks.gte(schema.minimum));
+        checks = addCheck(checks, _checks.gte(schema.minimum));
       }
       if (typeof schema.maximum === "number" && schema.exclusiveMaximum !== true) {
-        checks.push(_checks.lte(schema.maximum));
+        checks = addCheck(checks, _checks.lte(schema.maximum));
       }
       if (typeof schema.exclusiveMinimum === "number") {
-        checks.push(_checks.gt(schema.exclusiveMinimum));
+        checks = addCheck(checks, _checks.gt(schema.exclusiveMinimum));
       } else if (schema.exclusiveMinimum === true && typeof schema.minimum === "number") {
-        checks.push(_checks.gt(schema.minimum));
+        checks = addCheck(checks, _checks.gt(schema.minimum));
       }
       if (typeof schema.exclusiveMaximum === "number") {
-        checks.push(_checks.lt(schema.exclusiveMaximum));
+        checks = addCheck(checks, _checks.lt(schema.exclusiveMaximum));
       } else if (schema.exclusiveMaximum === true && typeof schema.maximum === "number") {
-        checks.push(_checks.lt(schema.maximum));
+        checks = addCheck(checks, _checks.lt(schema.maximum));
       }
       if (typeof schema.multipleOf === "number") {
-        checks.push(_checks.multipleOf(schema.multipleOf));
+        checks = addCheck(checks, _checks.multipleOf(schema.multipleOf));
       }
 
-      zodSchema = checks.length ? new _schemas.ZodNumber({ type: "number", checks }) : z.number();
+      zodSchema = checks ? new _schemas.ZodNumber({ type: "number", checks }) : z.number();
       break;
     }
 
@@ -1051,7 +1115,8 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
       let shapeCount = 0;
       // Convert properties - mark optional ones
       if (properties) {
-        for (const key of Object.keys(properties)) {
+        for (const key in properties) {
+          if (!ctx.cleanProto && !Object.prototype.hasOwnProperty.call(properties, key)) continue;
           const propZodSchema = convertSchema(properties[key] as JSONSchema.JSONSchema, ctx);
           // If not in required array, make it optional. assignProp so a __proto__ key becomes an own property instead of hitting the inherited setter
           assignProp(shape, key, requiredSet?.has(key) ? propZodSchema : _schemas.optional(propZodSchema));
@@ -1060,15 +1125,15 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
       }
 
       // Handle patternProperties
-      const patternKeys = schema.patternProperties ? Object.keys(schema.patternProperties) : [];
-      if (patternKeys.length > 0) {
+      const patternProps = schema.patternProperties;
+      const patternKeys = patternProps ? Object.keys(patternProps) : undefined;
+      if (patternKeys && patternKeys.length > 0) {
         // patternProperties: keys matching pattern must satisfy corresponding schema. Use loose records so non-matching keys pass through
-        const patternProps = schema.patternProperties!;
         const looseRecords: ZodType[] = [];
         const patterns: RegExp[] = [];
 
         for (const pattern of patternKeys) {
-          const patternValue = convertSchema(patternProps[pattern] as JSONSchema.JSONSchema, ctx);
+          const patternValue = convertSchema(patternProps![pattern] as JSONSchema.JSONSchema, ctx);
           const regex = compilePattern(pattern);
           patterns.push(regex);
           const keySchema = new _schemas.ZodString({ type: "string", checks: [z.regex(regex)] });
@@ -1144,10 +1209,13 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
       const hasKeyGuard = schema.propertyNames === false || propertyNamesObj !== undefined;
       const minProperties = typeof schema.minProperties === "number" ? schema.minProperties : undefined;
       const maxProperties = typeof schema.maxProperties === "number" ? schema.maxProperties : undefined;
-      const extraRequired: string[] = [];
+      let extraRequired: string[] | undefined;
       if (requiredSet) {
         for (const k of requiredSet) {
-          if (!properties || !Object.prototype.hasOwnProperty.call(properties, k)) extraRequired.push(k);
+          if (!properties || !Object.prototype.hasOwnProperty.call(properties, k)) {
+            if (!extraRequired) extraRequired = [k];
+            else extraRequired.push(k);
+          }
         }
       }
       // strict mode strips extra keys and object parse strips `__proto__`, so only those cases need the pre-pipe raw-input guard
@@ -1155,7 +1223,7 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
         hasKeyGuard ||
         minProperties !== undefined ||
         maxProperties !== undefined ||
-        (extraRequired.length > 0 && (schema.additionalProperties === false || extraRequired.includes("__proto__")));
+        (extraRequired !== undefined && (schema.additionalProperties === false || extraRequired.includes("__proto__")));
       if (needsPrePipeGuard) {
         let keySchema: ZodType | undefined;
         if (hasKeyGuard) {
@@ -1170,12 +1238,13 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
           keySchema,
           minProperties,
           maxProperties,
-          extraRequired: extraRequired.length > 0 ? extraRequired : undefined,
+          extraRequired,
         });
-      } else if (extraRequired.length > 0) {
+      } else if (extraRequired !== undefined) {
+        const missing = extraRequired;
         zodSchema = zodSchema.check((payload) => {
           if (typeof payload.value !== "object" || payload.value === null || Array.isArray(payload.value)) return;
-          checkExtraRequired(payload.value, payload.issues, extraRequired);
+          checkExtraRequired(payload.value, payload.issues, missing);
         });
       }
       break;
@@ -1185,9 +1254,12 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
       // Check if this is a tuple (prefixItems or items as array)
       const prefixItems = schema.prefixItems;
       const items = schema.items;
-      const lengthChecks: core.$ZodCheck<unknown[]>[] = [];
-      if (typeof schema.minItems === "number") lengthChecks.push(z.minLength(schema.minItems));
-      if (typeof schema.maxItems === "number") lengthChecks.push(z.maxLength(schema.maxItems));
+      let lengthChecks: core.$ZodCheck<unknown[]>[] | undefined;
+      if (typeof schema.minItems === "number") lengthChecks = [z.minLength(schema.minItems)];
+      if (typeof schema.maxItems === "number") {
+        if (!lengthChecks) lengthChecks = [z.maxLength(schema.maxItems)];
+        else lengthChecks.push(z.maxLength(schema.maxItems));
+      }
 
       if (prefixItems && Array.isArray(prefixItems)) {
         // Tuple with prefixItems (draft-2020-12)
@@ -1195,27 +1267,35 @@ function convertBaseSchema(schema: JSONSchema.JSONSchema, ctx: ConversionContext
         const tupleItems = prefixItems.map((item) => convertSchema(item as JSONSchema.JSONSchema, ctx));
         const positionalItems = applyMinItems(tupleItems, minItems);
         const rest = !Array.isArray(items) ? getTupleRest(items, ctx) : undefined;
-        zodSchema = new _schemas.ZodTuple({
-          type: "tuple",
-          items: positionalItems as [ZodType, ...ZodType[]],
-          rest: rest ?? null,
-          ...(lengthChecks.length ? { checks: lengthChecks } : {}),
-        });
+        zodSchema = new _schemas.ZodTuple(
+          lengthChecks
+            ? {
+                type: "tuple",
+                items: positionalItems as [ZodType, ...ZodType[]],
+                rest: rest ?? null,
+                checks: lengthChecks,
+              }
+            : { type: "tuple", items: positionalItems as [ZodType, ...ZodType[]], rest: rest ?? null }
+        );
       } else if (Array.isArray(items)) {
         // Tuple with items array (draft-7)
         const minItems = typeof schema.minItems === "number" ? schema.minItems : 0;
         const tupleItems = items.map((item) => convertSchema(item as JSONSchema.JSONSchema, ctx));
         const positionalItems = applyMinItems(tupleItems, minItems);
         const rest = getTupleRest(schema.additionalItems, ctx);
-        zodSchema = new _schemas.ZodTuple({
-          type: "tuple",
-          items: positionalItems as [ZodType, ...ZodType[]],
-          rest: rest ?? null,
-          ...(lengthChecks.length ? { checks: lengthChecks } : {}),
-        });
+        zodSchema = new _schemas.ZodTuple(
+          lengthChecks
+            ? {
+                type: "tuple",
+                items: positionalItems as [ZodType, ...ZodType[]],
+                rest: rest ?? null,
+                checks: lengthChecks,
+              }
+            : { type: "tuple", items: positionalItems as [ZodType, ...ZodType[]], rest: rest ?? null }
+        );
       } else {
         const element = items !== undefined ? convertSchema(items as JSONSchema.JSONSchema, ctx) : z.any();
-        zodSchema = lengthChecks.length
+        zodSchema = lengthChecks
           ? new _schemas.ZodArray({ type: "array", element, checks: lengthChecks })
           : z.array(element);
       }
@@ -1248,7 +1328,7 @@ function convertSchema(rawSchema: JSONSchema.JSONSchema | boolean, ctx: Conversi
   if (!isSchemaObject(rawSchema)) {
     throw new Error("Invalid JSON Schema: expected a boolean or object");
   }
-  const schema = nullCopy(rawSchema);
+  const schema = ctx.cleanProto ? rawSchema : nullCopy(rawSchema);
 
   // Convert base schema first (ignoring composition keywords)
   let baseSchema = convertBaseSchema(schema, ctx);
@@ -1257,52 +1337,59 @@ function convertSchema(rawSchema: JSONSchema.JSONSchema | boolean, ctx: Conversi
   if (schema.$ref && ctx.version !== "draft-2020-12") {
     return baseSchema;
   }
-  let hasConstraint = Boolean(
-    schema.type !== undefined ||
-      schema.enum !== undefined ||
-      schema.const !== undefined ||
-      schema.$ref ||
-      schema.not !== undefined ||
-      hasAssertionKeywords(schema)
-  );
-  const combine = (next: ZodType) => {
-    if (hasConstraint) {
-      // JSON Schema composition evaluates each branch's key restrictions independently rather than reconciling them
-      baseSchema = new _schemas.ZodIntersection({
-        type: "intersection",
-        left: baseSchema,
-        right: next,
-        independentKeys: true,
-      }) as ZodType;
-    } else {
-      baseSchema = next;
-      hasConstraint = true;
-    }
-  };
 
   // Process composition keywords LAST (they can appear together)
+  if (schema.anyOf !== undefined || schema.oneOf !== undefined || schema.allOf !== undefined) {
+    let hasConstraint = Boolean(
+      schema.type !== undefined ||
+        schema.enum !== undefined ||
+        schema.const !== undefined ||
+        schema.$ref ||
+        schema.not !== undefined ||
+        hasAssertionKeywords(schema)
+    );
+    const combine = (next: ZodType) => {
+      if (hasConstraint) {
+        // JSON Schema composition evaluates each branch's key restrictions independently rather than reconciling them
+        baseSchema = new _schemas.ZodIntersection({
+          type: "intersection",
+          left: baseSchema,
+          right: next,
+          independentKeys: true,
+        }) as ZodType;
+      } else {
+        baseSchema = next;
+        hasConstraint = true;
+      }
+    };
 
-  // Handle anyOf - wrap base schema with union
-  if (schema.anyOf && Array.isArray(schema.anyOf)) {
-    const options = schema.anyOf.map((s) => convertSchema(s, ctx));
-    combine(z.union(options as [ZodType, ZodType, ...ZodType[]]));
-  }
+    // Handle anyOf - wrap base schema with union
+    if (Array.isArray(schema.anyOf)) {
+      const options = schema.anyOf.map((s) => convertSchema(s, ctx));
+      combine(z.union(options as [ZodType, ZodType, ...ZodType[]]));
+    }
 
-  // Handle oneOf - exclusive union (exactly one must match)
-  if (schema.oneOf && Array.isArray(schema.oneOf)) {
-    const options = schema.oneOf.map((s) => convertSchema(s, ctx));
-    combine(z.xor(options as [ZodType, ZodType, ...ZodType[]]));
-  }
+    // Handle oneOf - exclusive union (exactly one must match)
+    if (Array.isArray(schema.oneOf)) {
+      const options = schema.oneOf.map((s) => convertSchema(s, ctx));
+      combine(z.xor(options as [ZodType, ZodType, ...ZodType[]]));
+    }
 
-  // Handle allOf - wrap base schema with intersection
-  if (schema.allOf && Array.isArray(schema.allOf)) {
-    for (const sub of schema.allOf) {
-      combine(convertSchema(sub, ctx));
+    // Handle allOf - wrap base schema with intersection
+    if (Array.isArray(schema.allOf)) {
+      for (let i = 0; i < schema.allOf.length; i++) {
+        combine(convertSchema(schema.allOf[i]!, ctx));
+      }
     }
   }
 
   let carriedMeta: { const?: unknown; enum?: unknown[] } | undefined;
-  if (schema.$ref === undefined && !baseIsNever && !isOpenAPI30NullEnum(schema, ctx)) {
+  if (
+    (schema.const !== undefined || schema.enum !== undefined) &&
+    schema.$ref === undefined &&
+    !baseIsNever &&
+    !isOpenAPI30NullEnum(schema, ctx)
+  ) {
     if (schema.const !== undefined) {
       const hasExtra = hasAssertionKeywords(schema);
       if (
@@ -1313,10 +1400,14 @@ function convertSchema(rawSchema: JSONSchema.JSONSchema | boolean, ctx: Conversi
       }
     } else if (schema.enum !== undefined) {
       const hasExtra = hasAssertionKeywords(schema);
-      if (
-        schema.enum.some((v) => !isJsonPrimitive(v)) ||
-        (schema.type !== undefined && (hasExtra || !allMatchJsonType(schema.enum, schema.type)))
-      ) {
+      let hasNonPrim = false;
+      for (let i = 0; i < schema.enum.length; i++) {
+        if (!isJsonPrimitive(schema.enum[i])) {
+          hasNonPrim = true;
+          break;
+        }
+      }
+      if (hasNonPrim || (schema.type !== undefined && (hasExtra || !allMatchJsonType(schema.enum, schema.type)))) {
         carriedMeta = { enum: cloneJSON(schema.enum) as unknown[] };
       }
     }
@@ -1342,23 +1433,11 @@ function convertSchema(rawSchema: JSONSchema.JSONSchema | boolean, ctx: Conversi
     baseSchema = _schemas._default(baseSchema, schema.default as any);
   }
 
-  // Collect non-description annotation metadata lazily into the user-supplied registry. Description is handled separately below via `.describe()` to preserve the contract that `schema.description` reads from globalRegistry.
+  // Collect non-description annotation metadata in a single pass over own enumerable keys (core/content metadata and unrecognized keys are all outside NON_METADATA_KEYS)
   let extraMeta: Record<string, unknown> | undefined;
-  const setMeta = (k: string, v: unknown) => {
-    if (!extraMeta) extraMeta = {};
-    assignProp(extraMeta, k, v);
-  };
-
-  for (const key of CORE_METADATA_KEYS) {
-    if (Object.prototype.hasOwnProperty.call(schema, key)) {
-      setMeta(key, schema[key]);
-    }
-  }
-
-  for (const key of CONTENT_METADATA_KEYS) {
-    if (Object.prototype.hasOwnProperty.call(schema, key)) {
-      setMeta(key, schema[key]);
-    }
+  for (const key in schema) {
+    if (NON_METADATA_KEYS.has(key)) continue;
+    extraMeta = putMeta(extraMeta, key, (schema as any)[key]);
   }
 
   // `propertyNames` and `contains` are enforced by a guard, which `toJSONSchema` cannot infer, so the original keyword is carried as metadata to keep the round-trip lossless. Only where it was actually applied: on any other type it is inert, and on a `$ref` the metadata would land on the target every reference shares. A carried subschema is copied verbatim while the root `$defs` stay behind, so one holding a `$ref` is dropped rather than emitted as a dangling reference.
@@ -1367,34 +1446,35 @@ function convertSchema(rawSchema: JSONSchema.JSONSchema | boolean, ctx: Conversi
       (typeof schema.propertyNames === "boolean" || isSchemaObject(schema.propertyNames)) &&
       !containsRef(schema.propertyNames)
     ) {
-      setMeta("propertyNames", schema.propertyNames);
+      extraMeta = putMeta(extraMeta, "propertyNames", schema.propertyNames);
     }
-    if (schema.minProperties !== undefined) setMeta("minProperties", schema.minProperties);
-    if (schema.maxProperties !== undefined) setMeta("maxProperties", schema.maxProperties);
-    if (
-      Array.isArray(schema.required) &&
-      schema.required.some((k) => !schema.properties || !Object.prototype.hasOwnProperty.call(schema.properties, k))
-    ) {
-      setMeta("required", [...new Set(schema.required)]);
+    if (schema.minProperties !== undefined) extraMeta = putMeta(extraMeta, "minProperties", schema.minProperties);
+    if (schema.maxProperties !== undefined) extraMeta = putMeta(extraMeta, "maxProperties", schema.maxProperties);
+    const req = schema.required;
+    if (Array.isArray(req) && req.length > 0) {
+      const props = schema.properties;
+      let hasExtraReq = !props;
+      if (!hasExtraReq) {
+        for (let i = 0; i < req.length; i++) {
+          if (!Object.prototype.hasOwnProperty.call(props, req[i]!)) {
+            hasExtraReq = true;
+            break;
+          }
+        }
+      }
+      if (hasExtraReq) extraMeta = putMeta(extraMeta, "required", [...new Set(req)]);
     }
-  }
-  if (schema.type === "array" && schema.$ref === undefined) {
+  } else if (schema.type === "array" && schema.$ref === undefined) {
     if (schema.contains !== undefined && !containsRef(schema.contains)) {
-      setMeta("contains", schema.contains);
+      extraMeta = putMeta(extraMeta, "contains", schema.contains);
     }
-    if (schema.uniqueItems !== undefined) setMeta("uniqueItems", schema.uniqueItems);
-    if (schema.minContains !== undefined) setMeta("minContains", schema.minContains);
-    if (schema.maxContains !== undefined) setMeta("maxContains", schema.maxContains);
+    if (schema.uniqueItems !== undefined) extraMeta = putMeta(extraMeta, "uniqueItems", schema.uniqueItems);
+    if (schema.minContains !== undefined) extraMeta = putMeta(extraMeta, "minContains", schema.minContains);
+    if (schema.maxContains !== undefined) extraMeta = putMeta(extraMeta, "maxContains", schema.maxContains);
   }
   if (carriedMeta) {
     if (!extraMeta) extraMeta = {};
     Object.assign(extraMeta, carriedMeta);
-  }
-
-  for (const key of Object.keys(schema)) {
-    if (!RECOGNIZED_KEYS.has(key)) {
-      setMeta(key, schema[key]);
-    }
   }
 
   if (extraMeta) {
@@ -1431,14 +1511,16 @@ export function fromJSONSchema(schema: JSONSchema.JSONSchema | boolean, params?:
     throw new Error("Invalid JSON Schema: expected a boolean or object");
   }
 
-  const version = detectVersion(nullCopy(normalized), params?.defaultTarget);
+  const cleanProto = !params?.registry && isCleanObjectProto();
+  const version = detectVersion(cleanProto ? normalized : nullCopy(normalized), params?.defaultTarget);
 
   const ctx: ConversionContext = {
     version,
-    refs: new Map(),
-    processing: new Set(),
+    refs: undefined,
+    processing: undefined,
     rootSchema: normalized,
     registry: params?.registry ?? globalRegistry,
+    cleanProto,
   };
 
   return convertSchema(normalized, ctx);
