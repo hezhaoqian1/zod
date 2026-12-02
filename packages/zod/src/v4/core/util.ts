@@ -339,13 +339,13 @@ export function nullish(input: any): boolean {
 /** @internal */
 export function whenHasSize(payload: schemas.ParsePayload): boolean {
   const val = payload.value;
-  return !nullish(val) && (val as any).size !== undefined;
+  return val != null && (val as any).size !== undefined;
 }
 
 /** @internal */
 export function whenHasLength(payload: schemas.ParsePayload): boolean {
   const val = payload.value;
-  return !nullish(val) && (val as any).length !== undefined;
+  return val != null && (val as any).length !== undefined;
 }
 
 export function cleanRegex(source: string): string {

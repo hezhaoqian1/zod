@@ -209,20 +209,20 @@ function runChecks(
   payload: ParsePayload,
   ctx?: ParseContextInternal | undefined,
   start = 0,
-  isAborted = util.aborted(payload)
+  isAborted = (payload.aborted || payload.issues.length > 0) && util.aborted(payload)
 ): util.MaybeAsync<ParsePayload> {
   if (payload.memo) return payload;
 
   for (let i = start; i < checks.length; i++) {
-    const ch = checks[i]!;
-    if (ch._zod.def.when) {
-      if (util.explicitlyAborted(payload) || !ch._zod.def.when(payload)) continue;
+    const ch = checks[i]!._zod;
+    if (ch.def.when) {
+      if (((payload.aborted || isAborted) && util.aborted(payload, 0, true)) || !ch.def.when(payload)) continue;
     } else if (isAborted) {
       continue;
     }
     const currLen = payload.issues.length;
-    const runCheck = (ch._zod as any)._run;
-    const _ = runCheck ? runCheck(payload, ctx) : ch._zod.check(payload as any);
+    const runCheck = (ch as any)._run;
+    const _ = runCheck ? runCheck(payload, ctx) : ch.check(payload as any);
 
     if (_ instanceof Promise) {
       if (ctx?.async === false) core.throwAsync(_);
@@ -287,10 +287,10 @@ export const $ZodType: core.$constructor<$ZodType> = /*@__PURE__*/ core.$constru
       }
 
       zod.run = (payload, ctx) => {
-        if (ctx.skipChecks) return inst._zod.parse(payload, ctx);
+        if (ctx.skipChecks) return zod.parse(payload, ctx);
         if (ctx.direction === "backward") {
           // run canary initial pass (no checks)
-          const canary = inst._zod.parse({ value: payload.value, issues: [] }, { ...ctx, skipChecks: true });
+          const canary = zod.parse({ value: payload.value, issues: [] }, { ...ctx, skipChecks: true });
           if (canary instanceof Promise) {
             if (ctx.async === false) core.throwAsync(canary);
             return canary.then((canary) => handleCanaryResult(inst, checks, canary, payload, ctx));
@@ -298,7 +298,7 @@ export const $ZodType: core.$constructor<$ZodType> = /*@__PURE__*/ core.$constru
           return handleCanaryResult(inst, checks, canary, payload, ctx);
         }
         // forward
-        const result = inst._zod.parse(payload, ctx);
+        const result = zod.parse(payload, ctx);
         if (result instanceof Promise) {
           if (ctx.async === false) core.throwAsync(result);
           return result.then((result) => runChecks(inst, checks, result, ctx));
