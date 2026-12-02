@@ -939,11 +939,16 @@ type _LockPR5cObjectAndEnum = [
       { readonly c: boolean; readonly a: number }
     >
   >,
-  Expect<Equal<z.core.util.WriteableExtend<{ readonly a: string }, { readonly b: number }>, { a: string; b: number }>>,
   Expect<
     Equal<
-      z.core.util.WriteableExtend<{ readonly a: string; readonly c: boolean }, { readonly a: number }>,
-      { c: boolean; a: number }
+      z.core.util.Extend<{ readonly a: string }, z.core.util.Writeable<{ readonly b: number }>>,
+      { readonly a: string; b: number }
+    >
+  >,
+  Expect<
+    Equal<
+      z.core.util.Extend<{ readonly a: string; readonly c: boolean }, z.core.util.Writeable<{ readonly a: number }>>,
+      { readonly c: boolean; a: number }
     >
   >,
   Expect<
