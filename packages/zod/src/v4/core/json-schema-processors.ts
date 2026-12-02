@@ -5,6 +5,7 @@ import type { $ZodRegistry } from "./registries.js";
 import { base64Charset, base64urlCharset } from "./schemas.js";
 import type * as schemas from "./schemas.js";
 import {
+  BUILTIN_PROC,
   type ProcessParams,
   type Processor,
   type RegistryToJSONSchemaParams,
@@ -16,9 +17,25 @@ import {
   finalize,
   handleUnrepresentable,
   initializeContext,
+  processChild,
   processSchema,
 } from "./to-json-schema.js";
 import { BIGINT_FORMAT_RANGES, NUMBER_FORMAT_RANGES, assignProp, getEnumValues } from "./util.js";
+
+// mark built-in processors so processSchema can skip path cloning and redundant JSON round-trips on clean one-shot trees
+const builtin = <T extends schemas.$ZodType>(fn: Processor<T>): Processor<T> => {
+  (fn as { [BUILTIN_PROC]?: 1 })[BUILTIN_PROC] = 1;
+  return fn;
+};
+
+type ProcessorCtx = ToJSONSchemaContext & {
+  _hasAnyOf?: boolean | undefined;
+  _needsClone?: boolean | undefined;
+};
+
+function checkJsonNum(ctx: ToJSONSchemaContext, v: number): void {
+  if (!Number.isFinite(v) || Object.is(v, -0)) (ctx as ProcessorCtx)._needsClone = true;
+}
 
 // ==================== CHECK AGGREGATION ====================
 
@@ -70,41 +87,78 @@ const setFormat = (agg: CheckAggregate, format: string, pattern?: RegExp): void 
   if (format.includes("int")) agg.isInt = true;
 };
 
-type Contributor = (agg: CheckAggregate, def: any, ch: checks.$ZodCheck) => void;
-const minContributor: Contributor = (agg, def) => narrowMin(agg, "minimum", def.minimum);
-const maxContributor: Contributor = (agg, def) => narrowMax(agg, "maximum", def.maximum);
-const formatContributor =
-  (ranges: Record<string, [Bound, Bound]>): Contributor =>
-  (agg, def) => {
-    setFormat(agg, def.format);
-    const [minimum, maximum] = ranges[def.format]!;
-    narrowMin(agg, "minimum", minimum);
-    narrowMax(agg, "maximum", maximum);
-  };
-
-const contributors: Record<string, Contributor> = {
-  greater_than: (agg, def) => narrowMin(agg, def.inclusive ? "minimum" : "exclusiveMinimum", def.value),
-  less_than: (agg, def) => narrowMax(agg, def.inclusive ? "maximum" : "exclusiveMaximum", def.value),
-  multiple_of: (agg, def) => addDivisor(agg, def.value),
-  number_format: formatContributor(NUMBER_FORMAT_RANGES),
-  bigint_format: formatContributor(BIGINT_FORMAT_RANGES),
-  min_length: minContributor,
-  max_length: maxContributor,
-  length_equals: (agg, def) => narrowBoth(agg, def.length),
-  min_size: minContributor,
-  max_size: maxContributor,
-  size_equals: (agg, def) => narrowBoth(agg, def.size),
-  string_format: (agg, def, ch) => {
-    // includes/starts_with/ends_with carry only a pattern
-    if ((ch._zod as any).traits.has("$ZodCheckStringFormat")) setFormat(agg, def.format, def.pattern);
-    if (def.pattern) addPattern(agg, def.pattern);
-    if (def.format === "base64" || def.format === "base64url") agg.contentEncoding = def.format;
-    if (def.local || def.precision === -1) agg.laxFormat = true;
-  },
-  mime_type: (agg, def) => intersectMime(agg, def.mime),
-};
+function applyCheck(agg: CheckAggregate, chDef: any, ch: checks.$ZodCheck): boolean {
+  switch (chDef.check) {
+    case "greater_than":
+      narrowMin(agg, chDef.inclusive ? "minimum" : "exclusiveMinimum", chDef.value);
+      break;
+    case "less_than":
+      narrowMax(agg, chDef.inclusive ? "maximum" : "exclusiveMaximum", chDef.value);
+      break;
+    case "multiple_of":
+      addDivisor(agg, chDef.value);
+      break;
+    case "number_format":
+    case "bigint_format": {
+      setFormat(agg, chDef.format);
+      const ranges: Record<string, [Bound, Bound]> =
+        chDef.check === "number_format" ? NUMBER_FORMAT_RANGES : BIGINT_FORMAT_RANGES;
+      const [minimum, maximum] = ranges[chDef.format]!;
+      narrowMin(agg, "minimum", minimum);
+      narrowMax(agg, "maximum", maximum);
+      break;
+    }
+    case "min_length":
+    case "min_size":
+      narrowMin(agg, "minimum", chDef.minimum);
+      break;
+    case "max_length":
+    case "max_size":
+      narrowMax(agg, "maximum", chDef.maximum);
+      break;
+    case "length_equals":
+      narrowBoth(agg, chDef.length);
+      break;
+    case "size_equals":
+      narrowBoth(agg, chDef.size);
+      break;
+    case "string_format":
+      // includes/starts_with/ends_with carry only a pattern
+      if ((ch._zod as any).traits.has("$ZodCheckStringFormat")) setFormat(agg, chDef.format, chDef.pattern);
+      if (chDef.pattern) addPattern(agg, chDef.pattern);
+      if (chDef.format === "base64" || chDef.format === "base64url") agg.contentEncoding = chDef.format;
+      if (chDef.local || chDef.precision === -1) agg.laxFormat = true;
+      break;
+    case "mime_type":
+      intersectMime(agg, chDef.mime);
+      break;
+    default:
+      return false;
+  }
+  return true;
+}
 
 const EMPTY_AGG: CheckAggregate<any> = /*@__PURE__*/ Object.freeze({});
+
+function reconcileBag(
+  agg: CheckAggregate,
+  bag: (Omit<CheckAggregate, "multipleOf"> & { multipleOf?: number }) | undefined
+): void {
+  if (!bag) return;
+  if (bag.minimum !== undefined) narrowMin(agg, "minimum", bag.minimum);
+  if (bag.exclusiveMinimum !== undefined) narrowMin(agg, "exclusiveMinimum", bag.exclusiveMinimum);
+  if (bag.maximum !== undefined) narrowMax(agg, "maximum", bag.maximum);
+  if (bag.exclusiveMaximum !== undefined) narrowMax(agg, "exclusiveMaximum", bag.exclusiveMaximum);
+  if (bag.multipleOf !== undefined) addDivisor(agg, bag.multipleOf);
+  if (bag.format !== undefined) {
+    agg.format ??= bag.format;
+    if (bag.format.includes("int")) agg.isInt = true;
+  }
+  if (bag.mime) intersectMime(agg, bag.mime);
+  if (bag.patterns) {
+    for (const pattern of bag.patterns) addPattern(agg, pattern);
+  }
+}
 
 export function aggregateChecks<N extends Bound = Bound>(
   schema: schemas.$ZodType,
@@ -113,60 +167,58 @@ export function aggregateChecks<N extends Bound = Bound>(
   const zod = schema._zod;
   const def = zod.def;
   const isCheck = zod.traits.has("$ZodCheck");
+  const checks = def.checks;
+  const checkLen = checks ? checks.length : 0;
   const hasBag = Object.prototype.hasOwnProperty.call(zod, "bag");
-  if (!isCheck && (!def.checks || !def.checks.length) && !hasBag) return EMPTY_AGG;
+  if (!isCheck && checkLen === 0 && !hasBag) return EMPTY_AGG;
 
-  const agg: CheckAggregate = {};
+  let agg: CheckAggregate = {};
+  let overwriteIdx = -1;
   // a format schema is its own first check, same rule as $ZodType init
-  const list: checks.$ZodCheck[] = isCheck
-    ? [schema as unknown as checks.$ZodCheck, ...(def.checks ?? [])]
-    : (def.checks ?? []);
-
-  let first = -1;
-  let last = -1;
-  if (io) {
-    for (let i = 0; i < list.length; i++) {
-      if (list[i]!._zod.def.check === "overwrite") {
-        if (first === -1) first = i;
-        last = i;
+  if (isCheck) {
+    if (io && (def as any).check === "overwrite") {
+      overwriteIdx = 0;
+    } else {
+      applyCheck(agg, def, schema as unknown as checks.$ZodCheck);
+    }
+  }
+  if (overwriteIdx === -1) {
+    for (let i = 0; i < checkLen; i++) {
+      const ch = checks![i]!;
+      const chDef = ch._zod.def;
+      if (io && chDef.check === "overwrite") {
+        overwriteIdx = isCheck ? i + 1 : i;
+        break;
       }
+      applyCheck(agg, chDef, ch);
     }
   }
 
-  let bag: (Omit<CheckAggregate, "multipleOf"> & { multipleOf?: number }) | undefined;
-  if (first !== -1) {
+  if (overwriteIdx !== -1) {
     // isolate third-party onattach writes to the active side of the overwrite so inactive checks in schema._zod.bag cannot leak back
-    const active = io === "input" ? list.slice(0, first) : list.slice(last + 1);
+    const list: checks.$ZodCheck[] = isCheck
+      ? [schema as unknown as checks.$ZodCheck, ...(checks ?? [])]
+      : (checks ?? []);
+    let last = overwriteIdx;
+    for (let i = overwriteIdx + 1; i < list.length; i++) {
+      if (list[i]!._zod.def.check === "overwrite") last = i;
+    }
+    const active = io === "input" ? list.slice(0, overwriteIdx) : list.slice(last + 1);
+    agg = {};
     let stub: { _zod: { def: typeof def; traits: typeof zod.traits; bag: Record<string, any> } } | undefined;
-    for (const ch of active) {
-      const fn = contributors[ch._zod.def.check];
-      if (fn) {
-        fn(agg, ch._zod.def, ch);
-      } else if (ch._zod.onattach?.length) {
+    for (let i = 0; i < active.length; i++) {
+      const ch = active[i]!;
+      if (!applyCheck(agg, ch._zod.def, ch) && ch._zod.onattach?.length) {
         stub ??= { _zod: { def, traits: zod.traits, bag: {} } };
         for (const hook of ch._zod.onattach) hook(stub as any);
       }
     }
-    bag = stub?._zod.bag;
-  } else {
-    for (const ch of list) contributors[ch._zod.def.check]?.(agg, ch._zod.def, ch);
-    bag = hasBag ? (zod.bag as Omit<CheckAggregate, "multipleOf"> & { multipleOf?: number }) : undefined;
+    reconcileBag(agg, stub?._zod.bag);
+    return agg as CheckAggregate<N>;
   }
 
   // reconcile with the bag so third-party onattach contributions still land; first-party residue is never tighter than the fold, so merging it back is idempotent for one and additive for the other
-  if (bag) {
-    if (bag.minimum !== undefined) narrowMin(agg, "minimum", bag.minimum);
-    if (bag.exclusiveMinimum !== undefined) narrowMin(agg, "exclusiveMinimum", bag.exclusiveMinimum);
-    if (bag.maximum !== undefined) narrowMax(agg, "maximum", bag.maximum);
-    if (bag.exclusiveMaximum !== undefined) narrowMax(agg, "exclusiveMaximum", bag.exclusiveMaximum);
-    if (bag.multipleOf !== undefined) addDivisor(agg, bag.multipleOf);
-    if (bag.format !== undefined) {
-      agg.format ??= bag.format;
-      if (bag.format.includes("int")) agg.isInt = true;
-    }
-    if (bag.mime) intersectMime(agg, bag.mime);
-    for (const pattern of bag.patterns ?? []) addPattern(agg, pattern);
-  }
+  if (hasBag) reconcileBag(agg, zod.bag as Omit<CheckAggregate, "multipleOf"> & { multipleOf?: number });
   return agg as CheckAggregate<N>;
 }
 
@@ -187,50 +239,52 @@ const exactPatterns: Map<RegExp, RegExp> = new Map([
 ]);
 const exactPattern = (p: RegExp): RegExp => exactPatterns.get(p) ?? p;
 
-export const stringProcessor: Processor<schemas.$ZodString> = (schema, ctx, _json, _params) => {
+export const stringProcessor: Processor<schemas.$ZodString> = /*@__PURE__*/ builtin((schema, ctx, _json, _params) => {
   const json = _json as JSONSchema.StringSchema;
   json.type = "string";
-  const { minimum, maximum, format, formatPattern, patterns, contentEncoding, laxFormat } = aggregateChecks(
-    schema,
-    ctx.io
-  );
-  if (typeof minimum === "number") json.minLength = minimum;
-  if (typeof maximum === "number") json.maxLength = maximum;
-  // custom pattern overrides format
-  if (format) {
-    json.format =
+  const agg = aggregateChecks(schema, ctx.io);
+  if (agg === EMPTY_AGG) return;
+  const { minimum, maximum, format, formatPattern, patterns, contentEncoding, laxFormat } = agg;
+  if (typeof minimum === "number") {
+    json.minLength = minimum;
+    checkJsonNum(ctx, minimum);
+  }
+  if (typeof maximum === "number") {
+    json.maxLength = maximum;
+    checkJsonNum(ctx, maximum);
+  }
+  // custom pattern overrides format; `z.iso.time()` is never full-time, and `laxFormat` carries datetime shapes that accept what the keyword forbids
+  if (format && format !== "time" && !laxFormat) {
+    const mapped =
       format === "email" && formatPattern === regexes.idnEmail
         ? "idn-email"
         : (formatMap[format as checks.$ZodStringFormats] ?? format);
-    if (json.format === "") delete json.format; // empty format is not valid
-
-    // `z.iso.time()` is never full-time, and `laxFormat` carries the datetime shapes that also accept what their keyword forbids
-    if (format === "time" || laxFormat) {
-      delete json.format;
-    }
+    if (mapped !== "") json.format = mapped;
   }
   if (contentEncoding) json.contentEncoding = contentEncoding;
   if (patterns && patterns.size > 0) {
     if (patterns.size === 1) {
       json.pattern = exactPattern(patterns.values().next().value!).source;
     } else {
-      const patternList = [...patterns].map(exactPattern);
-      json.allOf = patternList.map((regex) => ({
-        ...(ctx.target === "draft-07" || ctx.target === "draft-04" || ctx.target === "openapi-3.0"
-          ? ({ type: "string" } as const)
-          : {}),
-        pattern: regex.source,
-      }));
+      const legacy = ctx.target === "draft-07" || ctx.target === "draft-04" || ctx.target === "openapi-3.0";
+      const allOf: JSONSchema.BaseSchema[] = [];
+      for (const regex of patterns) {
+        const src = exactPattern(regex).source;
+        allOf.push(legacy ? { type: "string", pattern: src } : { pattern: src });
+      }
+      json.allOf = allOf;
     }
   }
-};
+});
 
-export const numberProcessor: Processor<schemas.$ZodNumber> = (schema, ctx, _json, params) => {
+export const numberProcessor: Processor<schemas.$ZodNumber> = /*@__PURE__*/ builtin((schema, ctx, _json, params) => {
   const json = _json as JSONSchema.NumberSchema | JSONSchema.IntegerSchema;
-  const { minimum, maximum, multipleOf, exclusiveMaximum, exclusiveMinimum, isInt } = aggregateChecks<number>(
-    schema,
-    ctx.io
-  );
+  const agg = aggregateChecks<number>(schema, ctx.io);
+  if (agg === EMPTY_AGG) {
+    json.type = "number";
+    return;
+  }
+  const { minimum, maximum, multipleOf, exclusiveMaximum, exclusiveMinimum, isInt } = agg;
   json.type = isInt ? "integer" : "number";
 
   // when both minimum and exclusiveMinimum exist, pick the more restrictive one
@@ -239,6 +293,7 @@ export const numberProcessor: Processor<schemas.$ZodNumber> = (schema, ctx, _jso
   const legacy = ctx.target === "draft-04" || ctx.target === "openapi-3.0";
 
   if (exMin) {
+    checkJsonNum(ctx, exclusiveMinimum);
     if (legacy) {
       json.minimum = exclusiveMinimum;
       json.exclusiveMinimum = true;
@@ -246,10 +301,12 @@ export const numberProcessor: Processor<schemas.$ZodNumber> = (schema, ctx, _jso
       json.exclusiveMinimum = exclusiveMinimum;
     }
   } else if (typeof minimum === "number") {
+    checkJsonNum(ctx, minimum);
     json.minimum = minimum;
   }
 
   if (exMax) {
+    checkJsonNum(ctx, exclusiveMaximum);
     if (legacy) {
       json.maximum = exclusiveMaximum;
       json.exclusiveMaximum = true;
@@ -257,6 +314,7 @@ export const numberProcessor: Processor<schemas.$ZodNumber> = (schema, ctx, _jso
       json.exclusiveMaximum = exclusiveMaximum;
     }
   } else if (typeof maximum === "number") {
+    checkJsonNum(ctx, maximum);
     json.maximum = maximum;
   }
 
@@ -279,21 +337,23 @@ export const numberProcessor: Processor<schemas.$ZodNumber> = (schema, ctx, _jso
     if (first !== undefined) json.multipleOf = first;
     if (rest.length) json.allOf = [...(json.allOf ?? []), ...rest.map((m) => ({ multipleOf: m }))];
   }
-};
+});
 
-export const booleanProcessor: Processor<schemas.$ZodBoolean> = (_schema, _ctx, json, _params) => {
-  (json as JSONSchema.BooleanSchema).type = "boolean";
-};
+export const booleanProcessor: Processor<schemas.$ZodBoolean> = /*@__PURE__*/ builtin(
+  (_schema, _ctx, json, _params) => {
+    (json as JSONSchema.BooleanSchema).type = "boolean";
+  }
+);
 
-export const bigintProcessor: Processor<schemas.$ZodBigInt> = (schema, ctx, json, params) => {
+export const bigintProcessor: Processor<schemas.$ZodBigInt> = /*@__PURE__*/ builtin((schema, ctx, json, params) => {
   handleUnrepresentable(schema, ctx, json, params, "BigInt cannot be represented in JSON Schema");
-};
+});
 
-export const symbolProcessor: Processor<schemas.$ZodSymbol> = (schema, ctx, json, params) => {
+export const symbolProcessor: Processor<schemas.$ZodSymbol> = /*@__PURE__*/ builtin((schema, ctx, json, params) => {
   handleUnrepresentable(schema, ctx, json, params, "Symbols cannot be represented in JSON Schema");
-};
+});
 
-export const nullProcessor: Processor<schemas.$ZodNull> = (_schema, ctx, json, _params) => {
+export const nullProcessor: Processor<schemas.$ZodNull> = /*@__PURE__*/ builtin((_schema, ctx, json, _params) => {
   if (ctx.target === "openapi-3.0") {
     json.type = "string";
     json.nullable = true;
@@ -301,33 +361,37 @@ export const nullProcessor: Processor<schemas.$ZodNull> = (_schema, ctx, json, _
   } else {
     json.type = "null";
   }
-};
+});
 
-export const undefinedProcessor: Processor<schemas.$ZodUndefined> = (schema, ctx, json, params) => {
-  handleUnrepresentable(schema, ctx, json, params, "Undefined cannot be represented in JSON Schema");
-};
+export const undefinedProcessor: Processor<schemas.$ZodUndefined> = /*@__PURE__*/ builtin(
+  (schema, ctx, json, params) => {
+    handleUnrepresentable(schema, ctx, json, params, "Undefined cannot be represented in JSON Schema");
+  }
+);
 
-export const voidProcessor: Processor<schemas.$ZodVoid> = (schema, ctx, json, params) => {
+export const voidProcessor: Processor<schemas.$ZodVoid> = /*@__PURE__*/ builtin((schema, ctx, json, params) => {
   handleUnrepresentable(schema, ctx, json, params, "Void cannot be represented in JSON Schema");
-};
+});
 
-export const neverProcessor: Processor<schemas.$ZodNever> = (_schema, _ctx, json, _params) => {
+export const neverProcessor: Processor<schemas.$ZodNever> = /*@__PURE__*/ builtin((_schema, _ctx, json, _params) => {
   json.not = {};
-};
+});
 
-export const anyProcessor: Processor<schemas.$ZodAny> = (_schema, _ctx, _json, _params) => {
+export const anyProcessor: Processor<schemas.$ZodAny> = /*@__PURE__*/ builtin((_schema, _ctx, _json, _params) => {
   // empty schema accepts anything
-};
+});
 
-export const unknownProcessor: Processor<schemas.$ZodUnknown> = (_schema, _ctx, _json, _params) => {
-  // empty schema accepts anything
-};
+export const unknownProcessor: Processor<schemas.$ZodUnknown> = /*@__PURE__*/ builtin(
+  (_schema, _ctx, _json, _params) => {
+    // empty schema accepts anything
+  }
+);
 
-export const dateProcessor: Processor<schemas.$ZodDate> = (schema, ctx, json, params) => {
+export const dateProcessor: Processor<schemas.$ZodDate> = /*@__PURE__*/ builtin((schema, ctx, json, params) => {
   handleUnrepresentable(schema, ctx, json, params, "Date cannot be represented in JSON Schema");
-};
+});
 
-export const enumProcessor: Processor<schemas.$ZodEnum> = (schema, _ctx, json, _params) => {
+export const enumProcessor: Processor<schemas.$ZodEnum> = /*@__PURE__*/ builtin((schema, ctx, json, _params) => {
   const def = schema._zod.def as schemas.$ZodEnumDef;
   const values = getEnumValues(def.entries);
 
@@ -338,12 +402,26 @@ export const enumProcessor: Processor<schemas.$ZodEnum> = (schema, _ctx, json, _
   }
 
   // Number enums can have both string and number values
-  if (values.every((v) => typeof v === "number")) json.type = "number";
-  if (values.every((v) => typeof v === "string")) json.type = "string";
+  let allNum = true;
+  let allStr = true;
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i];
+    if (typeof v === "number") {
+      allStr = false;
+      checkJsonNum(ctx, v);
+    } else if (typeof v === "string") {
+      allNum = false;
+    } else {
+      allNum = false;
+      allStr = false;
+    }
+  }
+  if (allNum) json.type = "number";
+  else if (allStr) json.type = "string";
   json.enum = values;
-};
+});
 
-export const literalProcessor: Processor<schemas.$ZodLiteral> = (schema, ctx, json, params) => {
+export const literalProcessor: Processor<schemas.$ZodLiteral> = /*@__PURE__*/ builtin((schema, ctx, json, params) => {
   const def = schema._zod.def as schemas.$ZodLiteralDef<any>;
 
   // a literal with no values accepts nothing, same as z.never()
@@ -353,7 +431,8 @@ export const literalProcessor: Processor<schemas.$ZodLiteral> = (schema, ctx, js
   }
 
   const vals: (string | number | boolean | null)[] = [];
-  for (const val of def.values) {
+  for (let i = 0; i < def.values.length; i++) {
+    const val = def.values[i];
     if (val === undefined) {
       // a custom schema replaces the whole literal, so there is nothing left to accumulate
       if (handleUnrepresentable(schema, ctx, json, params, "Literal `undefined` cannot be represented in JSON Schema"))
@@ -365,6 +444,7 @@ export const literalProcessor: Processor<schemas.$ZodLiteral> = (schema, ctx, js
       const num = Number(val);
       if (Number.isSafeInteger(num)) vals.push(num);
     } else {
+      if (typeof val === "number") checkJsonNum(ctx, val);
       vals.push(val);
     }
   }
@@ -381,82 +461,109 @@ export const literalProcessor: Processor<schemas.$ZodLiteral> = (schema, ctx, js
       json.const = val;
     }
   } else {
-    if (vals.every((v) => typeof v === "number")) json.type = "number";
-    if (vals.every((v) => typeof v === "string")) json.type = "string";
-    if (vals.every((v) => typeof v === "boolean")) json.type = "boolean";
-    if (vals.every((v) => v === null)) json.type = "null";
+    const first = vals[0];
+    const kind = first === null ? "null" : typeof first;
+    let same = kind === "number" || kind === "string" || kind === "boolean" || kind === "null";
+    if (same) {
+      for (let i = 1; i < vals.length; i++) {
+        const v = vals[i];
+        if ((v === null ? "null" : typeof v) !== kind) {
+          same = false;
+          break;
+        }
+      }
+      if (same) json.type = kind as any;
+    }
     json.enum = vals;
   }
-};
+});
 
-export const nanProcessor: Processor<schemas.$ZodNaN> = (schema, ctx, json, params) => {
+export const nanProcessor: Processor<schemas.$ZodNaN> = /*@__PURE__*/ builtin((schema, ctx, json, params) => {
   handleUnrepresentable(schema, ctx, json, params, "NaN cannot be represented in JSON Schema");
-};
+});
 
-export const templateLiteralProcessor: Processor<schemas.$ZodTemplateLiteral> = (schema, _ctx, json, _params) => {
-  const _json = json as JSONSchema.StringSchema;
-  const pattern = schema._zod.pattern;
-  if (!pattern) throw new Error("Pattern not found in template literal");
-  _json.type = "string";
-  _json.pattern = pattern.source;
-};
+export const templateLiteralProcessor: Processor<schemas.$ZodTemplateLiteral> = /*@__PURE__*/ builtin(
+  (schema, _ctx, json, _params) => {
+    const _json = json as JSONSchema.StringSchema;
+    const pattern = schema._zod.pattern;
+    if (!pattern) throw new Error("Pattern not found in template literal");
+    _json.type = "string";
+    _json.pattern = pattern.source;
+  }
+);
 
-export const fileProcessor: Processor<schemas.$ZodFile> = (schema, ctx, json, _params) => {
+export const fileProcessor: Processor<schemas.$ZodFile> = /*@__PURE__*/ builtin((schema, ctx, json, _params) => {
   const _json = json as JSONSchema.StringSchema;
   _json.type = "string";
   _json.format = "binary";
   _json.contentEncoding = "binary";
 
   const { minimum, maximum, mime } = aggregateChecks<number>(schema, ctx.io);
-  if (minimum !== undefined) _json.minLength = minimum;
-  if (maximum !== undefined) _json.maxLength = maximum;
+  if (minimum !== undefined) {
+    _json.minLength = minimum;
+    checkJsonNum(ctx, minimum);
+  }
+  if (maximum !== undefined) {
+    _json.maxLength = maximum;
+    checkJsonNum(ctx, maximum);
+  }
   if (!mime) return;
   // an empty intersection means the mime checks share no value, so nothing passes at runtime; `anyOf` must be non-empty, so the false schema is `not: {}`
   if (mime.length === 0) _json.not = {};
   else if (mime.length === 1) _json.contentMediaType = mime[0]!;
   // only contentMediaType differs, so the shared props stay at the root
-  else _json.anyOf = mime.map((m) => ({ contentMediaType: m }));
-};
+  else {
+    _json.anyOf = mime.map((m) => ({ contentMediaType: m }));
+    (ctx as ProcessorCtx)._hasAnyOf = true;
+  }
+});
 
-export const successProcessor: Processor<schemas.$ZodSuccess> = (_schema, _ctx, json, _params) => {
-  (json as JSONSchema.BooleanSchema).type = "boolean";
-};
+export const successProcessor: Processor<schemas.$ZodSuccess> = /*@__PURE__*/ builtin(
+  (_schema, _ctx, json, _params) => {
+    (json as JSONSchema.BooleanSchema).type = "boolean";
+  }
+);
 
-export const customProcessor: Processor<schemas.$ZodCustom> = (schema, ctx, json, params) => {
+export const customProcessor: Processor<schemas.$ZodCustom> = /*@__PURE__*/ builtin((schema, ctx, json, params) => {
   handleUnrepresentable(schema, ctx, json, params, "Custom types cannot be represented in JSON Schema");
-};
+});
 
-export const functionProcessor: Processor<schemas.$ZodFunction> = (schema, ctx, json, params) => {
+export const functionProcessor: Processor<schemas.$ZodFunction> = /*@__PURE__*/ builtin((schema, ctx, json, params) => {
   handleUnrepresentable(schema, ctx, json, params, "Function types cannot be represented in JSON Schema");
-};
+});
 
-export const transformProcessor: Processor<schemas.$ZodTransform> = (schema, ctx, json, params) => {
-  handleUnrepresentable(schema, ctx, json, params, "Transforms cannot be represented in JSON Schema");
-};
+export const transformProcessor: Processor<schemas.$ZodTransform> = /*@__PURE__*/ builtin(
+  (schema, ctx, json, params) => {
+    handleUnrepresentable(schema, ctx, json, params, "Transforms cannot be represented in JSON Schema");
+  }
+);
 
-export const mapProcessor: Processor<schemas.$ZodMap> = (schema, ctx, json, params) => {
+export const mapProcessor: Processor<schemas.$ZodMap> = /*@__PURE__*/ builtin((schema, ctx, json, params) => {
   handleUnrepresentable(schema, ctx, json, params, "Map cannot be represented in JSON Schema");
-};
+});
 
-export const setProcessor: Processor<schemas.$ZodSet> = (schema, ctx, json, params) => {
+export const setProcessor: Processor<schemas.$ZodSet> = /*@__PURE__*/ builtin((schema, ctx, json, params) => {
   handleUnrepresentable(schema, ctx, json, params, "Set cannot be represented in JSON Schema");
-};
+});
 
 // ==================== COMPOSITE TYPE PROCESSORS ====================
 
-export const arrayProcessor: Processor<schemas.$ZodArray> = (schema, ctx, _json, params) => {
+export const arrayProcessor: Processor<schemas.$ZodArray> = /*@__PURE__*/ builtin((schema, ctx, _json, params) => {
   const json = _json as JSONSchema.ArraySchema;
   const def = schema._zod.def as schemas.$ZodArrayDef;
   const { minimum, maximum } = aggregateChecks(schema, ctx.io);
-  if (typeof minimum === "number") json.minItems = minimum;
-  if (typeof maximum === "number") json.maxItems = maximum;
+  if (typeof minimum === "number") {
+    json.minItems = minimum;
+    checkJsonNum(ctx, minimum);
+  }
+  if (typeof maximum === "number") {
+    json.maxItems = maximum;
+    checkJsonNum(ctx, maximum);
+  }
 
   json.type = "array";
-  json.items = processSchema(def.element, ctx as any, {
-    schemaPath: params.schemaPath,
-    path: [...params.path, "items"],
-  });
-};
+  json.items = processChild(def.element, ctx as any, params, "items");
+});
 
 // Transform and catch set `optin = "optional"` at runtime so the parser lets them observe an
 // absent key, but their declared input type stays required. An input JSON Schema describes the
@@ -474,7 +581,7 @@ function inputOptin(schema: schemas.$ZodType): "optional" | "defaulted" | undefi
   return schema._zod.optin;
 }
 
-export const objectProcessor: Processor<schemas.$ZodObject> = (schema, ctx, _json, params) => {
+export const objectProcessor: Processor<schemas.$ZodObject> = /*@__PURE__*/ builtin((schema, ctx, _json, params) => {
   const json = _json as JSONSchema.ObjectSchema;
   const def = schema._zod.def as schemas.$ZodObjectDef;
   const shape = def.shape;
@@ -495,12 +602,10 @@ export const objectProcessor: Processor<schemas.$ZodObject> = (schema, ctx, _jso
   const keys = Object.keys(shape);
   const isInput = ctx.io === "input";
   const requiredKeys: string[] = [];
-  for (const key of keys) {
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i]!;
     const field = shape[key]!;
-    const fieldSchema = processSchema(field, ctx as any, {
-      schemaPath: params.schemaPath,
-      path: [...params.path, "properties", key],
-    });
+    const fieldSchema = processChild(field, ctx as any, params, "properties", key);
     assignProp(props, key, fieldSchema);
     if (isInput ? inputOptin(field) === undefined : field._zod.optout === undefined) {
       requiredKeys.push(key);
@@ -519,54 +624,47 @@ export const objectProcessor: Processor<schemas.$ZodObject> = (schema, ctx, _jso
     // regular
     if (ctx.io === "output") json.additionalProperties = false;
   } else if (def.catchall) {
-    json.additionalProperties = processSchema(def.catchall, ctx as any, {
-      schemaPath: params.schemaPath,
-      path: [...params.path, "additionalProperties"],
-    });
+    json.additionalProperties = processChild(def.catchall, ctx as any, params, "additionalProperties");
   }
-};
+});
 
-export const unionProcessor: Processor<schemas.$ZodUnion> = (schema, ctx, json, params) => {
+export const unionProcessor: Processor<schemas.$ZodUnion> = /*@__PURE__*/ builtin((schema, ctx, json, params) => {
   const def = schema._zod.def as schemas.$ZodUnionDef;
   // Exclusive unions (inclusive === false) use oneOf (exactly one match) instead of anyOf (one or more matches). This includes both z.xor() and discriminated unions
   const isExclusive = def.inclusive === false;
   const branchKey = isExclusive ? "oneOf" : "anyOf";
-  const options = def.options.map((x, i) =>
-    processSchema(x, ctx as any, {
-      schemaPath: params.schemaPath,
-      path: [...params.path, branchKey, i],
-    })
-  );
+  const opts = def.options;
+  const options = new Array<JSONSchema.BaseSchema>(opts.length);
+  for (let i = 0; i < opts.length; i++) {
+    options[i] = processChild(opts[i]!, ctx as any, params, branchKey, i);
+  }
   if (isExclusive) {
     json.oneOf = options;
   } else {
     json.anyOf = options;
+    (ctx as ProcessorCtx)._hasAnyOf = true;
   }
-};
+});
 
-export const intersectionProcessor: Processor<schemas.$ZodIntersection> = (schema, ctx, json, params) => {
-  const def = schema._zod.def as schemas.$ZodIntersectionDef;
-  const a = processSchema(def.left, ctx as any, {
-    ...params,
-    path: [...params.path, "allOf", 0],
-  });
-  const b = processSchema(def.right, ctx as any, {
-    ...params,
-    path: [...params.path, "allOf", 1],
-  });
+export const intersectionProcessor: Processor<schemas.$ZodIntersection> = /*@__PURE__*/ builtin(
+  (schema, ctx, json, params) => {
+    const def = schema._zod.def as schemas.$ZodIntersectionDef;
+    const a = processChild(def.left, ctx as any, params, "allOf", 0);
+    const b = processChild(def.right, ctx as any, params, "allOf", 1);
 
-  const isSimpleIntersection = (val: any) =>
-    Object.prototype.hasOwnProperty.call(val, "allOf") && Array.isArray(val.allOf) && Object.keys(val).length === 1;
-  const allOf = [
-    ...(isSimpleIntersection(a) ? (a.allOf as any[]) : [a]),
-    ...(isSimpleIntersection(b) ? (b.allOf as any[]) : [b]),
-  ];
-  json.allOf = allOf;
-  // Recorded innermost first, so a nested intersection has already folded by the time this one is considered. The array is the handle rather than the schema, because a wrapper that inherits this schema shares the same array; `finalize` folds every object holding it. See `foldIntersection`.
-  if (!def.independentKeys) ctx.intersections.push(allOf);
-};
+    const isSimpleIntersection = (val: any) =>
+      Object.prototype.hasOwnProperty.call(val, "allOf") && Array.isArray(val.allOf) && Object.keys(val).length === 1;
+    const allOf = [
+      ...(isSimpleIntersection(a) ? (a.allOf as any[]) : [a]),
+      ...(isSimpleIntersection(b) ? (b.allOf as any[]) : [b]),
+    ];
+    json.allOf = allOf;
+    // Recorded innermost first, so a nested intersection has already folded by the time this one is considered. The array is the handle rather than the schema, because a wrapper that inherits this schema shares the same array; `finalize` folds every object holding it. See `foldIntersection`.
+    if (!def.independentKeys) ctx.intersections.push(allOf);
+  }
+);
 
-export const tupleProcessor: Processor<schemas.$ZodTuple> = (schema, ctx, _json, params) => {
+export const tupleProcessor: Processor<schemas.$ZodTuple> = /*@__PURE__*/ builtin((schema, ctx, _json, params) => {
   const json = _json as JSONSchema.ArraySchema;
   const def = schema._zod.def as schemas.$ZodTupleDef;
   json.type = "array";
@@ -577,31 +675,29 @@ export const tupleProcessor: Processor<schemas.$ZodTuple> = (schema, ctx, _json,
       ? "items"
       : "additionalItems";
 
-  const prefixItems = def.items.map((x, i) =>
-    processSchema(x, ctx as any, {
-      ...params,
-      path: [...params.path, prefixPath, i],
-    })
-  );
+  const items = def.items;
+  const prefixItems = new Array<JSONSchema.BaseSchema>(items.length);
+  for (let i = 0; i < items.length; i++) {
+    prefixItems[i] = processChild(items[i]!, ctx as any, params, prefixPath, i);
+  }
   const rest = def.rest
-    ? processSchema(def.rest, ctx as any, {
-        ...params,
-        path: [
-          ...params.path,
-          restPath,
-          ...(ctx.target === "openapi-3.0" && def.items.length ? [def.items.length] : []),
-        ],
-      })
+    ? processChild(
+        def.rest,
+        ctx as any,
+        params,
+        restPath,
+        ctx.target === "openapi-3.0" && items.length ? items.length : undefined
+      )
     : null;
 
-  let minItems = def.items.length;
+  let minItems = items.length;
   while (minItems > 0) {
-    const item = def.items[minItems - 1] as schemas.$ZodType;
+    const item = items[minItems - 1] as schemas.$ZodType;
     const optional = ctx.io === "input" ? inputOptin(item) !== undefined : item._zod.optout === "optional";
     if (!optional) break;
     minItems--;
   }
-  const maxItems = def.items.length;
+  const maxItems = items.length;
   const isClosed = !def.rest;
 
   if (ctx.target === "draft-2020-12") {
@@ -617,6 +713,7 @@ export const tupleProcessor: Processor<schemas.$ZodTuple> = (schema, ctx, _json,
     if (prefixItems.length) {
       json.items = { anyOf: prefixItems };
       if (rest) json.items.anyOf!.push(rest);
+      (ctx as ProcessorCtx)._hasAnyOf = true;
     } else {
       json.items = rest ?? {};
     }
@@ -639,9 +736,15 @@ export const tupleProcessor: Processor<schemas.$ZodTuple> = (schema, ctx, _json,
 
   // explicit user-defined length checks take precedence
   const { minimum, maximum } = aggregateChecks(schema, ctx.io);
-  if (typeof minimum === "number") json.minItems = minimum;
-  if (typeof maximum === "number") json.maxItems = maximum;
-};
+  if (typeof minimum === "number") {
+    json.minItems = minimum;
+    checkJsonNum(ctx, minimum);
+  }
+  if (typeof maximum === "number") {
+    json.maxItems = maximum;
+    checkJsonNum(ctx, maximum);
+  }
+});
 
 /** JSON object keys are always strings, so a numeric record key schema is re-expressed over the
  * numeric-string form the record parser matches. Deferred to `finalize`, after the flatten: a key
@@ -722,7 +825,7 @@ function rewriteKeyNames(ctx: ToJSONSchemaContext): void {
   }
 }
 
-export const recordProcessor: Processor<schemas.$ZodRecord> = (schema, ctx, _json, params) => {
+export const recordProcessor: Processor<schemas.$ZodRecord> = /*@__PURE__*/ builtin((schema, ctx, _json, params) => {
   const json = _json as JSONSchema.ObjectSchema;
   const def = schema._zod.def as schemas.$ZodRecordDef;
   json.type = "object";
@@ -733,11 +836,9 @@ export const recordProcessor: Processor<schemas.$ZodRecord> = (schema, ctx, _jso
 
   if (def.mode === "loose" && patterns && patterns.size > 0) {
     // Use patternProperties for looseRecord with regex patterns
-    const valueSchema = processSchema(def.valueType, ctx as any, {
-      ...params,
-      path: [...params.path, "patternProperties", "*"],
-    });
+    const valueSchema = processChild(def.valueType, ctx as any, params, "patternProperties", "*");
     json.patternProperties = {};
+    if (patterns.size > 1) (ctx as ProcessorCtx)._needsClone = true;
     for (const pattern of patterns) {
       assignProp(json.patternProperties, exactPattern(pattern).source, valueSchema);
     }
@@ -747,22 +848,30 @@ export const recordProcessor: Processor<schemas.$ZodRecord> = (schema, ctx, _jso
   } else {
     // Default behavior: use propertyNames + additionalProperties
     if (ctx.target === "draft-07" || ctx.target === "draft-2020-12") {
-      json.propertyNames = processSchema(def.keyType, ctx as any, {
-        ...params,
-        path: [...params.path, "propertyNames"],
-      });
-      let pending = pendingRecords.get(ctx);
-      if (!pending) {
-        pending = [];
-        pendingRecords.set(ctx, pending);
-        ctx.deferred.push(() => rewriteKeyNames(ctx));
+      const keyJson = processChild(def.keyType, ctx as any, params, "propertyNames");
+      json.propertyNames = keyJson;
+      const keySeen = ctx.seen.get(def.keyType);
+      // plain string keys without refs, unions, or discrete values never need numeric key stringification
+      if (
+        !Object.prototype.hasOwnProperty.call(keyJson, "type") ||
+        keyJson.type !== "string" ||
+        keySeen?.ref ||
+        keyJson.$ref ||
+        keyJson.anyOf ||
+        keyJson.oneOf ||
+        keyJson.enum ||
+        keyJson.const !== undefined
+      ) {
+        let pending = pendingRecords.get(ctx);
+        if (!pending) {
+          pending = [];
+          pendingRecords.set(ctx, pending);
+          ctx.deferred.push(() => rewriteKeyNames(ctx));
+        }
+        pending.push(schema);
       }
-      pending.push(schema);
     }
-    json.additionalProperties = processSchema(def.valueType, ctx as any, {
-      ...params,
-      path: [...params.path, "additionalProperties"],
-    });
+    json.additionalProperties = processChild(def.valueType, ctx as any, params, "additionalProperties");
   }
 
   // Add required for keys with discrete values (enum, literal, etc.)
@@ -778,9 +887,9 @@ export const recordProcessor: Processor<schemas.$ZodRecord> = (schema, ctx, _jso
       json.required = validKeyValues.map(String);
     }
   }
-};
+});
 
-export const nullableProcessor: Processor<schemas.$ZodNullable> = (schema, ctx, json, params) => {
+export const nullableProcessor: Processor<schemas.$ZodNullable> = /*@__PURE__*/ builtin((schema, ctx, json, params) => {
   const def = schema._zod.def as schemas.$ZodNullableDef;
   const inner = processSchema(def.innerType, ctx as any, params);
   const seen = ctx.seen.get(schema)!;
@@ -790,19 +899,22 @@ export const nullableProcessor: Processor<schemas.$ZodNullable> = (schema, ctx, 
     json.nullable = true;
   } else {
     json.anyOf = [inner, { type: "null" }];
+    (ctx as ProcessorCtx)._hasAnyOf = true;
   }
-};
+});
 
 // `nullable` widens only `type`, so an `enum` has to list null itself
 const openapiNullable = (inner: JSONSchema.BaseSchema): JSONSchema.BaseSchema =>
   inner.enum && !inner.enum.includes(null) ? { ...inner, enum: [...inner.enum, null] } : inner;
 
-export const nonoptionalProcessor: Processor<schemas.$ZodNonOptional> = (schema, ctx, _json, params) => {
-  const def = schema._zod.def as schemas.$ZodNonOptionalDef;
-  processSchema(def.innerType, ctx as any, params);
-  const seen = ctx.seen.get(schema)!;
-  seen.ref = def.innerType;
-};
+export const nonoptionalProcessor: Processor<schemas.$ZodNonOptional> = /*@__PURE__*/ builtin(
+  (schema, ctx, _json, params) => {
+    const def = schema._zod.def as schemas.$ZodNonOptionalDef;
+    processSchema(def.innerType, ctx as any, params);
+    const seen = ctx.seen.get(schema)!;
+    seen.ref = def.innerType;
+  }
+);
 
 /** Round-trips a default value through JSON so the emitted schema is guaranteed to be valid JSON.
  * A BigInt has no reliable encoding, so it goes through `unrepresentable` like any other
@@ -815,6 +927,8 @@ function serializeDefaultValue(
   json: JSONSchema.BaseSchema,
   params: ProcessParams
 ): any {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return value;
+  if (typeof value === "number") return Number.isFinite(value) ? value || 0 : null;
   let unrepresentable = false;
   const serialized = JSON.stringify(value, (_, val) => {
     if (typeof val !== "bigint") return val;
@@ -826,16 +940,16 @@ function serializeDefaultValue(
   return UNREPRESENTABLE_DEFAULT;
 }
 
-export const defaultProcessor: Processor<schemas.$ZodDefault> = (schema, ctx, json, params) => {
+export const defaultProcessor: Processor<schemas.$ZodDefault> = /*@__PURE__*/ builtin((schema, ctx, json, params) => {
   const def = schema._zod.def as schemas.$ZodDefaultDef;
   processSchema(def.innerType, ctx as any, params);
   const seen = ctx.seen.get(schema)!;
   seen.ref = def.innerType;
   const value = serializeDefaultValue(def.defaultValue, schema, ctx as ToJSONSchemaContext, json, params);
   if (value !== UNREPRESENTABLE_DEFAULT) json.default = value;
-};
+});
 
-export const prefaultProcessor: Processor<schemas.$ZodPrefault> = (schema, ctx, json, params) => {
+export const prefaultProcessor: Processor<schemas.$ZodPrefault> = /*@__PURE__*/ builtin((schema, ctx, json, params) => {
   const def = schema._zod.def as schemas.$ZodPrefaultDef;
   processSchema(def.innerType, ctx as any, params);
   const seen = ctx.seen.get(schema)!;
@@ -843,13 +957,14 @@ export const prefaultProcessor: Processor<schemas.$ZodPrefault> = (schema, ctx, 
   if (ctx.io !== "input") return;
   const value = serializeDefaultValue(def.defaultValue, schema, ctx as ToJSONSchemaContext, json, params);
   if (value !== UNREPRESENTABLE_DEFAULT) json._prefault = value;
-};
+});
 
-export const catchProcessor: Processor<schemas.$ZodCatch> = (schema, ctx, json, params) => {
+export const catchProcessor: Processor<schemas.$ZodCatch> = /*@__PURE__*/ builtin((schema, ctx, json, params) => {
   const def = schema._zod.def as schemas.$ZodCatchDef;
   processSchema(def.innerType, ctx as any, params);
   const seen = ctx.seen.get(schema)!;
   seen.ref = def.innerType;
+  (ctx as ProcessorCtx)._needsClone = true;
   let catchValue: any;
   try {
     catchValue = def.catchValue(undefined as any);
@@ -858,45 +973,47 @@ export const catchProcessor: Processor<schemas.$ZodCatch> = (schema, ctx, json, 
     return;
   }
   json.default = catchValue;
-};
+});
 
-export const pipeProcessor: Processor<schemas.$ZodPipe> = (schema, ctx, _json, params) => {
+export const pipeProcessor: Processor<schemas.$ZodPipe> = /*@__PURE__*/ builtin((schema, ctx, _json, params) => {
   const def = schema._zod.def as schemas.$ZodPipeDef;
   const inIsTransform = def.in._zod.traits.has("$ZodTransform");
   const innerType = ctx.io === "input" ? (inIsTransform ? def.out : def.in) : def.out;
   processSchema(innerType, ctx as any, params);
   const seen = ctx.seen.get(schema)!;
   seen.ref = innerType;
-};
+});
 
-export const readonlyProcessor: Processor<schemas.$ZodReadonly> = (schema, ctx, json, params) => {
+export const readonlyProcessor: Processor<schemas.$ZodReadonly> = /*@__PURE__*/ builtin((schema, ctx, json, params) => {
   const def = schema._zod.def as schemas.$ZodReadonlyDef;
   processSchema(def.innerType, ctx as any, params);
   const seen = ctx.seen.get(schema)!;
   seen.ref = def.innerType;
   json.readOnly = true;
-};
+});
 
-export const promiseProcessor: Processor<schemas.$ZodPromise> = (schema, ctx, _json, params) => {
+export const promiseProcessor: Processor<schemas.$ZodPromise> = /*@__PURE__*/ builtin((schema, ctx, _json, params) => {
   const def = schema._zod.def as schemas.$ZodPromiseDef;
   processSchema(def.innerType, ctx as any, params);
   const seen = ctx.seen.get(schema)!;
   seen.ref = def.innerType;
-};
+});
 
-export const optionalProcessor: Processor<schemas.$ZodOptional> = (schema, ctx, _json, params) => {
-  const def = schema._zod.def as schemas.$ZodOptionalDef;
-  processSchema(def.innerType, ctx as any, params);
-  const seen = ctx.seen.get(schema)!;
-  seen.ref = def.innerType;
-};
+export const optionalProcessor: Processor<schemas.$ZodOptional> = /*@__PURE__*/ builtin(
+  (schema, ctx, _json, params) => {
+    const def = schema._zod.def as schemas.$ZodOptionalDef;
+    processSchema(def.innerType, ctx as any, params);
+    const seen = ctx.seen.get(schema)!;
+    seen.ref = def.innerType;
+  }
+);
 
-export const lazyProcessor: Processor<schemas.$ZodLazy> = (schema, ctx, _json, params) => {
+export const lazyProcessor: Processor<schemas.$ZodLazy> = /*@__PURE__*/ builtin((schema, ctx, _json, params) => {
   const innerType = (schema as schemas.$ZodLazy)._zod.innerType;
   processSchema(innerType, ctx as any, params);
   const seen = ctx.seen.get(schema)!;
   seen.ref = innerType;
-};
+});
 
 // ==================== ALL PROCESSORS ====================
 

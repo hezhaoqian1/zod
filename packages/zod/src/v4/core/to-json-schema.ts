@@ -21,6 +21,8 @@ function assignProps<T extends object>(target: T, source: object): T {
 
 const NOOP_OVERRIDE = () => {};
 const CLONE_FALLBACK = {};
+/** @internal */
+export const BUILTIN_PROC: unique symbol = /*@__PURE__*/ Symbol();
 
 // direct JSON-equivalent clone for plain objects/arrays; bails to native JSON round-trip for toJSON/exotics/bigint
 function _cloneJSON(val: unknown, visiting?: Set<object>): unknown {
@@ -286,10 +288,17 @@ export function handleUnrepresentable(
   params: ProcessParams,
   message: string
 ): boolean {
-  const result =
-    typeof ctx.unrepresentable === "function"
-      ? ctx.unrepresentable({ zodSchema: schema, path: params.path, message })
-      : ctx.unrepresentable;
+  let result: JSONSchema.BaseSchema | "throw" | "any" | undefined;
+  if (typeof ctx.unrepresentable === "function") {
+    (ctx as InternalContext)._needsClone = true;
+    result = ctx.unrepresentable({
+      zodSchema: schema,
+      path: (params as MutProcessParams)._mut ? params.path.slice() : params.path,
+      message,
+    });
+  } else {
+    result = ctx.unrepresentable;
+  }
   if (result === "any") return false;
   if (result === undefined || result === "throw") throw new Error(message);
   if (result && typeof result === "object") assignProps(json, result);
@@ -317,7 +326,38 @@ type InternalContext = ToJSONSchemaContext & {
   _hasMetaId?: boolean | undefined;
   _hasCycle?: boolean | undefined;
   _hasDefs?: boolean | undefined;
+  _hasAnyOf?: boolean | undefined;
+  _needsClone?: boolean | undefined;
+  _refNodes?: schemas.$ZodType[] | undefined;
 };
+
+type MutProcessParams = ProcessParams & { _mut?: boolean | undefined };
+
+// push/pop onto the shared traversal path when processSchema owns _params so nested fields allocate neither path copies nor wrapper objects
+/** @internal */
+export function processChild(
+  schema: schemas.$ZodType,
+  ctx: ToJSONSchemaContext,
+  params: ProcessParams,
+  seg1: string | number,
+  seg2?: string | number
+): JSONSchema.BaseSchema {
+  if ((params as MutProcessParams)._mut) {
+    const path = params.path;
+    const prevLen = path.length;
+    path.push(seg1);
+    if (seg2 !== undefined) path.push(seg2);
+    try {
+      return processSchema(schema, ctx, params);
+    } finally {
+      path.length = prevLen;
+    }
+  }
+  return processSchema(schema, ctx, {
+    schemaPath: params.schemaPath,
+    path: seg2 !== undefined ? [...params.path, seg1, seg2] : [...params.path, seg1],
+  });
+}
 
 // skip ancestor chain walks in one-shot inline mode when no ancestor can contribute metadata, $ref, or custom emission
 function needsParentWalk(parent: schemas.$ZodType, child: schemas.$ZodType, ctx: InternalContext): boolean {
@@ -330,11 +370,17 @@ function needsParentWalk(parent: schemas.$ZodType, child: schemas.$ZodType, ctx:
   ) {
     return canInheritParent(child, parent, ctx);
   }
+  const checkOw = ctx.io === "output";
+  let prevOw = checkOw ? countOverwrites(child) : 0;
   let p: schemas.$ZodType | undefined = parent;
   let prev: schemas.$ZodType = child;
   let hops = 0;
   while (p) {
-    if (!canInheritParent(prev, p, ctx)) return false;
+    if (checkOw) {
+      const nextOw = countOverwrites(p);
+      if (prevOw !== nextOw) return false;
+      prevOw = nextOw;
+    }
     if (
       ++hops > 64 ||
       ctx.seen.has(p) ||
@@ -356,8 +402,9 @@ function needsParentWalk(parent: schemas.$ZodType, child: schemas.$ZodType, ctx:
 export function processSchema<T extends schemas.$ZodType>(
   schema: T,
   ctx: ToJSONSchemaContext,
-  _params: ProcessParams = { path: [], schemaPath: [] }
+  _params?: ProcessParams
 ): JSONSchema.BaseSchema {
+  const params: MutProcessParams = _params ?? { path: [], schemaPath: [], _mut: true };
   const zod = schema._zod;
   const def = zod.def as schemas.$ZodTypes["_zod"]["def"];
   const ictx = ctx as InternalContext;
@@ -367,11 +414,12 @@ export function processSchema<T extends schemas.$ZodType>(
 
   if (seen) {
     seen.count++;
+    ictx._needsClone = true;
 
     // check if cycle
-    const isCycle = _params.schemaPath.includes(schema);
+    const isCycle = params.schemaPath.includes(schema);
     if (isCycle) {
-      seen.cycle = _params.path;
+      seen.cycle = params._mut ? params.path.slice() : params.path;
       ictx._hasCycle = true;
     }
 
@@ -379,26 +427,36 @@ export function processSchema<T extends schemas.$ZodType>(
   }
 
   // initialize
-  const result: Seen = { schema: {}, count: 1, cycle: undefined, path: _params.path };
+  const result: Seen = {
+    schema: {},
+    count: 1,
+    cycle: undefined,
+    path:
+      !ictx._oneShot || ctx.override !== NOOP_OVERRIDE ? (params._mut ? params.path.slice() : params.path) : undefined,
+  };
   ctx.seen.set(schema, result);
   ctx.sharedDefsExtractedFor = undefined;
   ctx.sharedEmitDoneFor = undefined;
 
   let ownProc: ((ctx: ToJSONSchemaContext, json: JSONSchema.BaseSchema, params: ProcessParams) => void) | undefined;
+  let customProc = false;
   // custom method overrides default behavior
   const overrideSchema = zod.toJSONSchema?.();
   if (overrideSchema) {
     result.schema = overrideSchema as any;
     result.isOverride = true;
+    ictx._needsClone = true;
   } else {
-    const schemaPath = _params.schemaPath;
+    const schemaPath = params.schemaPath;
     schemaPath.push(schema);
     try {
       ownProc =
         zod.processJSONSchema !== undefined && hasOwn(zod, "processJSONSchema") ? zod.processJSONSchema : undefined;
       let protoProc: Processor | undefined;
       if (!ownProc && zod._processJSONSchema !== undefined) {
-        if (hasOwn(zod, "_processJSONSchema")) {
+        if (!("_processJSONSchema" in Object.prototype)) {
+          protoProc = zod._processJSONSchema;
+        } else if (hasOwn(zod, "_processJSONSchema")) {
           protoProc = zod._processJSONSchema;
         } else {
           const zodProto = Object.getPrototypeOf(zod);
@@ -408,15 +466,21 @@ export function processSchema<T extends schemas.$ZodType>(
         }
       }
       if (ownProc) {
-        ownProc(ctx, result.schema, _params);
-      } else if (protoProc) {
-        protoProc(schema, ctx, result.schema, _params);
+        customProc = true;
+        ictx._needsClone = true;
+        ownProc(ctx, result.schema, params._mut ? { schemaPath, path: params.path.slice() } : params);
       } else {
-        const processor = ctx.processors[def.type];
-        if (!processor) {
+        const proc = protoProc ?? ctx.processors[def.type];
+        if (!proc) {
           throw new Error(`[toJSONSchema]: Non-representable type encountered: ${def.type}`);
         }
-        processor(schema, ctx, result.schema, _params);
+        if ((proc as { [BUILTIN_PROC]?: 1 })[BUILTIN_PROC] === 1) {
+          proc(schema, ctx, result.schema, params);
+        } else {
+          customProc = true;
+          ictx._needsClone = true;
+          proc(schema, ctx, result.schema, params._mut ? { schemaPath, path: params.path.slice() } : params);
+        }
       }
 
       const parent = zod.parent as T;
@@ -424,8 +488,12 @@ export function processSchema<T extends schemas.$ZodType>(
       if (parent && (ownProc ? canInheritParent(schema, parent, ctx) : needsParentWalk(parent, schema, ictx))) {
         // Also set ref if processor didn't (for inheritance)
         if (!result.ref) result.ref = parent;
-        processSchema(parent, ctx, _params);
+        processSchema(parent, ctx, params);
         ctx.seen.get(parent)!.isParent = true;
+      }
+      if (result.ref) {
+        if (!ictx._refNodes) ictx._refNodes = [];
+        ictx._refNodes.push(schema);
       }
     } finally {
       schemaPath.pop();
@@ -435,6 +503,7 @@ export function processSchema<T extends schemas.$ZodType>(
   // metadata
   const meta = ctx.metadataRegistry.get(schema);
   if (meta) {
+    ictx._needsClone = true;
     if (meta.id !== undefined) ictx._hasMetaId = true;
     assignProps(result.schema, meta);
   }
@@ -455,8 +524,8 @@ export function processSchema<T extends schemas.$ZodType>(
     delete result.schema._prefault;
   }
 
-  // pulling fresh from ctx.seen in case it was overwritten
-  return ctx.seen.get(schema)!.schema;
+  // pulling fresh from ctx.seen only when custom code could have overwritten the entry
+  return customProc ? ctx.seen.get(schema)!.schema : result.schema;
 }
 
 /** @deprecated Renamed to `processSchema`. An export alias declares no binding, so it is safe to keep. */
@@ -538,9 +607,8 @@ export function extractDefs<T extends schemas.$ZodType>(
     targetSchema.$ref = ref;
   };
 
-  // one-shot inline conversion with no ids, cycles, or external registry only extracts the root
+  // one-shot inline conversion with no ids, cycles, or external registry keeps root.schema in place without extracting
   if (ictx._oneShot && !ctx.external && !ictx._hasMetaId && !ictx._hasCycle && ctx.reused !== "ref") {
-    extractToDef(schema, root);
     return;
   }
 
@@ -1186,14 +1254,31 @@ export function finalize<T extends schemas.$ZodType>(
   };
 
   const ictx = ctx as InternalContext;
+  const cleanOneShot = !!(
+    ictx._oneShot &&
+    !ctx.external &&
+    !hasOverride &&
+    !ictx._needsClone &&
+    !ictx._hasDefs &&
+    !ictx._hasCycle &&
+    !ictx._hasMetaId &&
+    ctx.reused !== "ref"
+  );
   // Flattening walks the whole map and clears each `ref` as it goes, so a second call over the same map is a no-op scan. Skip it outright once it has run for a registry conversion.
   if (!ctx.external || ctx.sharedEmitDoneFor !== ctx.external) {
-    const seenKeys = Array.from(ctx.seen.keys());
-    for (let i = seenKeys.length - 1; i >= 0; i--) {
-      flattenRef(seenKeys[i]!);
+    if (cleanOneShot) {
+      const refNodes = ictx._refNodes;
+      if (refNodes) {
+        for (let i = 0; i < refNodes.length; i++) flattenRef(refNodes[i]!);
+      }
+    } else {
+      const seenKeys = Array.from(ctx.seen.keys());
+      for (let i = seenKeys.length - 1; i >= 0; i--) {
+        flattenRef(seenKeys[i]!);
+      }
     }
 
-    flattenAllAnyOf(ctx, true);
+    if (!cleanOneShot || ictx._hasAnyOf) flattenAllAnyOf(ctx, true);
 
     for (const rewrite of ctx.deferred) rewrite();
 
@@ -1285,8 +1370,10 @@ export function finalize<T extends schemas.$ZodType>(
   }
 
   try {
-    // clone result cleanly without cycles so each finalize() call is independent even when the seen map is shared
-    const finalized = cloneJSON(result) as ZodStandardJSONSchemaPayload<T>;
+    // skip redundant deep clone in clean one-shot inline conversions where every node is fresh, unshared, and pure JSON
+    const finalized = (
+      cleanOneShot && !ctx.intersections.length ? result : cloneJSON(result)
+    ) as ZodStandardJSONSchemaPayload<T>;
     defProp(finalized, "~standard", {
       value: {
         ...schema["~standard"],

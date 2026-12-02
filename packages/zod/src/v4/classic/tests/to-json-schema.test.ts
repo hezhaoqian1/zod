@@ -5964,3 +5964,124 @@ test("one-shot toJSONSchema parent skip, two-phase anyOf compaction, and lazy cl
   expect(customOut.description).toBe("custom");
   expect(customOut.allOf).toEqual([{ pattern: "^a" }, { pattern: "b$" }]);
 });
+
+test("one-shot mutable path, skip-clone safety, primitive defaults, and fused check aggregation", () => {
+  // reused subschema and multi-pattern looseRecord stay unaliased after clean one-shot optimization
+  const shared = z.object({ a: z.string() });
+  const dupOut = z.toJSONSchema(z.object({ x: shared, y: shared })) as any;
+  dupOut.properties.x.type = "mutated";
+  expect(dupOut.properties.y.type).toBe("object");
+
+  const multiLoose = z.toJSONSchema(
+    z.looseRecord(z.string().regex(/^a/).regex(/b$/), z.object({ n: z.number() }))
+  ) as any;
+  multiLoose.patternProperties["^a"].type = "mutated";
+  expect(multiLoose.patternProperties.b$.type).toBe("object");
+
+  // catch values stay isolated from returned JSON Schema
+  const catchObj = { k: 1 };
+  const catchOut = z.toJSONSchema(z.object({ k: z.number() }).catch(catchObj)) as any;
+  catchOut.default.k = 99;
+  expect(catchObj.k).toBe(1);
+
+  // -0 and non-finite numbers normalize identically across bounds, literals, enums, and primitive defaults
+  const numOut = z.toJSONSchema(
+    z.object({
+      minNegZero: z.number().min(-0),
+      maxInf: z.number().max(Number.POSITIVE_INFINITY),
+      litNegZero: z.literal(-0),
+      enumNegZero: z.enum({ z: -0, one: 1 } as any),
+      defNegZero: z.number().default(-0),
+      defNaN: z.number().default(Number.NaN),
+      defBool: z.boolean().default(false),
+      defNull: z.null().default(null),
+      defStr: z.string().default("hi"),
+    })
+  ) as any;
+  expect(Object.is(numOut.properties.minNegZero.minimum, 0)).toBe(true);
+  expect(numOut.properties.maxInf.maximum).toBeNull();
+  expect(Object.is(numOut.properties.litNegZero.const, 0)).toBe(true);
+  expect(Object.is(numOut.properties.enumNegZero.enum[0], 0)).toBe(true);
+  expect(Object.is(numOut.properties.defNegZero.default, 0)).toBe(true);
+  expect(numOut.properties.defNaN.default).toBeNull();
+  expect(numOut.properties.defBool.default).toBe(false);
+  expect(numOut.properties.defNull.default).toBeNull();
+  expect(numOut.properties.defStr.default).toBe("hi");
+
+  // override, unrepresentable, cycles: "throw", and custom processJSONSchema receive distinct unmutated path snapshots
+  const overridePaths: (string | number)[][] = [];
+  z.toJSONSchema(
+    z.object({
+      a: z.array(z.string()),
+      b: z.tuple([z.number(), z.boolean()]),
+      c: z.union([z.string(), z.number()]),
+    }),
+    { override: ({ path }) => overridePaths.push(path) }
+  );
+  expect(overridePaths).toContainEqual(["properties", "a", "items"]);
+  expect(overridePaths).toContainEqual(["properties", "b", "prefixItems", 1]);
+  expect(overridePaths).toContainEqual(["properties", "c", "anyOf", 0]);
+
+  const unrepPaths: (string | number)[][] = [];
+  z.toJSONSchema(z.object({ d: z.date(), arr: z.array(z.bigint()) }), {
+    unrepresentable: ({ path }) => {
+      unrepPaths.push(path);
+      return "any";
+    },
+  });
+  expect(unrepPaths).toEqual([
+    ["properties", "d"],
+    ["properties", "arr", "items"],
+  ]);
+
+  const Cyc: z.ZodTypeAny = z.object({ child: z.lazy(() => Cyc) });
+  expect(() => z.toJSONSchema(Cyc, { cycles: "throw" })).toThrow("Cycle detected: #/properties/child/<root>");
+
+  // caller-provided frozen path is never mutated by processChild
+  const frozenParams = {
+    path: Object.freeze([]) as unknown as (string | number)[],
+    schemaPath: [] as z.core.$ZodType[],
+  };
+  const manualCtx = z.core.initializeContext({ processors: {} });
+  z.core.processSchema(z.object({ x: z.array(z.string()) }), manualCtx, frozenParams);
+  expect(frozenParams.path).toEqual([]);
+
+  // custom processJSONSchema path snapshot and non-builtin processor cloneJSON safety (even under Object.prototype pollution)
+  let savedCustomPath: (string | number)[] = [];
+  const customLeaf = z.string();
+  customLeaf._zod.processJSONSchema = (_ctx, json, p) => {
+    savedCustomPath = p.path;
+    json.type = "string";
+    (json as any).negZero = -0;
+  };
+  let pollutedOut: any;
+  let protoProcOut: any;
+  (Object.prototype as any)._b = 1;
+  (Object.prototype as any).type = "string";
+  (Object.prototype as any)._processJSONSchema = () => {
+    throw new Error("polluted _processJSONSchema");
+  };
+  try {
+    pollutedOut = z.toJSONSchema(z.object({ leaf: customLeaf, rec: z.record(z.number(), z.string()) }));
+    protoProcOut = z.toJSONSchema(z.string());
+  } finally {
+    delete (Object.prototype as any)._b;
+    delete (Object.prototype as any).type;
+    delete (Object.prototype as any)._processJSONSchema;
+  }
+  expect(savedCustomPath).toEqual(["properties", "leaf"]);
+  expect(Object.is(pollutedOut.properties.leaf.negZero, 0)).toBe(true);
+  expect(pollutedOut.properties.rec.propertyNames.type).toBe("string");
+  expect(pollutedOut.properties.rec.propertyNames.pattern).toBeDefined();
+  expect(protoProcOut.type).toBe("string");
+
+  // format schema + overwrite keeps input/output isolation in fused aggregateChecks
+  const fmtOw = z
+    .email()
+    .overwrite((s) => s.trim())
+    .min(3);
+  expect(z.toJSONSchema(fmtOw, { io: "input" })).toMatchObject({ type: "string", format: "email" });
+  expect(z.toJSONSchema(fmtOw, { io: "input" })).not.toHaveProperty("minLength");
+  expect(z.toJSONSchema(fmtOw, { io: "output" })).toMatchObject({ type: "string", minLength: 3 });
+  expect(z.toJSONSchema(fmtOw, { io: "output" })).not.toHaveProperty("format");
+});
