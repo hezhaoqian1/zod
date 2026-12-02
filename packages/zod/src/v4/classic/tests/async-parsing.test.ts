@@ -565,15 +565,15 @@ test("containers silence discarded pending rejections when a sibling throws sync
       .parse("ok");
     expect(checkArities).toEqual([1]);
 
-    // Standard Schema validate silences a rejected Promise returned despite ctx.async === false
+    // Standard Schema validate runs once and rejects directly when an async run rejects
     const customAsync = z.string();
     let calls = 0;
     customAsync._zod.run = () => {
       calls++;
-      if (calls === 1) return Promise.reject(new Error("ignored-sync"));
-      return Promise.resolve({ value: "ok", issues: [] });
+      return Promise.reject(new Error("ignored-sync"));
     };
-    expect(await customAsync["~standard"].validate("ok")).toEqual({ value: "ok" });
+    await expect(customAsync["~standard"].validate("ok")).rejects.toThrow("ignored-sync");
+    expect(calls).toBe(1);
 
     await new Promise((r) => setTimeout(r, 0));
     expect(unhandled).toEqual([]);
