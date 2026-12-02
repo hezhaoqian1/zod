@@ -189,14 +189,22 @@ export type $Encode = <T extends schemas.$ZodType>(
   _params?: $ParseParams
 ) => core.input<T>;
 
-export const _encode: (_Err: $ZodErrorClass) => $Encode = (_Err) => {
-  const parse = _parse(_Err);
-  const fn: $Encode = (schema, value, _ctx, _params) => {
-    const ctx = _ctx ? { ..._ctx, direction: "backward" as const } : { direction: "backward" as const };
-    return parse(schema, value, ctx as any, finalizeParams(fn, _params)) as any;
+export const _encode: (_Err: $ZodErrorClass) => $Encode = (_Err) =>
+  function fn(schema, value, _ctx, _params) {
+    const ctx: schemas.ParseContextInternal = _ctx
+      ? { ..._ctx, async: false, direction: "backward" }
+      : { async: false, direction: "backward" };
+    const result = schema._zod.run({ value, issues: [] }, ctx);
+    if (result instanceof Promise) {
+      core.throwAsync(result);
+    }
+    if (result.issues.length) {
+      const e = new (_params?.Err ?? _Err)(util.finalizeIssues(result.issues, ctx));
+      util.captureStackTrace(e, _params?.callee ?? fn);
+      throw e;
+    }
+    return result.value as any;
   };
-  return fn;
-};
 
 export const encode: $Encode = /* @__PURE__*/ _encode(errors.$ZodRealError);
 
@@ -207,13 +215,7 @@ export type $Decode = <T extends schemas.$ZodType>(
   _params?: $ParseParams
 ) => core.output<T>;
 
-export const _decode: (_Err: $ZodErrorClass) => $Decode = (_Err) => {
-  const parse = _parse(_Err);
-  const fn: $Decode = (schema, value, _ctx, _params) => {
-    return parse(schema, value, _ctx, finalizeParams(fn, _params));
-  };
-  return fn;
-};
+export const _decode: (_Err: $ZodErrorClass) => $Decode = (_Err) => _parse(_Err);
 
 export const decode: $Decode = /* @__PURE__*/ _decode(errors.$ZodRealError);
 
@@ -258,12 +260,15 @@ export type $SafeEncode = <T extends schemas.$ZodType>(
   _ctx?: schemas.ParseContext<errors.$ZodIssue>
 ) => util.SafeParseResult<core.input<T>>;
 
-export const _safeEncode: (_Err: $ZodErrorClass) => $SafeEncode = (_Err) => {
-  const safeParse = _safeParse(_Err);
-  return (schema, value, _ctx) => {
-    const ctx = _ctx ? { ..._ctx, direction: "backward" as const } : { direction: "backward" as const };
-    return safeParse(schema, value, ctx as any) as any;
-  };
+export const _safeEncode: (_Err: $ZodErrorClass) => $SafeEncode = (_Err) => (schema, value, _ctx) => {
+  const ctx: schemas.ParseContextInternal = _ctx
+    ? { ..._ctx, async: false, direction: "backward" }
+    : { async: false, direction: "backward" };
+  const result = schema._zod.run({ value, issues: [] }, ctx);
+  if (result instanceof Promise) {
+    core.throwAsync(result);
+  }
+  return result.issues.length ? failure(_Err, result.issues, ctx) : ({ success: true, data: result.value } as any);
 };
 
 export const safeEncode: $SafeEncode = /* @__PURE__*/ _safeEncode(errors.$ZodRealError);

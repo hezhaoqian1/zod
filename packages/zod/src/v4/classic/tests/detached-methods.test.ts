@@ -368,3 +368,52 @@ test("detached methods on enum, date, map, set, file, and wrappers work without 
   const { removeCatch } = inner.catch("x");
   expect(removeCatch()).toBe(inner);
 });
+
+test("direct sync parse/validate/codec closures preserve detached calls, descriptors, spyOn getters, and stack traces", () => {
+  const numStr = z.codec(z.string(), z.number(), { decode: (s) => Number(s), encode: (n) => String(n) });
+  const { parse, safeParse, validate, encode, decode, safeEncode, safeDecode } = numStr;
+  expect(parse("7")).toBe(7);
+  expect(safeParse("7")).toEqual({ success: true, data: 7 });
+  expect(validate("7")).toBe(true);
+  expect(decode("7")).toBe(7);
+  expect(safeDecode("7")).toEqual({ success: true, data: 7 });
+  expect(encode(7)).toBe("7");
+  expect(safeEncode(7)).toEqual({ success: true, data: "7" });
+  expect(numStr.safeParse).toBe(safeParse);
+
+  // nullish receiver on prototype getters yields raw unbound methods without mutating instances
+  const fresh = z.string();
+  const proto = Object.getPrototypeOf(fresh);
+  for (const key of ["parse", "safeParse", "validate", "encode", "decode", "safeEncode", "safeDecode"] as const) {
+    const desc = Object.getOwnPropertyDescriptor(proto, key)!;
+    expect(desc.enumerable).toBe(false);
+    expect(desc.configurable).toBe(true);
+    const raw = desc.get!.call(null);
+    expect(typeof raw).toBe("function");
+    expect(Object.prototype.hasOwnProperty.call(fresh, key)).toBe(false);
+  }
+
+  // assign/delete override semantics stay identical to util.members
+  const custom = () => ({ success: true as const, data: "custom" });
+  fresh.safeParse = custom as any;
+  expect(fresh.safeParse("x")).toEqual({ success: true, data: "custom" });
+  delete (fresh as any).safeParse;
+  expect(fresh.safeParse("ok")).toEqual({ success: true, data: "ok" });
+
+  // thrown ZodError strips internal parse/encode/decode frames
+  const firstFrame = (err: any) => err.stack.split("\n").find((l: string) => l.trim().startsWith("at "));
+  const callParse = () => fresh.parse(123);
+  try {
+    callParse();
+    expect.unreachable();
+  } catch (err: any) {
+    expect(firstFrame(err)).toContain("callParse");
+  }
+  const callEncode = () => numStr.encode("bad" as any);
+  try {
+    callEncode();
+    expect.unreachable();
+  } catch (err: any) {
+    expect(firstFrame(err)).toContain("callEncode");
+  }
+});

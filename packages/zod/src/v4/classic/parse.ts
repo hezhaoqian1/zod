@@ -47,7 +47,7 @@ export const decode: <T extends core.$ZodType>(
   value: core.input<T>,
   _ctx?: core.ParseContext<core.$ZodIssue>,
   _params?: { callee?: core.util.AnyFunc; Err?: core.$ZodErrorClass }
-) => core.output<T> = /* @__PURE__ */ core._decode(ZodRealError);
+) => core.output<T> = parse as any;
 
 export const encodeAsync: <T extends core.$ZodType>(
   schema: T,
@@ -73,7 +73,7 @@ export const safeDecode: <T extends core.$ZodType>(
   schema: T,
   value: core.input<T>,
   _ctx?: core.ParseContext<core.$ZodIssue>
-) => ZodSafeParseResult<core.output<T>> = /* @__PURE__ */ core._safeDecode(ZodRealError) as any;
+) => ZodSafeParseResult<core.output<T>> = safeParse as any;
 
 export const safeEncodeAsync: <T extends core.$ZodType>(
   schema: T,
@@ -85,4 +85,4 @@ export const safeDecodeAsync: <T extends core.$ZodType>(
   schema: T,
   value: core.input<T>,
   _ctx?: core.ParseContext<core.$ZodIssue>
-) => Promise<ZodSafeParseResult<core.output<T>>> = /* @__PURE__ */ core._safeDecodeAsync(ZodRealError) as any;
+) => Promise<ZodSafeParseResult<core.output<T>>> = safeParseAsync as any;
