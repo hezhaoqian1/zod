@@ -3475,5 +3475,25 @@ test("compiled Date comparisons, array/tuple length checks, and non-global regex
   const subRegex = z.string().regex(subRe2);
   const cSubRegex = compile(subRegex, { strict: true });
   subRe2.lastIndex = 5;
-  expect(z.validate(cSubRegex, "abc")).toBe(true);
+  expect(z.validate(subRegex, "abc")).toBe(false);
+  subRe2.lastIndex = 5;
+  expect(z.validate(cSubRegex, "abc")).toBe(false);
+  let flipGlobal = false;
+  class FlipGlobalRe extends LastIndexRe {
+    override get global() {
+      return flipGlobal;
+    }
+  }
+  const flipRe = new FlipGlobalRe("^[a-z]+$");
+  const flipRegex = z.string().regex(flipRe);
+  const cFlipRegex = compile(flipRegex, { strict: true });
+  flipRe.lastIndex = 5;
+  expect(z.validate(flipRegex, "abc")).toBe(false);
+  flipRe.lastIndex = 5;
+  expect(z.validate(cFlipRegex, "abc")).toBe(false);
+  flipGlobal = true;
+  flipRe.lastIndex = 5;
+  expect(z.validate(flipRegex, "abc")).toBe(true);
+  flipRe.lastIndex = 5;
+  expect(z.validate(cFlipRegex, "abc")).toBe(true);
 });

@@ -1066,16 +1066,14 @@ const FORMAT_VALIDATORS: Record<string, (val: string) => boolean> = {
   iban: isValidIBAN,
 };
 
-// genuine non-global/non-sticky RegExps ignore lastIndex in RegExp.prototype.test
-function needsLastIndexReset(pat: unknown): boolean {
+// genuine RegExps have immutable global/sticky flags and ignore lastIndex in RegExp.prototype.test when both are false
+function isPlainRegExp(pat: unknown): pat is RegExp {
   return (
-    !(pat instanceof RegExp) ||
-    Object.getPrototypeOf(pat) !== RegExp.prototype ||
-    hasOwn.call(pat, "test") ||
-    hasOwn.call(pat, "global") ||
-    hasOwn.call(pat, "sticky") ||
-    pat.global ||
-    pat.sticky
+    pat instanceof RegExp &&
+    Object.getPrototypeOf(pat) === RegExp.prototype &&
+    !hasOwn.call(pat, "test") &&
+    !hasOwn.call(pat, "global") &&
+    !hasOwn.call(pat, "sticky")
   );
 }
 
@@ -1189,7 +1187,11 @@ function generateStringFormatCheck(
   const pat = PATTERN_IS_COMPLETE.has(fmt) ? def.pattern : undefined;
   if (pat) {
     const patternConst = addConstant(ctx, pat);
-    if (needsLastIndexReset(pat)) doc.write(`${patternConst}.lastIndex = 0;`);
+    if (!isPlainRegExp(pat)) {
+      doc.write(`if (${patternConst}.global || ${patternConst}.sticky) ${patternConst}.lastIndex = 0;`);
+    } else if (pat.global || pat.sticky) {
+      doc.write(`${patternConst}.lastIndex = 0;`);
+    }
     doc.write(`if (!${patternConst}.test(${accessor})) ${ctx.fail}`);
     return accessor;
   }
