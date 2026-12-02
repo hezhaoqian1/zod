@@ -19,10 +19,13 @@ function assignProps<T extends object>(target: T, source: object): T {
   return target;
 }
 
-const NOOP_OVERRIDE = () => {};
+/** @internal */
+export const NOOP_OVERRIDE = () => {};
 const CLONE_FALLBACK = {};
 /** @internal */
 export const BUILTIN_PROC: unique symbol = /*@__PURE__*/ Symbol();
+const MUT_PATH: unique symbol = /*@__PURE__*/ Symbol();
+const REF_NODES: unique symbol = /*@__PURE__*/ Symbol();
 
 // direct JSON-equivalent clone for plain objects/arrays; bails to native JSON round-trip for toJSON/exotics/bigint
 function _cloneJSON(val: unknown, visiting?: Set<object>): unknown {
@@ -293,7 +296,7 @@ export function handleUnrepresentable(
     (ctx as InternalContext)._needsClone = true;
     result = ctx.unrepresentable({
       zodSchema: schema,
-      path: (params as MutProcessParams)._mut ? params.path.slice() : params.path,
+      path: (params as MutProcessParams)[MUT_PATH] ? params.path.slice() : params.path,
       message,
     });
   } else {
@@ -328,10 +331,10 @@ type InternalContext = ToJSONSchemaContext & {
   _hasDefs?: boolean | undefined;
   _hasAnyOf?: boolean | undefined;
   _needsClone?: boolean | undefined;
-  _refNodes?: schemas.$ZodType[] | undefined;
+  [REF_NODES]?: schemas.$ZodType[] | undefined;
 };
 
-type MutProcessParams = ProcessParams & { _mut?: boolean | undefined };
+type MutProcessParams = ProcessParams & { [MUT_PATH]?: boolean | undefined };
 
 // push/pop onto the shared traversal path when processSchema owns _params so nested fields allocate neither path copies nor wrapper objects
 /** @internal */
@@ -342,7 +345,7 @@ export function processChild(
   seg1: string | number,
   seg2?: string | number
 ): JSONSchema.BaseSchema {
-  if ((params as MutProcessParams)._mut) {
+  if ((params as MutProcessParams)[MUT_PATH]) {
     const path = params.path;
     const prevLen = path.length;
     path.push(seg1);
@@ -404,7 +407,7 @@ export function processSchema<T extends schemas.$ZodType>(
   ctx: ToJSONSchemaContext,
   _params?: ProcessParams
 ): JSONSchema.BaseSchema {
-  const params: MutProcessParams = _params ?? { path: [], schemaPath: [], _mut: true };
+  const params: MutProcessParams = _params ?? { path: [], schemaPath: [], [MUT_PATH]: true };
   const zod = schema._zod;
   const def = zod.def as schemas.$ZodTypes["_zod"]["def"];
   const ictx = ctx as InternalContext;
@@ -419,7 +422,7 @@ export function processSchema<T extends schemas.$ZodType>(
     // check if cycle
     const isCycle = params.schemaPath.includes(schema);
     if (isCycle) {
-      seen.cycle = params._mut ? params.path.slice() : params.path;
+      seen.cycle = params[MUT_PATH] ? params.path.slice() : params.path;
       ictx._hasCycle = true;
     }
 
@@ -432,7 +435,11 @@ export function processSchema<T extends schemas.$ZodType>(
     count: 1,
     cycle: undefined,
     path:
-      !ictx._oneShot || ctx.override !== NOOP_OVERRIDE ? (params._mut ? params.path.slice() : params.path) : undefined,
+      !ictx._oneShot || ctx.override !== NOOP_OVERRIDE
+        ? params[MUT_PATH]
+          ? params.path.slice()
+          : params.path
+        : undefined,
   };
   ctx.seen.set(schema, result);
   ctx.sharedDefsExtractedFor = undefined;
@@ -468,7 +475,7 @@ export function processSchema<T extends schemas.$ZodType>(
       if (ownProc) {
         customProc = true;
         ictx._needsClone = true;
-        ownProc(ctx, result.schema, params._mut ? { schemaPath, path: params.path.slice() } : params);
+        ownProc(ctx, result.schema, params[MUT_PATH] ? { schemaPath, path: params.path.slice() } : params);
       } else {
         const proc = protoProc ?? ctx.processors[def.type];
         if (!proc) {
@@ -479,7 +486,7 @@ export function processSchema<T extends schemas.$ZodType>(
         } else {
           customProc = true;
           ictx._needsClone = true;
-          proc(schema, ctx, result.schema, params._mut ? { schemaPath, path: params.path.slice() } : params);
+          proc(schema, ctx, result.schema, params[MUT_PATH] ? { schemaPath, path: params.path.slice() } : params);
         }
       }
 
@@ -492,8 +499,8 @@ export function processSchema<T extends schemas.$ZodType>(
         ctx.seen.get(parent)!.isParent = true;
       }
       if (result.ref) {
-        if (!ictx._refNodes) ictx._refNodes = [];
-        ictx._refNodes.push(schema);
+        if (!ictx[REF_NODES]) ictx[REF_NODES] = [];
+        ictx[REF_NODES].push(schema);
       }
     } finally {
       schemaPath.pop();
@@ -608,7 +615,14 @@ export function extractDefs<T extends schemas.$ZodType>(
   };
 
   // one-shot inline conversion with no ids, cycles, or external registry keeps root.schema in place without extracting
-  if (ictx._oneShot && !ctx.external && !ictx._hasMetaId && !ictx._hasCycle && ctx.reused !== "ref") {
+  if (
+    ictx._oneShot &&
+    !ctx.external &&
+    !ictx._hasMetaId &&
+    !ictx._hasCycle &&
+    ctx.reused !== "ref" &&
+    !own(root.schema, "id")
+  ) {
     return;
   }
 
@@ -1267,7 +1281,7 @@ export function finalize<T extends schemas.$ZodType>(
   // Flattening walks the whole map and clears each `ref` as it goes, so a second call over the same map is a no-op scan. Skip it outright once it has run for a registry conversion.
   if (!ctx.external || ctx.sharedEmitDoneFor !== ctx.external) {
     if (cleanOneShot) {
-      const refNodes = ictx._refNodes;
+      const refNodes = ictx[REF_NODES];
       if (refNodes) {
         for (let i = 0; i < refNodes.length; i++) flattenRef(refNodes[i]!);
       }

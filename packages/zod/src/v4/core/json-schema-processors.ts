@@ -6,6 +6,7 @@ import { base64Charset, base64urlCharset } from "./schemas.js";
 import type * as schemas from "./schemas.js";
 import {
   BUILTIN_PROC,
+  NOOP_OVERRIDE,
   type ProcessParams,
   type Processor,
   type RegistryToJSONSchemaParams,
@@ -222,13 +223,16 @@ export function aggregateChecks<N extends Bound = Bound>(
   return agg as CheckAggregate<N>;
 }
 
-const formatMap: Partial<Record<checks.$ZodStringFormats, string | undefined>> = {
-  guid: "uuid",
-  url: "uri",
-  datetime: "date-time",
-  json_string: "json-string",
-  regex: "", // do not set
-};
+const formatMap: Partial<Record<checks.$ZodStringFormats, string | undefined>> = /*@__PURE__*/ Object.assign(
+  /*@__PURE__*/ Object.create(null),
+  {
+    guid: "uuid",
+    url: "uri",
+    datetime: "date-time",
+    json_string: "json-string",
+    regex: "", // do not set
+  }
+);
 
 // ==================== SIMPLE TYPE PROCESSORS ====================
 
@@ -414,6 +418,7 @@ export const enumProcessor: Processor<schemas.$ZodEnum> = /*@__PURE__*/ builtin(
     } else {
       allNum = false;
       allStr = false;
+      (ctx as ProcessorCtx)._needsClone = true;
     }
   }
   if (allNum) json.type = "number";
@@ -445,6 +450,8 @@ export const literalProcessor: Processor<schemas.$ZodLiteral> = /*@__PURE__*/ bu
       if (Number.isSafeInteger(num)) vals.push(num);
     } else {
       if (typeof val === "number") checkJsonNum(ctx, val);
+      else if (val !== null && typeof val !== "string" && typeof val !== "boolean")
+        (ctx as ProcessorCtx)._needsClone = true;
       vals.push(val);
     }
   }
@@ -853,6 +860,7 @@ export const recordProcessor: Processor<schemas.$ZodRecord> = /*@__PURE__*/ buil
       const keySeen = ctx.seen.get(def.keyType);
       // plain string keys without refs, unions, or discrete values never need numeric key stringification
       if (
+        ctx.override !== NOOP_OVERRIDE ||
         !Object.prototype.hasOwnProperty.call(keyJson, "type") ||
         keyJson.type !== "string" ||
         keySeen?.ref ||

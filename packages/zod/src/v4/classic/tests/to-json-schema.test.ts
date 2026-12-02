@@ -6084,4 +6084,53 @@ test("one-shot mutable path, skip-clone safety, primitive defaults, and fused ch
   expect(z.toJSONSchema(fmtOw, { io: "input" })).not.toHaveProperty("minLength");
   expect(z.toJSONSchema(fmtOw, { io: "output" })).toMatchObject({ type: "string", minLength: 3 });
   expect(z.toJSONSchema(fmtOw, { io: "output" })).not.toHaveProperty("format");
+
+  // custom format matching Object.prototype names stays string, not inherited Function
+  expect(z.toJSONSchema(z.stringFormat("toString", /^a$/))).toMatchObject({
+    type: "string",
+    format: "toString",
+    pattern: "^a$",
+  });
+
+  // record override mutating string key to numeric still triggers rewriteKeyNames
+  const recOv = z.record(z.string(), z.boolean());
+  const recOvOut = z.toJSONSchema(recOv, {
+    override: ({ zodSchema, jsonSchema }) => {
+      if (zodSchema === recOv._zod.def.keyType) {
+        jsonSchema.type = "number";
+        jsonSchema.minimum = 0;
+      }
+    },
+  }) as any;
+  expect(recOvOut.propertyNames.type).toBe("string");
+  expect(recOvOut.propertyNames.pattern).toBeDefined();
+
+  // root schema setting own `id` via _zod.toJSONSchema still extracts into $defs
+  const customId = z.string();
+  customId._zod.toJSONSchema = () => ({ type: "string", id: "CustomRootId" });
+  const customIdOut = z.toJSONSchema(customId) as any;
+  expect(customIdOut.$ref).toBe("#/$defs/CustomRootId");
+  expect(customIdOut.$defs.CustomRootId).toEqual({ type: "string" });
+
+  // untyped non-primitive literal/enum entries still clone/normalize via cloneJSON
+  const objLit = { k: 1 };
+  const litOut = z.toJSONSchema(z.literal(objLit as any)) as any;
+  litOut.const.k = 99;
+  expect(objLit.k).toBe(1);
+  expect(() => z.toJSONSchema(z.enum({ a: 1n } as any))).toThrow("Error converting schema to JSON.");
+
+  // Object.prototype._mut and _refNodes pollution do not mutate frozen params or leak across runs
+  const sharedArr: unknown[] = [];
+  (Object.prototype as any)._mut = true;
+  (Object.prototype as any)._refNodes = sharedArr;
+  try {
+    const manualCtx2 = z.core.initializeContext({ processors: {} });
+    z.core.processSchema(z.object({ x: z.string().optional() }), manualCtx2, frozenParams);
+    z.toJSONSchema(z.object({ x: z.string().optional() }));
+  } finally {
+    delete (Object.prototype as any)._mut;
+    delete (Object.prototype as any)._refNodes;
+  }
+  expect(frozenParams.path).toEqual([]);
+  expect(sharedArr).toEqual([]);
 });
