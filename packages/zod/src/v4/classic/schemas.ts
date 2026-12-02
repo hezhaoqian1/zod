@@ -70,10 +70,6 @@ type _GlobalMetaFast = unknown extends core.GlobalMeta[string]
 type _ZodGlobalMeta<S extends core.$ZodType> = _GlobalMetaFast extends true
   ? core.GlobalMeta
   : core.$replace<core.GlobalMeta, S>;
-type _ZodRefineFn<out Self extends ZodType> = <Ch extends (arg: core.output<Self>) => unknown>(
-  check: Ch,
-  params?: string | core.$ZodCustomParams
-) => Ch extends (arg: any) => arg is infer R ? Self & ZodType<R, core.input<Self>> : Self;
 export interface ZodType<
   out Output = unknown,
   out Input = unknown,
@@ -148,7 +144,10 @@ export interface ZodType<
   ): Promise<parse.ZodSafeParseResult<core.output<this>>>;
 
   // refinements
-  refine: _ZodRefineFn<this>;
+  refine<Ch extends (arg: core.output<this>) => unknown | Promise<unknown>>(
+    check: Ch,
+    params?: string | core.$ZodCustomParams
+  ): Ch extends (arg: any) => arg is infer R ? this & ZodType<R, core.input<this>> : this;
   superRefine(
     refinement: (arg: core.output<this>, ctx: core.$RefinementCtx<core.output<this>>) => void | Promise<void>,
     params?: core.$ZodSuperRefineParams
