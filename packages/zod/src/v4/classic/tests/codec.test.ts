@@ -951,11 +951,81 @@ test("object JIT backward encode parity across required, optout-optional, strict
   });
   expect(await z.object({ a: asyncNum, b: numStr }).encodeAsync({ a: 3, b: 4 })).toEqual({ a: "3", b: "4" });
 
-  // optout === "optional" with optin === undefined must still fall back to parseObject backward semantics
+  // optout === "optional" with optin === undefined uses backward JIT fastpass with exact jitless parity
   const emptyToUndef = z.codec(z.string(), z.string().optional(), {
     decode: (s) => (s === "" ? undefined : s),
     encode: (s) => s ?? "",
   });
-  expect(z.object({ a: emptyToUndef }).encode({})).toEqual({ a: "" });
-  expect(z.object({ a: z.string().default("x"), b: z.string().optional() }).encode({ a: "hi" })).toEqual({ a: "hi" });
+  const optToNull = z.codec(z.string().optional(), z.string().nullable(), {
+    decode: (v) => (v === undefined ? null : v),
+    encode: (v) => (v === null ? undefined : v),
+  });
+  const unknownToOpt = z.codec(z.unknown(), z.string().optional(), {
+    decode: () => undefined,
+    encode: () => undefined,
+  });
+  const optToDefault = z.codec(z.string().default("FALLBACK"), z.string().optional(), {
+    decode: (s) => (s === "FALLBACK" ? undefined : s),
+    encode: (s) => (s === undefined ? "FALLBACK" : s),
+  });
+
+  // interleaved forward + backward on same asymmetric schemas verifies fastpass/backFastpass isolation
+  const asym = z.object({
+    def: z.string().default("x"),
+    pref: z.string().prefault("p"),
+    opt: z.string().optional(),
+    defOpt: z.string().default("d").optional(),
+    codec: emptyToUndef,
+    optDef: optToDefault,
+    rev: optToNull,
+    unk: unknownToOpt,
+  });
+  for (const opts of [undefined, { jitless: true }] as const) {
+    expect(asym.parse({ codec: "", rev: "hi", unk: 1 }, opts)).toEqual({
+      def: "x",
+      pref: "p",
+      defOpt: "d",
+      codec: undefined,
+      rev: "hi",
+      unk: undefined,
+    });
+    const out = asym.encode({ def: "a", pref: "b", rev: null }, opts);
+    expect(out).toEqual({ def: "a", pref: "b", codec: "", optDef: "FALLBACK", rev: undefined, unk: undefined });
+    expect("opt" in out).toBe(false);
+    expect("defOpt" in out).toBe(false);
+    expect("unk" in out).toBe(true);
+    expect("rev" in out).toBe(true);
+    expect(asym.safeEncode({ pref: "b", rev: null } as any, opts).success).toBe(false);
+    expect(asym.safeEncode({ def: "a", rev: null } as any, opts).success).toBe(false);
+    expect(asym.safeEncode({ def: "a", pref: "b" } as any, opts).success).toBe(false);
+    expect(asym.parse({ codec: "v", rev: undefined, unk: 2 }, opts)).toEqual({
+      def: "x",
+      defOpt: "d",
+      codec: "v",
+      pref: "p",
+      rev: null,
+      unk: undefined,
+    });
+  }
+
+  // backward allReq fastpass for defaulted-only shapes (optout === undefined) + strict + abortEarly
+  const defOnly = z.object({ a: z.any().default("x"), b: z.string().default("y") }).strict();
+  for (const opts of [undefined, { jitless: true }] as const) {
+    expect(defOnly.encode({ a: undefined, b: "ok" }, opts)).toEqual({ a: undefined, b: "ok" });
+    expect(defOnly.safeEncode({ b: "ok" } as any, opts).success).toBe(false);
+    expect(defOnly.safeEncode({ a: 1, b: "ok", extra: 2 } as any, opts).success).toBe(false);
+    const fullErr = defOnly.safeEncode({ b: 2 } as any, opts);
+    expect(fullErr.success).toBe(false);
+    if (!fullErr.success) expect(fullErr.error.issues.length).toBe(2);
+    const ab = defOnly.safeEncode({ b: 2 } as any, { ...opts, abortEarly: true } as any);
+    expect(ab.success).toBe(false);
+    if (!ab.success) expect(ab.error.issues.length).toBe(1);
+  }
+
+  // backward finishObjectAsync parity when an earlier field is async and later fields are optional/codec/default
+  const asyncAsym = z.object({ a: asyncNum, b: emptyToUndef, c: z.string().optional(), d: z.string().default("d") });
+  expect(await asyncAsym.encodeAsync({ a: 7, d: "ok" })).toEqual({ a: "7", b: "", d: "ok" });
+  expect(await asyncAsym.encodeAsync({ a: 7, d: "ok" }, { jitless: true })).toEqual({ a: "7", b: "", d: "ok" });
+  expect((await asyncAsym.safeEncodeAsync({ a: 7 } as any)).success).toBe(false);
+  expect((await asyncAsym.safeEncodeAsync({ a: 7 } as any, { jitless: true })).success).toBe(false);
 });

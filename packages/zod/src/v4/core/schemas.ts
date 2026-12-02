@@ -2166,10 +2166,19 @@ function handlePropertyResult(
   final: ParsePayload,
   key: PropertyKey,
   isPresent: boolean,
-  optin?: "optional" | "defaulted" | undefined,
-  optout?: "optional" | undefined
+  ez?: _$ZodTypeInternals,
+  backward?: boolean
 ) {
-  const isOptionalOut = optout === "optional";
+  const optin = ez
+    ? backward
+      ? ez.optout === "optional"
+        ? ez.optin === "optional"
+          ? "optional"
+          : "defaulted"
+        : undefined
+      : ez.optin
+    : undefined;
+  const isOptionalOut = ez ? (backward ? ez.optin !== undefined : ez.optout === "optional") : false;
   // The middle rung means "absence permitted, nothing supplied in its place", so an absent key contributes nothing — whatever the schema made of `undefined` is invented, not substituted. Only `optional` reaches this with a value: `defaulted` substitutes, and a schema that isn't optional-out has to keep the key.
   if (!isPresent && isOptionalOut && (optin === "optional" || (optin !== undefined && result.issues.length))) {
     return;
@@ -2431,23 +2440,15 @@ function parseObject(
       }
       if (key === "__proto__") continue;
       const ez = (shape as any)[key]!._zod;
-      const optin = backward
-        ? ez.optout === "optional"
-          ? ez.optin === "optional"
-            ? "optional"
-            : "defaulted"
-          : undefined
-        : ez.optin;
-      const optout = backward ? (ez.optin !== undefined ? "optional" : undefined) : ez.optout;
 
       const raw = input[key];
       const isPresent = isPropPresent(input, key, raw);
       const r = ez.run({ value: isPresent ? raw : undefined, issues: [] }, ctx);
       if (r instanceof Promise) {
         proms ??= [];
-        proms.push(r.then((r) => handlePropertyResult(r, payload, key, isPresent, optin, optout)));
+        proms.push(r.then((r) => handlePropertyResult(r, payload, key, isPresent, ez, backward)));
       } else {
-        handlePropertyResult(r, payload, key, isPresent, optin, optout);
+        handlePropertyResult(r, payload, key, isPresent, ez, backward);
       }
     }
   } catch (err) {
@@ -2479,6 +2480,7 @@ function finishObjectAsync(
   payload.value = r;
   const shape = value.shape;
   const abortEarly = ctx?.abortEarly;
+  const backward = ctx?.direction === "backward";
   let seen = payload.issues.length;
   const firstKey = keys[startIdx]!;
   const firstEz = (shape as any)[firstKey]!._zod;
@@ -2490,9 +2492,7 @@ function finishObjectAsync(
     throw err;
   }
   const proms: Promise<any>[] = [
-    firstProm.then((res) =>
-      handlePropertyResult(res, payload, firstKey, firstIsPresent, firstEz.optin, firstEz.optout)
-    ),
+    firstProm.then((res) => handlePropertyResult(res, payload, firstKey, firstIsPresent, firstEz, backward)),
   ];
   try {
     for (let j = startIdx + 1; j < keys.length; j++) {
@@ -2506,9 +2506,9 @@ function finishObjectAsync(
       const isPresent = isPropPresent(input, key, raw);
       const res = ez.run({ value: isPresent ? raw : undefined, issues: [] }, ctx);
       if (res instanceof Promise) {
-        proms.push(res.then((res) => handlePropertyResult(res, payload, key, isPresent, ez.optin, ez.optout)));
+        proms.push(res.then((res) => handlePropertyResult(res, payload, key, isPresent, ez, backward)));
       } else {
-        handlePropertyResult(res, payload, key, isPresent, ez.optin, ez.optout);
+        handlePropertyResult(res, payload, key, isPresent, ez, backward);
       }
     }
   } catch (err) {
@@ -2540,26 +2540,23 @@ function generateObjectFastpass(
   inst: $ZodObject,
   value: ReturnType<typeof normalizeDef>,
   def: $ZodObjectDef,
-  useMemo: boolean,
-  memo: $ZodMemoizer | undefined
+  ownParse: unknown,
+  memo: $ZodMemoizer | undefined,
+  backward = false
 ) {
+  const useMemo = !!(memo && inst._zod.parse !== ownParse);
   const shape = def.shape as any;
   const catchall = def.catchall;
   const syms = value.symbolKeys;
   const keys = value.allKeys.includes("__proto__") ? value.allKeys.filter((k) => k !== "__proto__") : value.allKeys;
-  // non-memoized all-required shapes allocate a single full object literal with exact in-object V8 shape; when all fields also have optout === undefined, forward and backward semantics are identical
+  // non-memoized all-required shapes allocate a single full object literal with exact in-object V8 shape; forward and backward semantics match whenever every field has optin === optout
   let allReq = !useMemo;
-  let backOk = allReq;
-  if (allReq) {
-    for (let i = 0; i < keys.length; i++) {
-      const ez = shape[keys[i]!]?._zod;
-      if (ez?.optin !== undefined) {
-        allReq = false;
-        backOk = false;
-        break;
-      }
-      if (ez?.optout !== undefined) backOk = false;
-    }
+  let backOk = !backward;
+  for (let i = 0; i < keys.length; i++) {
+    const ez = shape[keys[i]!]?._zod;
+    if (allReq && (backward ? ez?.optout : ez?.optin) !== undefined) allReq = false;
+    if (backOk && ez?.optin !== ez?.optout) backOk = false;
+    if (!allReq && !backOk) break;
   }
   // a symbol has no source literal, so it is read as `syms[i]` off the closed-over scope
   const scope: Record<string, any> = {
@@ -2590,10 +2587,16 @@ function generateObjectFastpass(
     const key = keys[i]!;
     const id = `k${i}`;
     const k = typeof key === "symbol" ? `syms[${syms.indexOf(key)}]` : util.esc(key);
-    const schema = shape[key];
-    const optin = schema?._zod?.optin;
+    const ez = shape[key]?._zod;
+    const optin = backward
+      ? ez?.optout === "optional"
+        ? ez.optin === "optional"
+          ? "optional"
+          : "defaulted"
+        : undefined
+      : ez?.optin;
     const isOptionalIn = optin !== undefined;
-    const isOptionalOut = schema?._zod?.optout === "optional";
+    const isOptionalOut = backward ? ez?.optin !== undefined : ez?.optout === "optional";
     if (allReq) {
       // extract v_i immediately so per-field payload objects stay short-lived for V8 escape analysis and out-of-line error helpers keep wide-object bytecode under TurboFan's inlining cap
       doc.write(
@@ -2668,6 +2671,7 @@ export const $ZodObjectJIT: core.$constructor<$ZodObject> = /*@__PURE__*/ core.$
     const fastEnabled = !core.globalConfig.jitless && util.allowsEval.value;
     let value!: ReturnType<typeof normalizeDef>;
     let fastpass: ReturnType<typeof generateObjectFastpass> | false | undefined;
+    let backFastpass: ReturnType<typeof generateObjectFastpass> | undefined;
 
     const ownParse = (payload: ParsePayload<any>, ctx: ParseContextInternal) => {
       value ??= normalizeDef(def);
@@ -2677,9 +2681,13 @@ export const $ZodObjectJIT: core.$constructor<$ZodObject> = /*@__PURE__*/ core.$
         if (fastpass === undefined) {
           fastpass = value.allKeys.some((k) => k !== "__proto__" && typeof k === "string" && k in Object.prototype)
             ? false
-            : generateObjectFastpass(inst, value, def, !!(memo && inst._zod.parse !== ownParse), memo);
+            : generateObjectFastpass(inst, value, def, ownParse, memo);
         }
-        if (fastpass && (ctx?.direction !== "backward" || fastpass._b)) return fastpass(payload, ctx);
+        if (fastpass) {
+          if (ctx?.direction !== "backward" || fastpass._b) return fastpass(payload, ctx);
+          if (!backFastpass) backFastpass = generateObjectFastpass(inst, value, def, ownParse, memo, true);
+          return backFastpass(payload, ctx);
+        }
       }
 
       return parseObject(inst, value, memo, payload, ctx);
@@ -2945,22 +2953,17 @@ function handleExclusiveUnionResults(
   inst: $ZodUnion,
   ctx?: ParseContext
 ) {
-  const matches: number[] = [];
+  let matchIdx = -1;
+  let matches: number[] | undefined;
   for (let i = 0; i < results.length; i++) {
-    if (results[i].issues.length === 0) matches.push(i);
+    if (results[i]!.issues.length === 0) {
+      if (matchIdx === -1) matchIdx = i;
+      else if (!matches) matches = [matchIdx, i];
+      else matches.push(i);
+    }
   }
 
-  if (matches.length === 1) {
-    const winner = results[matches[0]!]!;
-    final.value = winner.value;
-    if (winner.memo) final.memo = true;
-    return final;
-  }
-
-  if (matches.length === 0) {
-    // No matches - same as regular union
-    pushUnionIssues(results, final, inst, ctx);
-  } else {
+  if (matches) {
     // Multiple matches - exclusive union failure
     final.issues.push({
       code: "invalid_union",
@@ -2970,9 +2973,18 @@ function handleExclusiveUnionResults(
       inclusive: false,
       matches,
     });
+    return final;
   }
 
-  return final;
+  if (matchIdx !== -1) {
+    const winner = results[matchIdx]!;
+    final.value = winner.value;
+    if (winner.memo) final.memo = true;
+    return final;
+  }
+
+  // No matches - same as regular union
+  return pushUnionIssues(results, final, inst, ctx);
 }
 
 export interface $ZodXorInternals<out T extends readonly SomeType[] = readonly $ZodType[]>
@@ -2987,18 +2999,21 @@ export const $ZodXor: core.$constructor<$ZodXor> = /*@__PURE__*/ core.$construct
   $ZodUnion.init(inst, def);
   def.inclusive = false;
 
-  const first = def.options.length === 1 ? def.options[0]._zod.run : null;
+  const opts = def.options;
+  const first = opts.length === 1 ? opts[0]._zod.run : null;
 
   inst._zod.parse = (payload, ctx) => {
     if (first) {
       return first(payload, ctx);
     }
     let async = false;
-
-    const results: util.MaybeAsync<ParsePayload>[] = [];
+    let winner: ParsePayload | undefined;
+    let matchIdx = -1;
+    let matches: number[] | undefined;
+    let results: util.MaybeAsync<ParsePayload>[] | undefined;
     try {
-      for (const option of def.options) {
-        const result = option._zod.run(
+      for (let i = 0; i < opts.length; i++) {
+        const result = opts[i]!._zod.run(
           {
             value: payload.value,
             issues: [],
@@ -3006,21 +3021,66 @@ export const $ZodXor: core.$constructor<$ZodXor> = /*@__PURE__*/ core.$construct
           ctx
         );
         if (result instanceof Promise) {
-          results.push(result);
-          async = true;
-        } else {
+          if (!async) {
+            async = true;
+            if (!results) {
+              // backfill prior sync slots once a match already happened (0-match pushUnionIssues is unreachable)
+              results = new Array(i);
+              for (let j = 0; j < i; j++) {
+                results[j] = j === matchIdx ? winner! : { value: undefined, issues: [0 as any] };
+              }
+              if (matches) {
+                for (let j = 0; j < matches.length; j++) {
+                  const idx = matches[j]!;
+                  if (idx !== matchIdx) results[idx] = { value: undefined, issues: [] };
+                }
+              }
+            }
+          }
+          results!.push(result);
+        } else if (async) {
+          results!.push(result);
+        } else if (result.issues.length === 0) {
+          if (matchIdx === -1) {
+            matchIdx = i;
+            winner = result;
+            results = undefined;
+          } else {
+            if (!matches) matches = [matchIdx, i];
+            else matches.push(i);
+          }
+        } else if (matchIdx === -1) {
+          if (!results) results = [];
           results.push(result);
         }
       }
     } catch (err) {
-      if (async) silenceAsync(results);
+      if (async && results) silenceAsync(results);
       throw err;
     }
 
-    if (!async) return handleExclusiveUnionResults(results as ParsePayload[], payload, inst, ctx);
-    return Promise.all(results).then((results) => {
-      return handleExclusiveUnionResults(results as ParsePayload[], payload, inst, ctx);
-    });
+    if (async) {
+      return Promise.all(results!).then((results) => {
+        return handleExclusiveUnionResults(results as ParsePayload[], payload, inst, ctx);
+      });
+    }
+    if (matches) {
+      payload.issues.push({
+        code: "invalid_union",
+        input: payload.value,
+        inst,
+        errors: [],
+        inclusive: false,
+        matches,
+      });
+      return payload;
+    }
+    if (winner) {
+      payload.value = winner.value;
+      if (winner.memo) payload.memo = true;
+      return payload;
+    }
+    return pushUnionIssues((results ?? []) as ParsePayload[], payload, inst, ctx);
   };
 });
 

@@ -513,3 +513,52 @@ test("union and xor preserve async branch precedence, silence discarded rejectio
     process.off("unhandledRejection", onUnhandled);
   }
 });
+
+test("xor sync and mixed sync/async backfill semantics across 0, 1, and multi-match cases", async () => {
+  const s1 = z.string().transform((v) => `s1:${v}`);
+  const s2 = z.number().transform((v) => v + 1);
+  const s3 = z.string().min(3);
+  const primXor = z.xor([s1, s2, s3]);
+  expect(primXor.parse("ab")).toBe("s1:ab");
+  expect(primXor.parse(5)).toBe(6);
+
+  const twoMatch = primXor.safeParse("abc");
+  expect(twoMatch.success).toBe(false);
+  if (!twoMatch.success) expect((twoMatch.error.issues[0] as any).matches).toEqual([0, 2]);
+
+  const noMatch = primXor.safeParse(true);
+  expect(noMatch.success).toBe(false);
+  if (!noMatch.success) expect((noMatch.error.issues[0] as any).errors.length).toBe(3);
+
+  // mixed sync + async backfill: single sync match + failing/passing async
+  const asyncPass = z.string().refine(async () => true);
+  const asyncFail = z.string().refine(async () => false);
+  expect(await z.xor([z.number(), s1, asyncFail]).parseAsync("ok")).toBe("s1:ok");
+
+  const syncPlusAsync = await z.xor([z.number(), s1, asyncPass]).safeParseAsync("ok");
+  expect(syncPlusAsync.success).toBe(false);
+  if (!syncPlusAsync.success) expect((syncPlusAsync.error.issues[0] as any).matches).toEqual([1, 2]);
+
+  // multiple sync matches before async branch preserve all match indices
+  const multiSyncAsync = await z.xor([s1, s3, asyncPass]).safeParseAsync("abc");
+  expect(multiSyncAsync.success).toBe(false);
+  if (!multiSyncAsync.success) expect((multiSyncAsync.error.issues[0] as any).matches).toEqual([0, 1, 2]);
+
+  const multiSyncAsyncFail = await z.xor([s1, s3, asyncFail]).safeParseAsync("abc");
+  expect(multiSyncAsyncFail.success).toBe(false);
+  if (!multiSyncAsyncFail.success) expect((multiSyncAsyncFail.error.issues[0] as any).matches).toEqual([0, 1]);
+
+  // all fail across sync + async keeps original sync failure issues intact
+  const syncAndAsyncFail = await z.xor([z.number(), asyncFail]).safeParseAsync("abc");
+  expect(syncAndAsyncFail.success).toBe(false);
+  if (!syncAndAsyncFail.success) {
+    const errs = (syncAndAsyncFail.error.issues[0] as any).errors;
+    expect(errs.length).toBe(2);
+    expect(errs[0][0].code).toBe("invalid_type");
+    expect(errs[1][0].code).toBe("custom");
+  }
+
+  // async option first, sync match second
+  expect(await z.xor([asyncFail, s1]).parseAsync("hi")).toBe("s1:hi");
+  expect(await z.xor([asyncPass, z.number()]).parseAsync("hi")).toBe("hi");
+});
