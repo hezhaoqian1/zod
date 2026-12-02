@@ -78,4 +78,14 @@ describe("z.iban", () => {
       expect(result.error.issues[0]?.message).toMatch(/IBAN/i);
     }
   });
+
+  test("validates header character classes and 02/98 check-digit boundaries", () => {
+    // check digits 02 and 98 sit on the inclusive bounds of (?!00|01|99); all-Z 34-char tests max Smi expansion
+    expect(z.iban().parse("AA0200000000053")).toBe("AA0200000000053");
+    expect(z.iban().parse("AA9800000000071")).toBe("AA9800000000071");
+    expect(z.iban().parse("ZZ59ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ")).toBe("ZZ59ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ");
+    for (const bad of ["1A9386011117947", "A19386011117947", "DEAA370400440532013000", "DE8A370400440532013000"]) {
+      expect(z.iban().safeParse(bad).success).toBe(false);
+    }
+  });
 });

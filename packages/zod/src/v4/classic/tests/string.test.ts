@@ -1640,4 +1640,16 @@ test("length fast paths respect astral code points and pure overwrite checks kee
   expect(z.string().trim().toLowerCase().parse("  AbC  ")).toBe("abc");
   expect(z.string().toUpperCase().parse("ab")).toBe("AB");
   expect(z.string().slugify().parse("Hello World!")).toBe("hello-world");
+
+  // cidrv6 prefix parsing rejects leading zeros, signs, extra slashes, and >128 while accepting 0 and 128
+  expect(z.cidrv6().safeParse("::1/0").success).toBe(true);
+  expect(z.cidrv6().safeParse("::1/128").success).toBe(true);
+  for (const bad of ["", "/64", "::1/", "::1/00", "::1/01", "::1/+1", "::1/129", "::1/64/1", "::1/1e1"]) {
+    expect(z.cidrv6().safeParse(bad).success).toBe(false);
+  }
+
+  // jwt rejects empty header or wrong dot counts without splitting payload/signature
+  for (const bad of ["", "a.b", ".b.c", "a.b.c.d"]) {
+    expect(z.jwt().safeParse(bad).success).toBe(false);
+  }
 });

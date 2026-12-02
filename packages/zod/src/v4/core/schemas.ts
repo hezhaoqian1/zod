@@ -1029,14 +1029,21 @@ export interface $ZodCIDRv6 extends $ZodType {
 }
 
 export function isValidCIDRv6(value: string): boolean {
-  const parts = value.split("/");
-  if (parts.length !== 2) return false;
-  const [address, prefix] = parts;
-  if (!prefix) return false;
-  const prefixNum = Number(prefix);
-  if (`${prefixNum}` !== prefix) return false;
-  if (!Number.isInteger(prefixNum) || prefixNum < 0 || prefixNum > 128) return false;
-  return isValidIPv6(address);
+  const slash = value.indexOf("/");
+  if (slash <= 0 || value.indexOf("/", slash + 1) !== -1) return false;
+  const pLen = value.length - slash - 1;
+  if (pLen < 1 || pLen > 3) return false;
+  const d0 = value.charCodeAt(slash + 1) - 48;
+  // reject non-digits and leading zeros ("01", "00") to match canonical decimal prefix strings
+  if (d0 < 0 || d0 > 9 || (pLen > 1 && d0 === 0)) return false;
+  let prefixNum = d0;
+  for (let i = slash + 2; i < value.length; i++) {
+    const d = value.charCodeAt(i) - 48;
+    if (d < 0 || d > 9) return false;
+    prefixNum = prefixNum * 10 + d;
+  }
+  if (prefixNum > 128) return false;
+  return isValidIPv6(value.slice(0, slash));
 }
 
 export const $ZodCIDRv6: core.$constructor<$ZodCIDRv6> = /*@__PURE__*/ core.$constructor(
@@ -1148,24 +1155,29 @@ export const $ZodE164: core.$constructor<$ZodE164> = /*@__PURE__*/ core.$constru
 
 //////////////////////////////   ZodCreditCard   //////////////////////////////
 
-const CC_SANITIZE = /[- ]/g;
-
-/** Luhn checksum on a digit-only string. Adapted from valibot (MIT). */
-function isLuhnAlgo(digits: string): boolean {
-  let length = digits.length;
-  let bit = 1;
-  let sum = 0;
-  while (length) {
-    const value = digits.charCodeAt(--length) - 48;
-    bit ^= 1;
-    sum += bit ? [0, 2, 4, 6, 8, 1, 3, 5, 7, 9][value]! : value;
-  }
-  return sum % 10 === 0;
-}
-
 export function isValidCreditCard(input: string): boolean {
-  if (!regexes.creditCard.test(input)) return false;
-  return isLuhnAlgo(input.replace(CC_SANITIZE, ""));
+  const len = input.length;
+  // 12..19 digits with at most one space or hyphen between adjacent digits (12..37 chars)
+  if (len < 12 || len > 37) return false;
+  let digits = 0;
+  let sum = 0;
+  let doubled = false;
+  let prevSep = true;
+  for (let i = len - 1; i >= 0; i--) {
+    const code = input.charCodeAt(i);
+    if (code >= 48 && code <= 57) {
+      const d = code - 48;
+      sum += doubled ? (d >= 5 ? d * 2 - 9 : d * 2) : d;
+      doubled = !doubled;
+      digits++;
+      prevSep = false;
+    } else if ((code === 45 || code === 32) && !prevSep) {
+      prevSep = true;
+    } else {
+      return false;
+    }
+  }
+  return !prevSep && digits >= 12 && digits <= 19 && sum % 10 === 0;
 }
 
 export interface $ZodCreditCardDef extends $ZodStringFormatDef<"credit_card"> {}
@@ -1198,24 +1210,32 @@ export const $ZodCreditCard: core.$constructor<$ZodCreditCard> = /*@__PURE__*/ c
 
 //////////////////////////////   ZodIBAN   //////////////////////////////
 
-// iso 7064 mod 97-10 checksum without BigInt
-function isIso7064Mod97(iban: string): boolean {
-  let remainder = 0;
-  const len = iban.length;
-  for (let i = 4; i < len; i++) {
-    const code = iban.charCodeAt(i);
-    remainder = (code >= 65 ? remainder * 100 + (code - 55) : remainder * 10 + (code - 48)) % 97;
-  }
-  for (let i = 0; i < 4; i++) {
-    const code = iban.charCodeAt(i);
-    remainder = (code >= 65 ? remainder * 100 + (code - 55) : remainder * 10 + (code - 48)) % 97;
-  }
-  return remainder === 1;
-}
-
+// single-pass ISO 13616 shape and ISO 7064 mod 97-10 checksum in 31-bit Smi arithmetic
 export function isValidIBAN(input: string): boolean {
-  if (!regexes.iban.test(input)) return false;
-  return isIso7064Mod97(input);
+  const len = input.length;
+  if (len < 15 || len > 34) return false;
+  const c0 = input.charCodeAt(0);
+  const c1 = input.charCodeAt(1);
+  const c2 = input.charCodeAt(2);
+  const c3 = input.charCodeAt(3);
+  if (c0 < 65 || c0 > 90 || c1 < 65 || c1 > 90 || c2 < 48 || c2 > 57 || c3 < 48 || c3 > 57) return false;
+  const check = (c2 - 48) * 10 + (c3 - 48);
+  if (check < 2 || check === 99) return false;
+
+  let remainder = 0;
+  for (let i = 4; i < len; i++) {
+    const code = input.charCodeAt(i);
+    if (code >= 48 && code <= 57) {
+      remainder = remainder * 10 + (code - 48);
+    } else if (code >= 65 && code <= 90) {
+      remainder = remainder * 100 + (code - 55);
+    } else {
+      return false;
+    }
+    if (remainder >= 1e7) remainder %= 97;
+  }
+  remainder = ((remainder % 97) * 100 + (c0 - 55)) % 97;
+  return (remainder * 10000 + (c1 - 55) * 100 + check) % 97 === 1;
 }
 
 export interface $ZodIBANDef extends $ZodStringFormatDef<"iban"> {}
@@ -1247,10 +1267,12 @@ export const $ZodIBAN: core.$constructor<$ZodIBAN> = /*@__PURE__*/ core.$constru
 
 export function isValidJWT(token: string, algorithm: util.JWTAlgorithm | null = null): boolean {
   try {
-    const tokensParts = token.split(".");
-    if (tokensParts.length !== 3) return false;
-    const [header] = tokensParts;
-    if (!header || !base64urlCharset.test(header)) return false;
+    const dot1 = token.indexOf(".");
+    if (dot1 <= 0) return false;
+    const dot2 = token.indexOf(".", dot1 + 1);
+    if (dot2 === -1 || token.indexOf(".", dot2 + 1) !== -1) return false;
+    const header = token.slice(0, dot1);
+    if (!base64urlCharset.test(header)) return false;
     const base64 = header.replace(/-/g, "+").replace(/_/g, "/");
     const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=");
     // @ts-ignore

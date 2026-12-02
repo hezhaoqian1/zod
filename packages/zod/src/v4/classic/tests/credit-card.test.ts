@@ -73,4 +73,19 @@ describe("z.creditCard", () => {
       expect(result.error.issues[0]?.message).toMatch(/credit card/i);
     }
   });
+
+  test("handles max-separated 19-digit PANs and edge separator rejections", () => {
+    // 19 digits with 18 separators hits the 37-char ceiling
+    expect(z.creditCard().parse("6-2-5-0-0-0-0-0-0-0-0-0-0-0-0-0-0-0-5")).toBe("6-2-5-0-0-0-0-0-0-0-0-0-0-0-0-0-0-0-5");
+    for (const bad of [
+      "-4111111111111111",
+      "4111111111111111-",
+      "4111--1111-1111-1111",
+      "4111 -1111-1111-1111",
+      "4-0-0-0-0-0-0-0-0-0-6",
+      "4-0-0-0-0-0-0-0-0-0-0-0-0-0-0-0-0-0-0-2",
+    ]) {
+      expect(z.creditCard().safeParse(bad).success).toBe(false);
+    }
+  });
 });
