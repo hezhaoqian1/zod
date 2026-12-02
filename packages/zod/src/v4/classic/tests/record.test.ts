@@ -1212,3 +1212,27 @@ test("exhaustive record requires keys even when value schema accepts undefined (
   });
   expect(z.record(z.enum(["a", "b"]), nullToOpt).encode({ a: "hi" } as any)).toStrictEqual({ a: "hi", b: null });
 });
+
+test("exhaustive record and looseRecord ignore enumerable Object.prototype properties", () => {
+  const strict = z.record(z.enum(["a", "b"]), z.number());
+  const loose = z.looseRecord(z.enum(["a", "b"]), z.number());
+  const cStrict = z.compile(strict, { strict: true });
+  const cLoose = z.compile(loose, { strict: true });
+  let r1: unknown;
+  let r2: unknown;
+  let r3: unknown;
+  let r4: unknown;
+  (Object.prototype as any).__zodRecPollute = 99;
+  try {
+    r1 = strict.parse({ a: 1, b: 2 });
+    r2 = loose.parse({ a: 1, b: 2 });
+    r3 = cStrict.parse({ a: 1, b: 2 });
+    r4 = cLoose.parse({ a: 1, b: 2 });
+  } finally {
+    delete (Object.prototype as any).__zodRecPollute;
+  }
+  for (const res of [r1, r2, r3, r4]) {
+    expect(res).toEqual({ a: 1, b: 2 });
+    expect(Object.prototype.hasOwnProperty.call(res, "__zodRecPollute")).toBe(false);
+  }
+});

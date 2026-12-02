@@ -3032,8 +3032,9 @@ export const $ZodDiscriminatedUnion: core.$constructor<$ZodDiscriminatedUnion> =
       }
     });
 
-    const disc = util.cached(() => discriminatorMap(def));
-    const backDisc = util.cached(() => backDiscriminatorMap(def));
+    const discKey = def.discriminator;
+    let discMap: Map<util.Primitive, $ZodType | null> | undefined;
+    let backDiscMap: Map<util.Primitive, $ZodType | null> | null | undefined;
 
     inst._zod.parse = (payload, ctx) => {
       const input = payload.value;
@@ -3048,11 +3049,17 @@ export const $ZodDiscriminatedUnion: core.$constructor<$ZodDiscriminatedUnion> =
         return payload;
       }
 
-      const map = disc.value;
-      const raw = input?.[def.discriminator];
-      const value = isPropPresent(input, def.discriminator, raw) ? raw : undefined;
+      if (!discMap) discMap = discriminatorMap(def);
+      const map = discMap;
+      const raw = input[discKey];
+      const value =
+        raw !== undefined &&
+        (raw !== (Object.prototype as any)[discKey] || Object.prototype.hasOwnProperty.call(input, discKey))
+          ? raw
+          : undefined;
       if (ctx.direction === "backward") {
-        const opt = backDisc.value?.get(value as util.Primitive);
+        if (backDiscMap === undefined) backDiscMap = backDiscriminatorMap(def);
+        const opt = backDiscMap?.get(value as util.Primitive);
         if (opt) return opt._zod.run(payload, ctx) as any;
         return _super(payload, ctx);
       }
@@ -3071,7 +3078,7 @@ export const $ZodDiscriminatedUnion: core.$constructor<$ZodDiscriminatedUnion> =
         code: "invalid_union",
         errors: [],
         note: "No matching discriminator",
-        discriminator: def.discriminator,
+        discriminator: discKey,
         options: Array.from(map.keys()).filter((value) => map.get(value) !== null),
         input,
         path: [def.discriminator],
@@ -3766,6 +3773,7 @@ export const $ZodRecord: core.$constructor<$ZodRecord> = /*@__PURE__*/ core.$con
   const memo = core.globalConfig.memoizer;
   memo?.attach(inst);
   let recordKeys: Set<unknown> | undefined;
+  let validKeys: (string | number | symbol)[] | undefined;
 
   inst._zod.parse = (payload, ctx) => {
     const input = payload.value;
@@ -3784,55 +3792,68 @@ export const $ZodRecord: core.$constructor<$ZodRecord> = /*@__PURE__*/ core.$con
     // no guard in either loop below: a record's invalid_key aborts but an enclosing intersection can reconcile it, so a stopped loop hides keys the sibling does not own and the intersection then rejects nothing
     let proms: Promise<any>[] | undefined;
 
-    const values = def.keyType._zod.values;
+    const keyZod = def.keyType._zod;
+    const valZod = def.valueType._zod;
+    const values = keyZod.values;
+    const out: Record<PropertyKey, unknown> = memo ? memo.alloc(inst, payload, {}, ctx) : {};
+    payload.value = out;
     try {
       if (values && !def.partial) {
-        payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
-        const optin = ctx.direction === "backward" ? def.valueType._zod.optout : def.valueType._zod.optin;
-        let hasNum = false;
-        for (const key of values) {
-          if (typeof key === "string" || typeof key === "number" || typeof key === "symbol") {
-            if (!recordKeys && typeof key === "number") hasNum = true;
-            // a declared __proto__ is stripped but is not an unrecognized key
-            if (key === "__proto__") continue;
-            const keyResult = def.keyType._zod.run({ value: key, issues: [] }, ctx);
-            if (keyResult instanceof Promise) throwAsyncKey(keyResult);
-            if (keyResult.issues.length) {
-              payload.issues.push({
-                code: "invalid_key",
-                origin: "record",
-                issues: keyResult.issues,
-                [util.RAW_ISSUES]: true,
-                input: key,
-                path: [key],
-                inst,
-              } as any);
-              continue;
+        const optin = ctx.direction === "backward" ? valZod.optout : valZod.optin;
+        if (!validKeys) {
+          const list: (string | number | symbol)[] = [];
+          let hasNum = false;
+          for (const key of values) {
+            if (typeof key === "string" || typeof key === "number" || typeof key === "symbol") {
+              if (typeof key === "number") hasNum = true;
+              // a declared __proto__ is stripped but is not an unrecognized key
+              if (key !== "__proto__") list.push(key);
             }
-            const outKey = util.toPropertyKey(keyResult.value);
-            if (outKey === "__proto__") continue;
-            const isPresent = Object.prototype.hasOwnProperty.call(input, key);
-            const result = def.valueType._zod.run({ value: isPresent ? input[key] : undefined, issues: [] }, ctx);
+          }
+          validKeys = list;
+          // for..in only yields strings, so values itself suffices unless numeric keys need stringification
+          recordKeys = hasNum ? new Set(Array.from(values, (k) => (typeof k === "number" ? String(k) : k))) : values;
+        }
+        for (let i = 0; i < validKeys.length; i++) {
+          const key = validKeys[i]!;
+          const keyResult = keyZod.run({ value: key, issues: [] }, ctx);
+          if (keyResult instanceof Promise) throwAsyncKey(keyResult);
+          if (keyResult.issues.length) {
+            payload.issues.push({
+              code: "invalid_key",
+              origin: "record",
+              issues: keyResult.issues,
+              [util.RAW_ISSUES]: true,
+              input: key,
+              path: [key],
+              inst,
+            } as any);
+            continue;
+          }
+          const kv = keyResult.value;
+          const outKey = typeof kv === "string" || typeof kv === "symbol" ? kv : util.toPropertyKey(kv);
+          if (outKey === "__proto__") continue;
+          const isPresent = Object.prototype.hasOwnProperty.call(input, key);
+          const result = valZod.run({ value: isPresent ? input[key] : undefined, issues: [] }, ctx);
 
-            if (result instanceof Promise) {
-              proms ??= [];
-              proms.push(result.then((r) => handleRecordValueResult(r, payload, key, outKey, isPresent, optin)));
-            } else {
-              handleRecordValueResult(result, payload, key, outKey, isPresent, optin);
-            }
+          if (result instanceof Promise) {
+            proms ??= [];
+            proms.push(result.then((r) => handleRecordValueResult(r, payload, key, outKey, isPresent, optin)));
+          } else if (result.issues.length === 0 && (isPresent || optin !== undefined)) {
+            out[outKey] = result.value;
+          } else {
+            handleRecordValueResult(result, payload, key, outKey, isPresent, optin);
           }
         }
 
-        // for..in only yields strings, so values itself suffices unless numeric keys need stringification
-        recordKeys ??= hasNum ? new Set(Array.from(values, (k) => (typeof k === "number" ? String(k) : k))) : values;
-
         let unrecognized!: string[];
         for (const key in input) {
-          if (!recordKeys.has(key)) {
+          if (!Object.prototype.hasOwnProperty.call(input, key)) continue;
+          if (!recordKeys!.has(key)) {
             if (def.mode === "loose") {
               // skip __proto__ so it can't replace the result prototype via the assignment setter on the plain {} we build into
               if (key === "__proto__") continue;
-              payload.value[key] = input[key];
+              out[key] = input[key];
             } else {
               unrecognized = unrecognized ?? [];
               unrecognized.push(key);
@@ -3850,19 +3871,19 @@ export const $ZodRecord: core.$constructor<$ZodRecord> = /*@__PURE__*/ core.$con
           });
         }
       } else {
-        payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
         // An enumerable key schema declares which keys the record owns, so a key outside the set is unrecognized. A non-enumerable one (regex, refine) is a constraint every key must satisfy, so a failing key is invalid. Only the former is reconcilable against the other side of an intersection.
         let unrecognized!: string[];
         // Reflect.ownKeys for Symbol-key support; filter non-enumerable to match z.object()
-        for (const key of Reflect.ownKeys(input)) {
+        const keys = Reflect.ownKeys(input);
+        for (let i = 0; i < keys.length; i++) {
+          const key = keys[i]!;
           if (!Object.prototype.propertyIsEnumerable.call(input, key)) continue;
-          let keyResult = def.keyType._zod.run({ value: key, issues: [] }, ctx);
+          let keyResult = keyZod.run({ value: key, issues: [] }, ctx);
           if (keyResult instanceof Promise) throwAsyncKey(keyResult);
 
           // retry numeric strings as numbers only when the string pass failed
-          const checkNumericKey = keyResult.issues.length && typeof key === "string" && regexes.number.test(key);
-          if (checkNumericKey) {
-            const retryResult = def.keyType._zod.run({ value: Number(key), issues: [] }, ctx);
+          if (keyResult.issues.length && typeof key === "string" && regexes.number.test(key)) {
+            const retryResult = keyZod.run({ value: Number(key), issues: [] }, ctx);
             if (retryResult instanceof Promise) throwAsyncKey(retryResult);
             if (retryResult.issues.length === 0) {
               keyResult = retryResult;
@@ -3872,7 +3893,7 @@ export const $ZodRecord: core.$constructor<$ZodRecord> = /*@__PURE__*/ core.$con
           if (keyResult.issues.length) {
             if (def.mode === "loose") {
               // pass through unchanged, except __proto__, which would replace the result prototype
-              if (key !== "__proto__") payload.value[key] = input[key];
+              if (key !== "__proto__") out[key] = input[key];
             } else if (values) {
               unrecognized = unrecognized ?? [];
               unrecognized.push(key as string);
@@ -3892,10 +3913,11 @@ export const $ZodRecord: core.$constructor<$ZodRecord> = /*@__PURE__*/ core.$con
           }
 
           // never write an input __proto__, even renamed, nor a key normalized into __proto__
-          const outKey = util.toPropertyKey(keyResult.value);
+          const kv = keyResult.value;
+          const outKey = typeof kv === "string" || typeof kv === "symbol" ? kv : util.toPropertyKey(kv);
           if (key === "__proto__" || outKey === "__proto__") continue;
 
-          const result = def.valueType._zod.run({ value: input[key], issues: [] }, ctx);
+          const result = valZod.run({ value: input[key], issues: [] }, ctx);
 
           if (result instanceof Promise) {
             proms ??= [];
@@ -3904,14 +3926,14 @@ export const $ZodRecord: core.$constructor<$ZodRecord> = /*@__PURE__*/ core.$con
                 if (result.issues.length) {
                   util.pushPrefixed(payload.issues, key, result.issues);
                 }
-                payload.value[outKey] = result.value;
+                out[outKey] = result.value;
               })
             );
           } else {
             if (result.issues.length) {
               util.pushPrefixed(payload.issues, key, result.issues);
             }
-            payload.value[outKey] = result.value;
+            out[outKey] = result.value;
           }
         }
 
@@ -3983,7 +4005,10 @@ export const $ZodMap: core.$constructor<$ZodMap> = /*@__PURE__*/ core.$construct
     }
 
     let proms: Promise<any>[] | undefined;
-    payload.value = memo ? memo.alloc(inst, payload, new Map(), ctx) : new Map();
+    const out = memo ? memo.alloc(inst, payload, new Map(), ctx) : new Map();
+    payload.value = out;
+    const keyZod = def.keyType._zod;
+    const valZod = def.valueType._zod;
     const abortEarly = ctx?.abortEarly;
     let seen = payload.issues.length;
 
@@ -3993,10 +4018,10 @@ export const $ZodMap: core.$constructor<$ZodMap> = /*@__PURE__*/ core.$construct
           if (util.aborted(payload, seen)) break;
           seen = payload.issues.length;
         }
-        const keyResult = def.keyType._zod.run({ value: key, issues: [] }, ctx);
+        const keyResult = keyZod.run({ value: key, issues: [] }, ctx);
         let valueResult: util.MaybeAsync<ParsePayload>;
         try {
-          valueResult = def.valueType._zod.run({ value: value, issues: [] }, ctx);
+          valueResult = valZod.run({ value: value, issues: [] }, ctx);
         } catch (err) {
           if (keyResult instanceof Promise) keyResult.catch(() => {});
           throw err;
@@ -4009,6 +4034,8 @@ export const $ZodMap: core.$constructor<$ZodMap> = /*@__PURE__*/ core.$construct
               handleMapResult(keyResult, valueResult, payload, key, input, inst);
             })
           );
+        } else if (keyResult.issues.length === 0 && valueResult.issues.length === 0) {
+          out.set(keyResult.value, valueResult.value);
         } else {
           handleMapResult(keyResult as ParsePayload, valueResult as ParsePayload, payload, key, input, inst);
         }
@@ -4108,7 +4135,9 @@ export const $ZodSet: core.$constructor<$ZodSet> = /*@__PURE__*/ core.$construct
     }
 
     let proms: Promise<any>[] | undefined;
-    payload.value = memo ? memo.alloc(inst, payload, new Set(), ctx) : new Set();
+    const out = memo ? memo.alloc(inst, payload, new Set(), ctx) : new Set();
+    payload.value = out;
+    const valZod = def.valueType._zod;
     const abortEarly = ctx?.abortEarly;
     let seen = payload.issues.length;
     try {
@@ -4117,11 +4146,15 @@ export const $ZodSet: core.$constructor<$ZodSet> = /*@__PURE__*/ core.$construct
           if (util.aborted(payload, seen)) break;
           seen = payload.issues.length;
         }
-        const result = def.valueType._zod.run({ value: item, issues: [] }, ctx);
+        const result = valZod.run({ value: item, issues: [] }, ctx);
         if (result instanceof Promise) {
           proms ??= [];
           proms.push(result.then((result) => handleSetResult(result, payload)));
-        } else handleSetResult(result, payload);
+        } else if (result.issues.length === 0) {
+          out.add(result.value);
+        } else {
+          handleSetResult(result, payload);
+        }
       }
     } catch (err) {
       if (proms) silenceAsync(proms);

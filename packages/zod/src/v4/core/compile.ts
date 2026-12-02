@@ -2650,9 +2650,11 @@ function generateRecordCheck(
 
     // strict rejects unrecognized keys; loose passes them through only when building output
     if (!isLoose || outputVar) {
+      const hasOwnConst = addConstant(ctx, Object.prototype.hasOwnProperty);
       const knownKeysConst = addConstant(ctx, new Set(inputKeys));
       doc.write(`for (const ${kVar} in ${accessor}) {`);
       doc.indented((d) => {
+        d.write(`if (!${hasOwnConst}.call(${accessor}, ${kVar})) continue;`);
         d.write(`if (${knownKeysConst}.has(${kVar})) continue;`);
         if (isLoose) {
           d.write(`if (${kVar} !== "__proto__") ${outputVar}[${kVar}] = ${accessor}[${kVar}];`);
