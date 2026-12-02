@@ -42,6 +42,64 @@ function _setJSONSchemaProcessor(inst: { _zod: any }, processor: Processor<any>)
 }
 
 // Methods live on each concrete constructor's prototype and materialize per instance on first access, so a schema only pays for what it is asked for.
+const _OP = Object.prototype;
+function _fastOwn<T>(inst: object, key: PropertyKey, value: T, enumerable = true): T {
+  if ("get" in _OP || "set" in _OP) return util.own(inst, key, value, enumerable);
+  Object.defineProperty(inst, key, { configurable: true, writable: true, enumerable, value });
+  return value;
+}
+function _fastHide<T>(inst: object, key: PropertyKey, value: T): T {
+  return _fastOwn(inst, key, value, false);
+}
+
+// pre-wrap classic prototype tables so `util.members` installs accessors backed by `_fastOwn` instead of null-proto `defineProperty`
+// @__NO_SIDE_EFFECTS__
+function _classicProto<T>(table: util.ProtoOf<T>): util.ProtoOf<T> {
+  const out: any = Object.create(null);
+  const keys = Object.keys(table);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i]!;
+    const desc = Object.getOwnPropertyDescriptor(table, key);
+    if (!desc) continue;
+    if (Object.prototype.hasOwnProperty.call(desc, "get")) {
+      util.defProp(out, key, desc);
+    } else {
+      const fn = desc.value;
+      util.defProp(out, key, {
+        configurable: true,
+        enumerable: true,
+        get(this: any) {
+          return this == null ? fn : _fastOwn(this, key, fn.bind(this));
+        },
+        set(this: any, value: unknown) {
+          _fastOwn(this, key, value);
+        },
+      });
+    }
+  }
+  return out;
+}
+
+// @__NO_SIDE_EFFECTS__
+function _classicDerived<T>(computes: { [K in keyof T]?: (inst: T) => T[K] }, table: util.ProtoOf<T>): util.ProtoOf<T> {
+  const out = _classicProto(table);
+  const keys = Object.keys(computes);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i]!;
+    const compute = (computes as any)[key]!;
+    util.defProp(out, key, {
+      configurable: true,
+      enumerable: true,
+      get(this: T) {
+        return _fastOwn(this as object, key, compute(this));
+      },
+      set(this: T, value: unknown) {
+        _fastOwn(this as object, key, value);
+      },
+    });
+  }
+  return out;
+}
 
 ///////////////////////////////////////////
 ///////////////////////////////////////////
@@ -251,10 +309,10 @@ function _rawSafeEncode(this: any, data: unknown, params?: any) {
 function _materializeParse(self: any, key: "parse" | "decode"): any {
   const fn = (data: unknown, params?: any) => parse.parse(self, data, params, opts);
   const opts = { callee: fn };
-  return util.own(self, key, fn);
+  return _fastOwn(self, key, fn);
 }
 function _materializeSafeParse(self: any, key: "safeParse" | "safeDecode"): any {
-  return util.own(self, key, (data: unknown, params?: any) => parse.safeParse(self, data, params));
+  return _fastOwn(self, key, (data: unknown, params?: any) => parse.safeParse(self, data, params));
 }
 
 export const ZodType: core.$constructor<ZodType> = /*@__PURE__*/ core.$constructor<ZodType>(
@@ -268,7 +326,7 @@ export const ZodType: core.$constructor<ZodType> = /*@__PURE__*/ core.$construct
 
     return inst;
   },
-  {
+  /*@__PURE__*/ _classicProto<ZodType>({
     check(...chks) {
       return _check(this, chks);
     },
@@ -359,7 +417,7 @@ export const ZodType: core.$constructor<ZodType> = /*@__PURE__*/ core.$construct
     },
     // Overrides core's `~standard` to add `jsonSchema`. Must stay a prototype entry: redefining it per instance demotes instances to dictionary mode.
     get "~standard"(): ZodType["~standard"] {
-      return util.hide(this, "~standard", {
+      return _fastHide(this, "~standard", {
         ...core.standardProps(this),
         jsonSchema: {
           input: createStandardJSONSchemaMethod(this, "input"),
@@ -368,14 +426,14 @@ export const ZodType: core.$constructor<ZodType> = /*@__PURE__*/ core.$construct
       } as ZodType["~standard"]);
     },
     set "~standard"(value: ZodType["~standard"]) {
-      util.own(this, "~standard", value);
+      _fastOwn(this, "~standard", value);
     },
     // materialize direct closures instead of fn.bind(this) trampolines on hot sync parse/validate/codec paths, and hoist { callee } once per instance
     get parse(): ZodType["parse"] {
       return this == null ? (_rawParse as any) : _materializeParse(this, "parse");
     },
     set parse(value: ZodType["parse"]) {
-      util.own(this, "parse", value);
+      _fastOwn(this, "parse", value);
     },
     parseAsync: async function _parseAsync(data, params) {
       return await parse.parseAsync(this, data, params, { callee: _parseAsync });
@@ -384,7 +442,7 @@ export const ZodType: core.$constructor<ZodType> = /*@__PURE__*/ core.$construct
       return this == null ? (_rawSafeParse as any) : _materializeSafeParse(this, "safeParse");
     },
     set safeParse(value: ZodType["safeParse"]) {
-      util.own(this, "safeParse", value);
+      _fastOwn(this, "safeParse", value);
     },
     async safeParseAsync(data, params) {
       return parse.safeParseAsync(this, data, params);
@@ -394,14 +452,14 @@ export const ZodType: core.$constructor<ZodType> = /*@__PURE__*/ core.$construct
       return this?.safeParseAsync;
     },
     set spa(value: ZodType["safeParseAsync"]) {
-      util.own(this, "spa", value);
+      _fastOwn(this, "spa", value);
     },
     get validate(): ZodType["validate"] {
       if (this == null) return _rawValidate as any;
-      return util.own(this, "validate", ((data: unknown, params?: any) => parse.validate(this, data, params)) as any);
+      return _fastOwn(this, "validate", ((data: unknown, params?: any) => parse.validate(this, data, params)) as any);
     },
     set validate(value: ZodType["validate"]) {
-      util.own(this, "validate", value);
+      _fastOwn(this, "validate", value);
     },
     validateAsync(data, params) {
       return parse.validateAsync(this, data, params);
@@ -410,16 +468,16 @@ export const ZodType: core.$constructor<ZodType> = /*@__PURE__*/ core.$construct
       if (this == null) return _rawEncode as any;
       const fn = (data: unknown, params?: any) => parse.encode(this, data, params, opts);
       const opts = { callee: fn };
-      return util.own(this, "encode", fn as any);
+      return _fastOwn(this, "encode", fn as any);
     },
     set encode(value: ZodType["encode"]) {
-      util.own(this, "encode", value);
+      _fastOwn(this, "encode", value);
     },
     get decode(): ZodType["decode"] {
       return this == null ? (_rawParse as any) : _materializeParse(this, "decode");
     },
     set decode(value: ZodType["decode"]) {
-      util.own(this, "decode", value);
+      _fastOwn(this, "decode", value);
     },
     encodeAsync: async function _encodeAsync(data, params) {
       return await parse.encodeAsync(this, data, params, { callee: _encodeAsync });
@@ -429,17 +487,17 @@ export const ZodType: core.$constructor<ZodType> = /*@__PURE__*/ core.$construct
     },
     get safeEncode(): ZodType["safeEncode"] {
       if (this == null) return _rawSafeEncode as any;
-      return util.own(this, "safeEncode", ((data: unknown, params?: any) =>
+      return _fastOwn(this, "safeEncode", ((data: unknown, params?: any) =>
         parse.safeEncode(this, data, params)) as any);
     },
     set safeEncode(value: ZodType["safeEncode"]) {
-      util.own(this, "safeEncode", value);
+      _fastOwn(this, "safeEncode", value);
     },
     get safeDecode(): ZodType["safeDecode"] {
       return this == null ? (_rawSafeParse as any) : _materializeSafeParse(this, "safeDecode");
     },
     set safeDecode(value: ZodType["safeDecode"]) {
-      util.own(this, "safeDecode", value);
+      _fastOwn(this, "safeDecode", value);
     },
     async safeEncodeAsync(data, params) {
       return parse.safeEncodeAsync(this, data, params);
@@ -458,7 +516,7 @@ export const ZodType: core.$constructor<ZodType> = /*@__PURE__*/ core.$construct
     get _def(): core.$ZodTypeDef {
       return (this as unknown as ZodType)._zod.def;
     },
-  }
+  })
 );
 
 // ZodString
@@ -497,36 +555,36 @@ export const _ZodString: core.$constructor<_ZodString> = /*@__PURE__*/ core.$con
 
     _setJSONSchemaProcessor(inst, processors.stringProcessor);
   },
-  /*@__PURE__*/ util.derived<_ZodString>(
+  /*@__PURE__*/ _classicDerived<_ZodString>(
     {
       format: (inst) => processors.aggregateChecks(inst).format ?? null,
       minLength: (inst) => processors.aggregateChecks<number>(inst).minimum ?? null,
       maxLength: (inst) => processors.aggregateChecks<number>(inst).maximum ?? null,
     },
     {
-      regex(...args) {
-        return _addCheck(this, (checks.regex as any)(...args));
+      regex(regex, params) {
+        return _addCheck(this, checks.regex(regex, params));
       },
-      includes(...args) {
-        return _addCheck(this, (checks.includes as any)(...args));
+      includes(value, params) {
+        return _addCheck(this, checks.includes(value, params));
       },
-      startsWith(...args) {
-        return _addCheck(this, (checks.startsWith as any)(...args));
+      startsWith(value, params) {
+        return _addCheck(this, checks.startsWith(value, params));
       },
-      endsWith(...args) {
-        return _addCheck(this, (checks.endsWith as any)(...args));
+      endsWith(value, params) {
+        return _addCheck(this, checks.endsWith(value, params));
       },
-      min(...args) {
-        return _addCheck(this, (checks.minLength as any)(...args));
+      min(minLength, params) {
+        return _addCheck(this, checks.minLength(minLength, params));
       },
-      max(...args) {
-        return _addCheck(this, (checks.maxLength as any)(...args));
+      max(maxLength, params) {
+        return _addCheck(this, checks.maxLength(maxLength, params));
       },
-      length(...args) {
-        return _addCheck(this, (checks.length as any)(...args));
+      length(len, params) {
+        return _addCheck(this, checks.length(len, params));
       },
-      nonempty(...args) {
-        return _addCheck(this, (checks.minLength as any)(1, ...args));
+      nonempty(params) {
+        return _addCheck(this, checks.minLength(1, params));
       },
       lowercase(params) {
         return _addCheck(this, checks.lowercase(params));
@@ -537,8 +595,8 @@ export const _ZodString: core.$constructor<_ZodString> = /*@__PURE__*/ core.$con
       trim() {
         return _addCheck(this, checks.trim());
       },
-      normalize(...args) {
-        return _addCheck(this, checks.normalize(...args));
+      normalize(form) {
+        return _addCheck(this, checks.normalize(form));
       },
       toLowerCase() {
         return _addCheck(this, checks.toLowerCase());
@@ -633,10 +691,9 @@ export interface ZodString extends _ZodString<core.$ZodStringInternals<string>> 
 export const ZodString: core.$constructor<ZodString> = /*@__PURE__*/ core.$constructor<ZodString>(
   "ZodString",
   (inst, def) => {
-    core.$ZodString.init(inst, def);
     _ZodString.init(inst, def);
   },
-  {
+  /*@__PURE__*/ _classicProto<ZodString>({
     email(params) {
       return _addCheck(this, core._email(ZodEmail, params));
     },
@@ -715,7 +772,7 @@ export const ZodString: core.$constructor<ZodString> = /*@__PURE__*/ core.$const
     duration(params) {
       return _addCheck(this, core._isoDuration(ZodISODuration, params as any));
     },
-  }
+  })
 );
 
 export function string(params?: string | core.$ZodStringParams): ZodString;
@@ -1257,7 +1314,7 @@ export const ZodNumber: core.$constructor<ZodNumber> = /*@__PURE__*/ core.$const
     _setJSONSchemaProcessor(inst, processors.numberProcessor);
     inst.isFinite = true;
   },
-  /*@__PURE__*/ util.derived<ZodNumber>(
+  /*@__PURE__*/ _classicDerived<ZodNumber>(
     {
       minValue: (inst) => {
         const { minimum, exclusiveMinimum } = processors.aggregateChecks<number>(inst);
@@ -1413,7 +1470,7 @@ export const ZodBigInt: core.$constructor<ZodBigInt> = /*@__PURE__*/ core.$const
     ZodType.init(inst, def);
     _setJSONSchemaProcessor(inst, processors.bigintProcessor);
   },
-  /*@__PURE__*/ util.derived<ZodBigInt>(
+  /*@__PURE__*/ _classicDerived<ZodBigInt>(
     {
       minValue: (inst) => processors.aggregateChecks<bigint>(inst).minimum ?? null,
       maxValue: (inst) => processors.aggregateChecks<bigint>(inst).maximum ?? null,
@@ -1595,7 +1652,7 @@ export const ZodDate: core.$constructor<ZodDate> = /*@__PURE__*/ core.$construct
     ZodType.init(inst, def);
     _setJSONSchemaProcessor(inst, processors.dateProcessor);
   },
-  /*@__PURE__*/ util.derived<ZodDate>(
+  /*@__PURE__*/ _classicDerived<ZodDate>(
     {
       minDate: (inst) => {
         const { minimum } = processors.aggregateChecks<Date>(inst);
@@ -1644,7 +1701,7 @@ export const ZodArray: core.$constructor<ZodArray> = /*@__PURE__*/ core.$constru
 
     inst.element = def.element;
   },
-  {
+  /*@__PURE__*/ _classicProto<ZodArray>({
     min(n, params) {
       return _addCheck(this, checks.minLength(n, params));
     },
@@ -1660,7 +1717,7 @@ export const ZodArray: core.$constructor<ZodArray> = /*@__PURE__*/ core.$constru
     unwrap() {
       return this.element;
     },
-  }
+  })
 );
 
 export function array<T extends core.SomeType>(element: T, params?: string | core.$ZodArrayParams): ZodArray<T> {
@@ -1793,7 +1850,7 @@ export const ZodObject: core.$constructor<ZodObject> = /*@__PURE__*/ core.$const
 
     util.installLazyProp(inst, "shape", _getShape, false);
   },
-  {
+  /*@__PURE__*/ _classicProto<ZodObject>({
     keyof() {
       return _enum(Object.keys(this._zod.def.shape));
     },
@@ -1828,16 +1885,16 @@ export const ZodObject: core.$constructor<ZodObject> = /*@__PURE__*/ core.$const
     omit(mask) {
       return util.omit(this, mask);
     },
-    partial(...args) {
-      return util.partial(ZodOptional, this, args[0]);
+    partial(mask?: any) {
+      return util.partial(ZodOptional, this, mask);
     },
-    exactPartial(...args) {
-      return util.partial(ZodExactOptional, this, args[0], "exactPartial");
+    exactPartial(mask?: any) {
+      return util.partial(ZodExactOptional, this, mask, "exactPartial");
     },
-    required(...args) {
-      return util.required(ZodNonOptional, this, args[0]);
+    required(mask?: any) {
+      return util.required(ZodNonOptional, this, mask);
     },
-  }
+  })
 );
 
 export function object<T extends core.$ZodLooseShape = Partial<Record<never, core.SomeType>>>(
@@ -1902,11 +1959,11 @@ export function union<const T extends readonly core.SomeType[]>(
   options: T,
   params?: string | core.$ZodUnionParams
 ): ZodUnion<T> {
-  return new ZodUnion({
-    type: "union",
-    options: options as any as core.$ZodType[],
-    ...util.normalizeParams(params),
-  }) as any;
+  return new ZodUnion(
+    params
+      ? { type: "union", options: options as any as core.$ZodType[], ...util.normalizeParams(params) }
+      : { type: "union", options: options as any as core.$ZodType[] }
+  ) as any;
 }
 
 // ZodXor
@@ -1930,12 +1987,11 @@ export function xor<const T extends readonly core.SomeType[]>(
   options: T,
   params?: string | core.$ZodXorParams
 ): ZodXor<T> {
-  return new ZodXor({
-    type: "union",
-    options: options as any as core.$ZodType[],
-    inclusive: false,
-    ...util.normalizeParams(params),
-  }) as any;
+  return new ZodXor(
+    params
+      ? { type: "union", options: options as any as core.$ZodType[], inclusive: false, ...util.normalizeParams(params) }
+      : { type: "union", options: options as any as core.$ZodType[], inclusive: false }
+  ) as any;
 }
 
 // ZodDiscriminatedUnion
@@ -1964,13 +2020,11 @@ export function discriminatedUnion<
   options: Types,
   params?: string | core.$ZodDiscriminatedUnionParams
 ): ZodDiscriminatedUnion<Types, Disc> {
-  // const [options, params] = args;
-  return new ZodDiscriminatedUnion({
-    type: "union",
-    options: options as any as core.$ZodType[],
-    discriminator,
-    ...util.normalizeParams(params),
-  }) as any;
+  return new ZodDiscriminatedUnion(
+    params
+      ? { type: "union", options: options as any as core.$ZodType[], discriminator, ...util.normalizeParams(params) }
+      : { type: "union", options: options as any as core.$ZodType[], discriminator }
+  ) as any;
 }
 
 // ZodIntersection
@@ -2019,7 +2073,7 @@ export const ZodTuple: core.$constructor<ZodTuple> = /*@__PURE__*/ core.$constru
     ZodType.init(inst, def);
     _setJSONSchemaProcessor(inst, processors.tupleProcessor);
   },
-  {
+  /*@__PURE__*/ _classicProto<ZodTuple>({
     rest(rest) {
       return core.clone(this, {
         ...this._zod.def,
@@ -2035,7 +2089,7 @@ export const ZodTuple: core.$constructor<ZodTuple> = /*@__PURE__*/ core.$constru
         items: def.items.map((item) => new ZodOptional({ type: "optional", innerType: item })),
       }) as any;
     },
-  }
+  })
 );
 
 export function tuple<T extends readonly [core.SomeType, ...core.SomeType[]]>(
@@ -2056,12 +2110,11 @@ export function tuple(
   const hasRest = _paramsOrRest instanceof core.$ZodType;
   const params = hasRest ? _params : _paramsOrRest;
   const rest = hasRest ? _paramsOrRest : null;
-  return new ZodTuple({
-    type: "tuple",
-    items: items as any as core.$ZodType[],
-    rest,
-    ...util.normalizeParams(params),
-  });
+  return new ZodTuple(
+    params
+      ? { type: "tuple", items: items as any as core.$ZodType[], rest, ...util.normalizeParams(params) }
+      : { type: "tuple", items: items as any as core.$ZodType[], rest }
+  );
 }
 
 // ZodRecord
@@ -2091,19 +2144,23 @@ export function record<Key extends core.$ZodRecordKey, Value extends core.SomeTy
 ): ZodRecord<Key, Value> {
   // v3-compat: z.record(valueType, params?) — defaults keyType to z.string()
   if (!valueType || !(valueType as any)._zod) {
-    return new ZodRecord({
-      type: "record",
-      keyType: string() as any,
-      valueType: keyType as any as core.$ZodType,
-      ...util.normalizeParams(valueType as string | core.$ZodRecordParams | undefined),
-    }) as any;
+    const p = valueType as string | core.$ZodRecordParams | undefined;
+    return new ZodRecord(
+      p
+        ? {
+            type: "record",
+            keyType: string() as any,
+            valueType: keyType as any as core.$ZodType,
+            ...util.normalizeParams(p),
+          }
+        : { type: "record", keyType: string() as any, valueType: keyType as any as core.$ZodType }
+    ) as any;
   }
-  return new ZodRecord({
-    type: "record",
-    keyType,
-    valueType: valueType as any as core.$ZodType,
-    ...util.normalizeParams(params),
-  }) as any;
+  return new ZodRecord(
+    params
+      ? { type: "record", keyType, valueType: valueType as any as core.$ZodType, ...util.normalizeParams(params) }
+      : { type: "record", keyType, valueType: valueType as any as core.$ZodType }
+  ) as any;
 }
 // type alksjf = core.output<core.$ZodRecordKey>;
 export function partialRecord<Key extends core.$ZodRecordKey, Value extends core.SomeType>(
@@ -2111,13 +2168,11 @@ export function partialRecord<Key extends core.$ZodRecordKey, Value extends core
   valueType: Value,
   params?: string | core.$ZodRecordParams
 ): ZodRecord<Key & core.$partial, Value> {
-  return new ZodRecord({
-    type: "record",
-    keyType,
-    valueType: valueType as any,
-    ...util.normalizeParams(params),
-    partial: true,
-  }) as any;
+  return new ZodRecord(
+    params
+      ? { type: "record", keyType, valueType: valueType as any, ...util.normalizeParams(params), partial: true }
+      : { type: "record", keyType, valueType: valueType as any, partial: true }
+  ) as any;
 }
 
 export function looseRecord<Key extends core.$ZodRecordKey, Value extends core.SomeType>(
@@ -2125,13 +2180,17 @@ export function looseRecord<Key extends core.$ZodRecordKey, Value extends core.S
   valueType: Value,
   params?: string | core.$ZodRecordParams
 ): ZodRecord<Key, Value> {
-  return new ZodRecord({
-    type: "record",
-    keyType,
-    valueType: valueType as any as core.$ZodType,
-    mode: "loose",
-    ...util.normalizeParams(params),
-  }) as any;
+  return new ZodRecord(
+    params
+      ? {
+          type: "record",
+          keyType,
+          valueType: valueType as any as core.$ZodType,
+          mode: "loose",
+          ...util.normalizeParams(params),
+        }
+      : { type: "record", keyType, valueType: valueType as any as core.$ZodType, mode: "loose" }
+  ) as any;
 }
 
 // ZodMap
@@ -2146,7 +2205,7 @@ export interface ZodMap<Key extends core.SomeType = core.$ZodType, Value extends
   max(maxSize: number, params?: string | core.$ZodCheckMaxSizeParams): this;
   size(size: number, params?: string | core.$ZodCheckSizeEqualsParams): this;
 }
-const _sizeProto = {
+const _sizeProto = /*@__PURE__*/ _classicProto({
   min(this: any, minSize: number, params?: string | core.$ZodCheckMinSizeParams) {
     return _addCheck(this, core._minSize(minSize, params));
   },
@@ -2159,7 +2218,7 @@ const _sizeProto = {
   size(this: any, size: number, params?: string | core.$ZodCheckSizeEqualsParams) {
     return _addCheck(this, core._size(size, params));
   },
-};
+});
 
 export const ZodMap: core.$constructor<ZodMap> = /*@__PURE__*/ core.$constructor<ZodMap>(
   "ZodMap",
@@ -2253,7 +2312,7 @@ export const ZodEnum: core.$constructor<ZodEnum> = /*@__PURE__*/ core.$construct
 
     inst.enum = def.entries;
   },
-  /*@__PURE__*/ util.derived<ZodEnum>(
+  /*@__PURE__*/ _classicDerived<ZodEnum>(
     {
       // derive options from entries rather than _zod.values so aliases and -0 survive while numeric reverse mappings stay out
       options: (inst) => util.getEnumValues(inst._zod.def.entries),
@@ -2264,7 +2323,7 @@ export const ZodEnum: core.$constructor<ZodEnum> = /*@__PURE__*/ core.$construct
         const newEntries: Record<string, any> = {};
         for (const value of values) {
           assertEnumKey(def.entries, value);
-          util.own(newEntries, value, def.entries[value]);
+          _fastOwn(newEntries, value, def.entries[value]);
         }
         return new ZodEnum({
           ...def,
@@ -2302,13 +2361,20 @@ function _enum<const T extends readonly string[]>(
 ): ZodEnum<util.ToEnum<T[number]>>;
 function _enum<const T extends util.EnumLike>(entries: T, params?: string | core.$ZodEnumParams): ZodEnum<T>;
 function _enum(values: any, params?: string | core.$ZodEnumParams) {
-  const entries: any = Array.isArray(values) ? Object.fromEntries(values.map((v) => [v, v])) : values;
+  let entries: any;
+  if (Array.isArray(values)) {
+    entries = {};
+    for (let i = 0; i < values.length; i++) {
+      const v = values[i];
+      util.assignProp(entries, v, v);
+    }
+  } else {
+    entries = values;
+  }
 
-  return new ZodEnum({
-    type: "enum",
-    entries,
-    ...util.normalizeParams(params),
-  }) as any;
+  return new ZodEnum(
+    params ? { type: "enum", entries, ...util.normalizeParams(params) } : { type: "enum", entries }
+  ) as any;
 }
 export { _enum as enum };
 
@@ -2343,7 +2409,7 @@ export const ZodLiteral: core.$constructor<ZodLiteral> = /*@__PURE__*/ core.$con
     ZodType.init(inst, def);
     _setJSONSchemaProcessor(inst, processors.literalProcessor);
   },
-  /*@__PURE__*/ util.derived<ZodLiteral>(
+  /*@__PURE__*/ _classicDerived<ZodLiteral>(
     {
       values: (inst) => new Set(inst._zod.def.values),
     },
@@ -2369,11 +2435,10 @@ export function literal<const T extends util.Literal>(
   params?: string | core.$ZodLiteralParams
 ): ZodLiteral<T>;
 export function literal(value: any, params: any) {
-  return new ZodLiteral({
-    type: "literal",
-    values: Array.isArray(value) ? value : [value],
-    ...util.normalizeParams(params),
-  });
+  const values = Array.isArray(value) ? value : [value];
+  return new ZodLiteral(
+    params ? { type: "literal", values, ...util.normalizeParams(params) } : { type: "literal", values }
+  );
 }
 
 // ZodFile
@@ -2390,7 +2455,7 @@ export const ZodFile: core.$constructor<ZodFile> = /*@__PURE__*/ core.$construct
     ZodType.init(inst, def);
     _setJSONSchemaProcessor(inst, processors.fileProcessor);
   },
-  {
+  /*@__PURE__*/ _classicProto<ZodFile>({
     min(size, params) {
       return _addCheck(this, core._minSize(size, params));
     },
@@ -2400,7 +2465,7 @@ export const ZodFile: core.$constructor<ZodFile> = /*@__PURE__*/ core.$construct
     mime(types, params) {
       return _addCheck(this, core._mime(Array.isArray(types) ? types : [types], params));
     },
-  }
+  })
 );
 
 export function file(params?: string | core.$ZodFileParams): ZodFile {
@@ -2475,11 +2540,11 @@ export interface ZodOptional<out T extends core.SomeType = core.$ZodType>
   "~standard": ZodStandardSchemaWithJSON<this>;
   unwrap(): T;
 }
-const _unwrapProto = {
+const _unwrapProto = /*@__PURE__*/ _classicProto({
   unwrap(this: any) {
     return this._zod.def.innerType;
   },
-};
+});
 
 export const ZodOptional: core.$constructor<ZodOptional> = /*@__PURE__*/ core.$constructor<ZodOptional>(
   "ZodOptional",
@@ -2567,7 +2632,7 @@ export const ZodDefault: core.$constructor<ZodDefault> = /*@__PURE__*/ core.$con
     ZodType.init(inst, def);
     _setJSONSchemaProcessor(inst, processors.defaultProcessor);
   },
-  {
+  /*@__PURE__*/ _classicProto<ZodDefault>({
     unwrap() {
       return this._zod.def.innerType;
     },
@@ -2576,9 +2641,9 @@ export const ZodDefault: core.$constructor<ZodDefault> = /*@__PURE__*/ core.$con
       return this?.unwrap;
     },
     set removeDefault(value: ZodDefault["unwrap"]) {
-      util.own(this, "removeDefault", value);
+      _fastOwn(this, "removeDefault", value);
     },
-  }
+  })
 );
 
 export function _default<T extends core.SomeType>(
@@ -2633,11 +2698,11 @@ export function nonoptional<T extends core.SomeType>(
   innerType: T,
   params?: string | core.$ZodNonOptionalParams
 ): ZodNonOptional<T> {
-  return new ZodNonOptional({
-    type: "nonoptional",
-    innerType: innerType as any as core.$ZodType,
-    ...util.normalizeParams(params),
-  }) as any;
+  return new ZodNonOptional(
+    params
+      ? { type: "nonoptional", innerType: innerType as any as core.$ZodType, ...util.normalizeParams(params) }
+      : { type: "nonoptional", innerType: innerType as any as core.$ZodType }
+  ) as any;
 }
 
 // ZodSuccess
@@ -2680,7 +2745,7 @@ export const ZodCatch: core.$constructor<ZodCatch> = /*@__PURE__*/ core.$constru
     ZodType.init(inst, def);
     _setJSONSchemaProcessor(inst, processors.catchProcessor);
   },
-  {
+  /*@__PURE__*/ _classicProto<ZodCatch>({
     unwrap() {
       return this._zod.def.innerType;
     },
@@ -2689,9 +2754,9 @@ export const ZodCatch: core.$constructor<ZodCatch> = /*@__PURE__*/ core.$constru
       return this?.unwrap;
     },
     set removeCatch(value: ZodCatch["unwrap"]) {
-      util.own(this, "removeCatch", value);
+      _fastOwn(this, "removeCatch", value);
     },
-  }
+  })
 );
 
 function _catch<T extends core.SomeType>(
@@ -2873,11 +2938,11 @@ export const ZodLazy: core.$constructor<ZodLazy> = /*@__PURE__*/ core.$construct
     ZodType.init(inst, def);
     _setJSONSchemaProcessor(inst, processors.lazyProcessor);
   },
-  {
+  /*@__PURE__*/ _classicProto<ZodLazy>({
     unwrap() {
       return this._zod.def.getter();
     },
-  }
+  })
 );
 
 export function lazy<T extends core.SomeType>(getter: () => T): ZodLazy<T> {
@@ -3050,12 +3115,12 @@ export const ZodInstanceOf: core.$constructor<ZodInstanceOf> = /*@__PURE__*/ cor
     }
     ZodCustom.init(inst, def);
   },
-  {
+  /*@__PURE__*/ _classicProto<ZodInstanceOf>({
     properties(shape: core.$ZodShape, params?: string | core.$ZodCheckPropertiesParams) {
       // asserts in place, so the narrowed output type is truthful without a wrapper
       return _addCheck(this, core._properties(shape, params)) as any;
     },
-  }
+  })
 );
 
 function _instanceof<T extends typeof util.Class>(

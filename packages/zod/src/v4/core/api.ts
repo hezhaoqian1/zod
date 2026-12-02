@@ -68,7 +68,9 @@ export function _string<T extends schemas.$ZodString>(
   Class: util.SchemaClass<T>,
   params?: string | $ZodStringParams
 ): T {
-  return new Class(snapshotChecks({ type: "string" as const, ...util.normalizeParams(params) }));
+  return new Class(
+    params ? snapshotChecks({ type: "string" as const, ...util.normalizeParams(params) }) : { type: "string" as const }
+  );
 }
 
 // @__NO_SIDE_EFFECTS__
@@ -94,13 +96,11 @@ export function _email<T extends schemas.$ZodEmail>(
   Class: util.SchemaClass<T>,
   params?: string | $ZodEmailParams | $ZodCheckEmailParams
 ): T {
-  return new Class({
-    type: "string",
-    format: "email",
-    check: "string_format",
-    abort: false,
-    ...util.normalizeParams(params),
-  });
+  return new Class(
+    params
+      ? { type: "string", format: "email", check: "string_format", abort: false, ...util.normalizeParams(params) }
+      : { type: "string", format: "email", check: "string_format", abort: false }
+  );
 }
 
 // GUID
@@ -128,13 +128,11 @@ export function _uuid<T extends schemas.$ZodUUID>(
   Class: util.SchemaClass<T>,
   params?: string | $ZodUUIDParams | $ZodCheckUUIDParams
 ): T {
-  return new Class({
-    type: "string",
-    format: "uuid",
-    check: "string_format",
-    abort: false,
-    ...util.normalizeParams(params),
-  });
+  return new Class(
+    params
+      ? { type: "string", format: "uuid", check: "string_format", abort: false, ...util.normalizeParams(params) }
+      : { type: "string", format: "uuid", check: "string_format", abort: false }
+  );
 }
 
 // UUIDv4
@@ -199,13 +197,11 @@ export function _url<T extends schemas.$ZodURL>(
   Class: util.SchemaClass<T>,
   params?: string | $ZodURLParams | $ZodCheckURLParams
 ): T {
-  return new Class({
-    type: "string",
-    format: "url",
-    check: "string_format",
-    abort: false,
-    ...util.normalizeParams(params),
-  });
+  return new Class(
+    params
+      ? { type: "string", format: "url", check: "string_format", abort: false, ...util.normalizeParams(params) }
+      : { type: "string", format: "url", check: "string_format", abort: false }
+  );
 }
 
 // Emoji
@@ -544,15 +540,19 @@ export function _isoDateTime<T extends schemas.$ZodISODateTime>(
   Class: util.SchemaClass<T>,
   params?: string | $ZodISODateTimeParams | $ZodCheckISODateTimeParams
 ): T {
-  return new Class({
-    type: "string",
-    format: "datetime",
-    check: "string_format",
-    offset: false,
-    local: false,
-    precision: null,
-    ...util.normalizeParams(params),
-  });
+  return new Class(
+    params
+      ? {
+          type: "string",
+          format: "datetime",
+          check: "string_format",
+          offset: false,
+          local: false,
+          precision: null,
+          ...util.normalizeParams(params),
+        }
+      : { type: "string", format: "datetime", check: "string_format", offset: false, local: false, precision: null }
+  );
 }
 
 // ISODate
@@ -563,12 +563,11 @@ export function _isoDate<T extends schemas.$ZodISODate>(
   Class: util.SchemaClass<T>,
   params?: string | $ZodISODateParams | $ZodCheckISODateParams
 ): T {
-  return new Class({
-    type: "string",
-    format: "date",
-    check: "string_format",
-    ...util.normalizeParams(params),
-  });
+  return new Class(
+    params
+      ? { type: "string", format: "date", check: "string_format", ...util.normalizeParams(params) }
+      : { type: "string", format: "date", check: "string_format" }
+  );
 }
 
 // ISOTime
@@ -615,7 +614,11 @@ export function _number<T extends schemas.$ZodNumber>(
   Class: util.SchemaClass<T>,
   params?: string | $ZodNumberParams
 ): T {
-  return new Class(snapshotChecks({ type: "number" as const, checks: [], ...util.normalizeParams(params) }));
+  return new Class(
+    params
+      ? snapshotChecks({ type: "number" as const, checks: [], ...util.normalizeParams(params) })
+      : { type: "number" as const, checks: [] }
+  );
 }
 
 // @__NO_SIDE_EFFECTS__
@@ -633,13 +636,11 @@ export function _int<T extends schemas.$ZodNumberFormat>(
   Class: util.SchemaClass<T>,
   params?: string | $ZodCheckNumberFormatParams
 ): T {
-  return new Class({
-    type: "number",
-    check: "number_format",
-    abort: false,
-    format: "safeint",
-    ...util.normalizeParams(params),
-  });
+  return new Class(
+    params
+      ? { type: "number", check: "number_format", abort: false, format: "safeint", ...util.normalizeParams(params) }
+      : { type: "number", check: "number_format", abort: false, format: "safeint" }
+  );
 }
 // @__NO_SIDE_EFFECTS__
 export function _float32<T extends schemas.$ZodNumberFormat>(
@@ -727,10 +728,7 @@ export function _bigint<T extends schemas.$ZodBigInt>(
   Class: util.SchemaClass<T>,
   params?: string | $ZodBigIntParams
 ): T {
-  return new Class({
-    type: "bigint",
-    ...util.normalizeParams(params),
-  });
+  return new Class(params ? { type: "bigint", ...util.normalizeParams(params) } : { type: "bigint" });
 }
 // @__NO_SIDE_EFFECTS__
 export function _coercedBigint<T extends schemas.$ZodBigInt>(
@@ -849,10 +847,7 @@ export function _void<T extends schemas.$ZodVoid>(Class: util.SchemaClass<T>, pa
 export type $ZodDateParams = TypeParams<schemas.$ZodDate, "coerce">;
 // @__NO_SIDE_EFFECTS__
 export function _date<T extends schemas.$ZodDate>(Class: util.SchemaClass<T>, params?: string | $ZodDateParams): T {
-  return new Class({
-    type: "date",
-    ...util.normalizeParams(params),
-  });
+  return new Class(params ? { type: "date", ...util.normalizeParams(params) } : { type: "date" });
 }
 // @__NO_SIDE_EFFECTS__
 export function _coercedDate<T extends schemas.$ZodDate>(
@@ -884,12 +879,11 @@ export function _lt(
   value: util.Numeric,
   params?: string | $ZodCheckLessThanParams
 ): checks.$ZodCheckLessThan<util.Numeric> {
-  return new checks.$ZodCheckLessThan({
-    check: "less_than",
-    ...util.normalizeParams(params),
-    value,
-    inclusive: false,
-  });
+  return new checks.$ZodCheckLessThan(
+    params
+      ? { check: "less_than", ...util.normalizeParams(params), value, inclusive: false }
+      : { check: "less_than", value, inclusive: false }
+  );
 }
 
 // @__NO_SIDE_EFFECTS__
@@ -897,13 +891,11 @@ export function _lte(
   value: util.Numeric,
   params?: string | $ZodCheckLessThanParams
 ): checks.$ZodCheckLessThan<util.Numeric> {
-  return new checks.$ZodCheckLessThan({
-    check: "less_than",
-
-    ...util.normalizeParams(params),
-    value,
-    inclusive: true,
-  });
+  return new checks.$ZodCheckLessThan(
+    params
+      ? { check: "less_than", ...util.normalizeParams(params), value, inclusive: true }
+      : { check: "less_than", value, inclusive: true }
+  );
 }
 export {
   /** @deprecated Use `z.lte()` instead. */
@@ -914,23 +906,20 @@ export {
 export type $ZodCheckGreaterThanParams = CheckParams<checks.$ZodCheckGreaterThan, "inclusive" | "value" | "when">;
 // @__NO_SIDE_EFFECTS__
 export function _gt(value: util.Numeric, params?: string | $ZodCheckGreaterThanParams): checks.$ZodCheckGreaterThan {
-  return new checks.$ZodCheckGreaterThan({
-    check: "greater_than",
-
-    ...util.normalizeParams(params),
-    value,
-    inclusive: false,
-  });
+  return new checks.$ZodCheckGreaterThan(
+    params
+      ? { check: "greater_than", ...util.normalizeParams(params), value, inclusive: false }
+      : { check: "greater_than", value, inclusive: false }
+  );
 }
 
 // @__NO_SIDE_EFFECTS__
 export function _gte(value: util.Numeric, params?: string | $ZodCheckGreaterThanParams): checks.$ZodCheckGreaterThan {
-  return new checks.$ZodCheckGreaterThan({
-    check: "greater_than",
-    ...util.normalizeParams(params),
-    value,
-    inclusive: true,
-  });
+  return new checks.$ZodCheckGreaterThan(
+    params
+      ? { check: "greater_than", ...util.normalizeParams(params), value, inclusive: true }
+      : { check: "greater_than", value, inclusive: true }
+  );
 }
 
 export {
@@ -967,11 +956,9 @@ export function _multipleOf(
   value: number | bigint,
   params?: string | $ZodCheckMultipleOfParams
 ): checks.$ZodCheckMultipleOf {
-  return new checks.$ZodCheckMultipleOf({
-    check: "multiple_of",
-    ...util.normalizeParams(params),
-    value,
-  });
+  return new checks.$ZodCheckMultipleOf(
+    params ? { check: "multiple_of", ...util.normalizeParams(params), value } : { check: "multiple_of", value }
+  );
 }
 
 export type $ZodCheckMaxSizeParams = CheckParams<checks.$ZodCheckMaxSize, "maximum" | "when">;
@@ -980,11 +967,9 @@ export function _maxSize(
   maximum: number,
   params?: string | $ZodCheckMaxSizeParams
 ): checks.$ZodCheckMaxSize<util.HasSize> {
-  return new checks.$ZodCheckMaxSize({
-    check: "max_size",
-    ...util.normalizeParams(params),
-    maximum,
-  });
+  return new checks.$ZodCheckMaxSize(
+    params ? { check: "max_size", ...util.normalizeParams(params), maximum } : { check: "max_size", maximum }
+  );
 }
 
 export type $ZodCheckMinSizeParams = CheckParams<checks.$ZodCheckMinSize, "minimum" | "when">;
@@ -993,11 +978,9 @@ export function _minSize(
   minimum: number,
   params?: string | $ZodCheckMinSizeParams
 ): checks.$ZodCheckMinSize<util.HasSize> {
-  return new checks.$ZodCheckMinSize({
-    check: "min_size",
-    ...util.normalizeParams(params),
-    minimum,
-  });
+  return new checks.$ZodCheckMinSize(
+    params ? { check: "min_size", ...util.normalizeParams(params), minimum } : { check: "min_size", minimum }
+  );
 }
 
 export type $ZodCheckSizeEqualsParams = CheckParams<checks.$ZodCheckSizeEquals, "size" | "when">;
@@ -1006,11 +989,9 @@ export function _size(
   size: number,
   params?: string | $ZodCheckSizeEqualsParams
 ): checks.$ZodCheckSizeEquals<util.HasSize> {
-  return new checks.$ZodCheckSizeEquals({
-    check: "size_equals",
-    ...util.normalizeParams(params),
-    size,
-  });
+  return new checks.$ZodCheckSizeEquals(
+    params ? { check: "size_equals", ...util.normalizeParams(params), size } : { check: "size_equals", size }
+  );
 }
 
 export type $ZodCheckMaxLengthParams = CheckParams<checks.$ZodCheckMaxLength, "maximum" | "when">;
@@ -1019,12 +1000,9 @@ export function _maxLength(
   maximum: number,
   params?: string | $ZodCheckMaxLengthParams
 ): checks.$ZodCheckMaxLength<util.HasLength> {
-  const ch = new checks.$ZodCheckMaxLength({
-    check: "max_length",
-    ...util.normalizeParams(params),
-    maximum,
-  });
-  return ch;
+  return new checks.$ZodCheckMaxLength(
+    params ? { check: "max_length", ...util.normalizeParams(params), maximum } : { check: "max_length", maximum }
+  );
 }
 
 export type $ZodCheckMinLengthParams = CheckParams<checks.$ZodCheckMinLength, "minimum" | "when">;
@@ -1033,11 +1011,9 @@ export function _minLength(
   minimum: number,
   params?: string | $ZodCheckMinLengthParams
 ): checks.$ZodCheckMinLength<util.HasLength> {
-  return new checks.$ZodCheckMinLength({
-    check: "min_length",
-    ...util.normalizeParams(params),
-    minimum,
-  });
+  return new checks.$ZodCheckMinLength(
+    params ? { check: "min_length", ...util.normalizeParams(params), minimum } : { check: "min_length", minimum }
+  );
 }
 
 export type $ZodCheckLengthEqualsParams = CheckParams<checks.$ZodCheckLengthEquals, "length" | "when">;
@@ -1046,22 +1022,19 @@ export function _length(
   length: number,
   params?: string | $ZodCheckLengthEqualsParams
 ): checks.$ZodCheckLengthEquals<util.HasLength> {
-  return new checks.$ZodCheckLengthEquals({
-    check: "length_equals",
-    ...util.normalizeParams(params),
-    length,
-  });
+  return new checks.$ZodCheckLengthEquals(
+    params ? { check: "length_equals", ...util.normalizeParams(params), length } : { check: "length_equals", length }
+  );
 }
 
 export type $ZodCheckRegexParams = CheckParams<checks.$ZodCheckRegex, "format" | "pattern" | "when">;
 // @__NO_SIDE_EFFECTS__
 export function _regex(pattern: RegExp, params?: string | $ZodCheckRegexParams): checks.$ZodCheckRegex {
-  return new checks.$ZodCheckRegex({
-    check: "string_format",
-    format: "regex",
-    ...util.normalizeParams(params),
-    pattern,
-  });
+  return new checks.$ZodCheckRegex(
+    params
+      ? { check: "string_format", format: "regex", ...util.normalizeParams(params), pattern }
+      : { check: "string_format", format: "regex", pattern }
+  );
 }
 
 export type $ZodCheckLowerCaseParams = CheckParams<checks.$ZodCheckLowerCase, "format" | "when">;
@@ -1214,14 +1187,9 @@ export function _array<T extends schemas.$ZodType>(
   element: T,
   params?: string | $ZodArrayParams
 ): schemas.$ZodArray<T> {
-  return new Class({
-    type: "array",
-    element,
-    // get element() {
-    //   return element;
-    // },
-    ...util.normalizeParams(params),
-  }) as any;
+  return new Class(
+    params ? { type: "array", element, ...util.normalizeParams(params) } : { type: "array", element }
+  ) as any;
 }
 
 export type $ZodObjectParams = TypeParams<schemas.$ZodObject, "shape" | "catchall">;
@@ -1410,24 +1378,20 @@ export function _enum<T extends util.EnumLike>(
 ): schemas.$ZodEnum<T>;
 // @__NO_SIDE_EFFECTS__
 export function _enum(Class: util.SchemaClass<schemas.$ZodEnum>, values: any, params?: string | $ZodEnumParams) {
-  const entries: any = Array.isArray(values) ? Object.fromEntries(values.map((v) => [v, v])) : values;
-  // if (Array.isArray(values)) {
-  //   for (const value of values) {
-  //     entries[value] = value;
-  //   }
-  // } else {
-  //   Object.assign(entries, values);
-  // }
-  // const entries: util.EnumLike = {};
-  // for (const val of values) {
-  //   entries[val] = val;
-  // }
+  let entries: any;
+  if (Array.isArray(values)) {
+    entries = {};
+    for (let i = 0; i < values.length; i++) {
+      const v = values[i];
+      util.assignProp(entries, v, v);
+    }
+  } else {
+    entries = values;
+  }
 
-  return new Class({
-    type: "enum",
-    entries,
-    ...util.normalizeParams(params),
-  }) as any;
+  return new Class(
+    params ? { type: "enum", entries, ...util.normalizeParams(params) } : { type: "enum", entries }
+  ) as any;
 }
 
 // @__NO_SIDE_EFFECTS__
@@ -1464,11 +1428,8 @@ export function _literal<const T extends util.Literal>(
 ): schemas.$ZodLiteral<T>;
 // @__NO_SIDE_EFFECTS__
 export function _literal(Class: util.SchemaClass<schemas.$ZodLiteral>, value: any, params: any) {
-  return new Class({
-    type: "literal",
-    values: Array.isArray(value) ? value : [value],
-    ...util.normalizeParams(params),
-  });
+  const values = Array.isArray(value) ? value : [value];
+  return new Class(params ? { type: "literal", values, ...util.normalizeParams(params) } : { type: "literal", values });
 }
 
 // ZodFile

@@ -394,4 +394,15 @@ test("getEnumValues handles NaN, numeric edge keys, large numeric enums, and ext
   const revNegZero = z.enum({ 0: "Neg", Neg: -0 } as const);
   expect(revNegZero.options.length).toBe(1);
   expect(Object.is(revNegZero.options[0], -0)).toBe(true);
+
+  // array enum preserves __proto__ and Object.prototype keys as own enumerable entries without mutating prototype
+  const protoEnum = z.enum(["__proto__", "toString", "a"]);
+  expect(Object.getPrototypeOf(protoEnum.enum)).toBe(Object.prototype);
+  expect(Object.getOwnPropertyDescriptor(protoEnum.enum, "__proto__")).toMatchObject({
+    value: "__proto__",
+    enumerable: true,
+  });
+  expect(protoEnum.enum.toString).toBe("toString");
+  expect(protoEnum.parse("__proto__")).toBe("__proto__");
+  expect(protoEnum.safeParse("other").success).toBe(false);
 });

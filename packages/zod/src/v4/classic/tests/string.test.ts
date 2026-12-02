@@ -1696,3 +1696,86 @@ test("regex pattern issue formatting caches plain RegExps and bypasses custom ov
   const emojiIss = z.emoji().safeParse("bad").error!.issues[0] as any;
   expect(emojiIss.pattern).toBe(z.emoji()._zod.def.pattern!.toString());
 });
+
+test("lazy classic member descriptors, null receiver, shadowing, and Object.prototype pollution", () => {
+  const s = z.string().min(2);
+  const proto = Object.getPrototypeOf(s);
+  const minDesc = Object.getOwnPropertyDescriptor(proto, "min")!;
+  expect(minDesc.enumerable).toBe(false);
+  expect(minDesc.configurable).toBe(true);
+  expect(typeof minDesc.get).toBe("function");
+  expect(typeof minDesc.set).toBe("function");
+  expect(typeof minDesc.get!.call(null)).toBe("function");
+
+  // reading materializes a writable/enumerable/configurable own bound method and derived prop
+  const boundMin = s.min;
+  expect(s.min).toBe(boundMin);
+  expect(Object.getOwnPropertyDescriptor(s, "min")).toMatchObject({
+    value: boundMin,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+  expect(s.minLength).toBe(2);
+  expect(Object.getOwnPropertyDescriptor(s, "minLength")).toMatchObject({
+    value: 2,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+
+  // setter shadows and delete restores prototype accessor
+  const customMin = (() => s) as any;
+  s.min = customMin;
+  expect(s.min).toBe(customMin);
+  delete (s as any).min;
+  expect(typeof s.min).toBe("function");
+  expect(s.min).not.toBe(customMin);
+
+  // `~standard` stays non-enumerable after materialization
+  void s["~standard"];
+  expect(Object.getOwnPropertyDescriptor(s, "~standard")?.enumerable).toBe(false);
+
+  // all 6 descriptor keys on Object.prototype must not corrupt or break materialization
+  const op = Object.prototype as any;
+  const cases: [string, PropertyDescriptor][] = [
+    ["get", { value: undefined, configurable: true, writable: true }],
+    ["set", { value: () => {}, configurable: true, writable: true }],
+    ["value", { value: "poison", configurable: true, writable: true }],
+    ["writable", { value: false, configurable: true, writable: true }],
+    ["enumerable", { value: false, configurable: true, writable: true }],
+    ["configurable", { value: false, configurable: true, writable: true }],
+  ];
+  const results: Array<{
+    key: string;
+    parsed: string;
+    minLen: number | null;
+    minDesc: PropertyDescriptor | undefined;
+    stdEnum: boolean | undefined;
+  }> = [];
+  for (const [key, desc] of cases) {
+    Object.defineProperty(op, key, desc);
+    try {
+      const fresh = z.string().min(1);
+      const parsed = fresh.parse("ok");
+      const minLen = fresh.minLength;
+      void fresh.min;
+      void fresh["~standard"];
+      results.push({
+        key,
+        parsed,
+        minLen,
+        minDesc: Object.getOwnPropertyDescriptor(fresh, "min"),
+        stdEnum: Object.getOwnPropertyDescriptor(fresh, "~standard")?.enumerable,
+      });
+    } finally {
+      delete op[key];
+    }
+  }
+  for (const r of results) {
+    expect(r.parsed).toBe("ok");
+    expect(r.minLen).toBe(1);
+    expect(r.minDesc).toMatchObject({ writable: true, enumerable: true, configurable: true });
+    expect(r.stdEnum).toBe(false);
+  }
+});
