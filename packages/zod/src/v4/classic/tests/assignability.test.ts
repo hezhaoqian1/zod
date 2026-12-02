@@ -468,4 +468,30 @@ test("Extend union distribution, readonly shape preservation, register/spa assig
   expectTypeOf<core.$replace<EmptyClass, z.ZodString>>().toEqualTypeOf<{}>();
   expectTypeOf<core.$replace<Record<never, core.$output>, z.ZodString>>().toEqualTypeOf<{}>();
   expectTypeOf<core.$replace<object, z.ZodString>>().toEqualTypeOf<object>();
+
+  // covariant refine property preserves structural method assignability and sub-interface overrides
+  interface MainRefineable {
+    refine<Ch extends (arg: core.output<this>) => unknown | Promise<unknown>>(
+      check: Ch,
+      params?: string | core.$ZodCustomParams
+    ): Ch extends (arg: any) => arg is infer R ? this & z.ZodType<R, core.input<this>> : this;
+  }
+  interface SubRefine extends z.ZodType {
+    refine<Ch extends (arg: core.output<this>) => unknown>(
+      check: Ch,
+      params?: string | core.$ZodCustomParams
+    ): Ch extends (arg: any) => arg is infer R ? this & z.ZodType<R, core.input<this>> : this;
+  }
+  interface RefineableString {
+    refine<Ch extends (arg: string) => unknown | Promise<unknown>>(
+      check: Ch,
+      params?: string | core.$ZodCustomParams
+    ): Ch extends (arg: any) => arg is infer R ? z.ZodString & z.ZodType<R, string> : z.ZodString;
+  }
+  expectTypeOf<[z.ZodType] extends [MainRefineable] ? true : false>().toEqualTypeOf<true>();
+  expectTypeOf<[z.ZodString] extends [RefineableString] ? true : false>().toEqualTypeOf<true>();
+  expectTypeOf<[z.ZodObject<{ a: z.ZodString }>] extends [z.ZodType] ? true : false>().toEqualTypeOf<true>();
+  expectTypeOf<[SubRefine] extends [z.ZodType] ? true : false>().toEqualTypeOf<true>();
+  expectTypeOf<[z.ZodString["refine"]] extends [z.ZodType<unknown>["refine"]] ? true : false>().toEqualTypeOf<true>();
+  expectTypeOf<[z.ZodType<unknown>["refine"]] extends [z.ZodString["refine"]] ? true : false>().toEqualTypeOf<false>();
 });
