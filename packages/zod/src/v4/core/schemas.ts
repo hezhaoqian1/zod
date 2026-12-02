@@ -482,7 +482,7 @@ export const $ZodStringFormat: core.$constructor<$ZodStringFormat> = /*@__PURE__
     // check initialization must come first
     checks.$ZodCheckStringFormat.init(inst, def);
     $ZodString.init(inst, def);
-    if (!def.checks?.length && !def.when && !def.coerce) {
+    if (!def.checks?.length) {
       const zod = inst._zod;
       zod.run = (payload, ctx) =>
         typeof payload.value === "string"
@@ -1515,7 +1515,7 @@ export const $ZodNumberFormat: core.$constructor<$ZodNumberFormat> = /*@__PURE__
   (inst, def) => {
     checks.$ZodCheckNumberFormat.init(inst, def);
     $ZodNumber.init(inst, def); // no format checks
-    if (!def.checks?.length && !def.when && !def.coerce) {
+    if (!def.checks?.length) {
       const zod = inst._zod;
       zod.run = (payload, ctx) =>
         Number.isFinite(payload.value)
@@ -1650,7 +1650,7 @@ export const $ZodBigIntFormat: core.$constructor<$ZodBigIntFormat> = /*@__PURE__
   (inst, def) => {
     checks.$ZodCheckBigIntFormat.init(inst, def);
     $ZodBigInt.init(inst, def); // no format checks
-    if (!def.checks?.length && !def.when && !def.coerce) {
+    if (!def.checks?.length) {
       const zod = inst._zod;
       zod.run = (payload, ctx) =>
         typeof payload.value === "bigint"
@@ -3965,7 +3965,7 @@ export const $ZodRecord: core.$constructor<$ZodRecord> = /*@__PURE__*/ core.$con
             }
           }
           validKeys = list;
-          // for..in only yields strings, so values itself suffices unless numeric keys need stringification
+          // Object.keys only yields strings, so values itself suffices unless numeric keys need stringification
           recordKeys = hasNum ? new Set(Array.from(values, (k) => (typeof k === "number" ? String(k) : k))) : values;
         }
         for (let i = 0; i < validKeys.length; i++) {
@@ -4028,20 +4028,13 @@ export const $ZodRecord: core.$constructor<$ZodRecord> = /*@__PURE__*/ core.$con
       } else {
         // An enumerable key schema declares which keys the record owns, so a key outside the set is unrecognized. A non-enumerable one (regex, refine) is a constraint every key must satisfy, so a failing key is invalid. Only the former is reconcilable against the other side of an intersection.
         let unrecognized!: string[];
-        // Object.keys hits V8's enum cache for strings; only scan symbols when own symbols exist
-        const strKeys = Object.keys(input);
+        // snapshot symbols and string names in Reflect.ownKeys order without Reflect.ownKeys, rechecking enumerability live per key
         const syms = Object.getOwnPropertySymbols(input);
-        let keys: PropertyKey[] = strKeys;
-        if (syms.length > 0) {
-          const enumSyms: symbol[] = [];
-          for (let i = 0; i < syms.length; i++) {
-            const sym = syms[i]!;
-            if (Object.prototype.propertyIsEnumerable.call(input, sym)) enumSyms.push(sym);
-          }
-          if (enumSyms.length > 0) keys = [...strKeys, ...enumSyms];
-        }
+        const names = Object.getOwnPropertyNames(input);
+        const keys: PropertyKey[] = syms.length ? [...names, ...syms] : names;
         for (let i = 0; i < keys.length; i++) {
           const key = keys[i]!;
+          if (!Object.prototype.propertyIsEnumerable.call(input, key)) continue;
           let keyResult = keyZod.run({ value: key, issues: [] }, ctx);
           if (keyResult instanceof Promise) throwAsyncKey(keyResult);
 
