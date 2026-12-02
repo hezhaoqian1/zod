@@ -419,12 +419,61 @@ export interface $ZodStringFormat<Format extends string = string> extends $ZodTy
   _zod: $ZodStringFormatInternals<Format>;
 }
 
+function failFormatType(
+  zod: _$ZodTypeInternals,
+  payload: ParsePayload<any>,
+  ctx: ParseContextInternal
+): util.MaybeAsync<ParsePayload> {
+  return ctx.direction === "backward"
+    ? zod.parse({ value: payload.value, issues: [] }, { ...ctx, skipChecks: true })
+    : zod.parse(payload, ctx);
+}
+
+function finishFormatCheck(
+  inst: $ZodType,
+  zod: _$ZodTypeInternals,
+  payload: ParsePayload<any>,
+  ctx: ParseContextInternal,
+  currLen: number
+): util.MaybeAsync<ParsePayload> {
+  if (payload.issues.length !== currLen) util.attachSchema(payload.issues, currLen, inst);
+  return ctx.direction === "backward" && !util.aborted(payload) ? zod.parse(payload, ctx) : payload;
+}
+
+function runFormatCheck(
+  inst: $ZodType,
+  zod: _$ZodTypeInternals & { check: (payload: ParsePayload<any>) => util.MaybeAsync<void> },
+  def: checks.$ZodCheckDef,
+  payload: ParsePayload<any>,
+  ctx: ParseContextInternal
+): util.MaybeAsync<ParsePayload> {
+  if (ctx.skipChecks || payload.memo) return payload;
+  const isAborted = payload.aborted === true || (payload.issues.length > 0 && util.aborted(payload));
+  if (def.when ? (isAborted && util.aborted(payload, 0, true)) || !def.when(payload) : isAborted) {
+    return ctx.direction === "backward" && !isAborted ? zod.parse(payload, ctx) : payload;
+  }
+  const currLen = payload.issues.length;
+  const r = zod.check(payload);
+  if (r instanceof Promise) {
+    if (ctx.async === false) core.throwAsync(r);
+    return r.then(() => finishFormatCheck(inst, zod, payload, ctx, currLen));
+  }
+  return finishFormatCheck(inst, zod, payload, ctx, currLen);
+}
+
 export const $ZodStringFormat: core.$constructor<$ZodStringFormat> = /*@__PURE__*/ core.$constructor(
   "$ZodStringFormat",
   (inst, def): void => {
     // check initialization must come first
     checks.$ZodCheckStringFormat.init(inst, def);
     $ZodString.init(inst, def);
+    if (!def.checks?.length && !def.when && !def.coerce) {
+      const zod = inst._zod;
+      zod.run = (payload, ctx) =>
+        typeof payload.value === "string"
+          ? runFormatCheck(inst, zod, def, payload, ctx)
+          : failFormatType(zod, payload, ctx);
+    }
   }
 );
 
@@ -573,16 +622,18 @@ const asciiTabOrNewline = /[\t\n\r]/g;
 
 /** The URL parser deletes every ASCII tab, LF and CR from its input before it parses, so `new URL("https://exa\nmple.com")` reports on `example.com`. Applying the same deletion to the returned value closes the half of that divergence which can move the host; the parser's other rewrite, stripping C0 controls at the edges, cannot. */
 export function stripTabAndNewline(value: string): string {
-  return value.replace(asciiTabOrNewline, "");
+  return value.indexOf("\n") === -1 && value.indexOf("\r") === -1 && value.indexOf("\t") === -1
+    ? value
+    : value.replace(asciiTabOrNewline, "");
 }
 
 export function urlHostnameOk(url: URL, hostname: RegExp): boolean {
-  hostname.lastIndex = 0;
+  if (hostname.global || hostname.sticky) hostname.lastIndex = 0;
   return hostname.test(url.hostname);
 }
 
 export function urlProtocolOk(url: URL, protocol: RegExp): boolean {
-  protocol.lastIndex = 0;
+  if (protocol.global || protocol.sticky) protocol.lastIndex = 0;
   return protocol.test(url.protocol.endsWith(":") ? url.protocol.slice(0, -1) : url.protocol);
 }
 
@@ -1449,6 +1500,13 @@ export const $ZodNumberFormat: core.$constructor<$ZodNumberFormat> = /*@__PURE__
   (inst, def) => {
     checks.$ZodCheckNumberFormat.init(inst, def);
     $ZodNumber.init(inst, def); // no format checks
+    if (!def.checks?.length && !def.when && !def.coerce) {
+      const zod = inst._zod;
+      zod.run = (payload, ctx) =>
+        Number.isFinite(payload.value)
+          ? runFormatCheck(inst, zod, def, payload, ctx)
+          : failFormatType(zod, payload, ctx);
+    }
   }
 );
 
@@ -1577,6 +1635,13 @@ export const $ZodBigIntFormat: core.$constructor<$ZodBigIntFormat> = /*@__PURE__
   (inst, def) => {
     checks.$ZodCheckBigIntFormat.init(inst, def);
     $ZodBigInt.init(inst, def); // no format checks
+    if (!def.checks?.length && !def.when && !def.coerce) {
+      const zod = inst._zod;
+      zod.run = (payload, ctx) =>
+        typeof payload.value === "bigint"
+          ? runFormatCheck(inst, zod, def, payload, ctx)
+          : failFormatType(zod, payload, ctx);
+    }
   }
 );
 

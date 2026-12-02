@@ -190,3 +190,49 @@ test("z.stringFormat stateful regex and built-in format name collisions", () => 
   expect(customEmail.safeParse("special").success).toBe(true);
   expect(compiledEmail.safeParse("special").success).toBe(true);
 });
+
+test("format fast path parity (backward, skipChecks, when, NaN, stateful regex)", () => {
+  const numFmt = z.int();
+  const nanRes = numFmt.safeParse(Number.NaN);
+  expect(nanRes.success).toBe(false);
+  if (!nanRes.success) expect(nanRes.error.issues[0]!.message).toContain("NaN");
+  const encNan = z.safeEncode(numFmt, Number.NaN);
+  expect(encNan.success).toBe(false);
+  if (!encNan.success) expect(encNan.error.issues[0]!.message).toContain("NaN");
+  expect(z.encode(numFmt, 42)).toBe(42);
+  expect(z.safeEncode(numFmt, 1.5).success).toBe(false);
+
+  const bigFmt = z.int64();
+  expect(z.encode(bigFmt, 42n)).toBe(42n);
+  expect(z.safeEncode(bigFmt, 1n << 63n).success).toBe(false);
+  expect(z.safeEncode(bigFmt, "x" as any).success).toBe(false);
+
+  const normUrl = z.url({ normalize: true });
+  expect(z.encode(normUrl, "https://EXAMPLE.COM")).toBe("https://example.com/");
+  expect(z.url().parse("https://exa\tm\n\rple.com/a")).toBe("https://example.com/a");
+  expect(z.url().parse("https://example.com/a")).toBe("https://example.com/a");
+  const statefulUrl = z.url({ hostname: /example\.com/g, protocol: /^https$/y });
+  for (let i = 0; i < 3; i++) expect(statefulUrl.safeParse("https://example.com").success).toBe(true);
+
+  const email = z.email();
+  const skipped = email._zod.run({ value: "not-an-email", issues: [] }, { skipChecks: true });
+  expect("issues" in skipped && skipped.issues).toEqual([]);
+  expect(z.safeEncode(email, 123 as any).success).toBe(false);
+  expect(z.encode(email, "a@b.com")).toBe("a@b.com");
+
+  const gated = z.email();
+  gated._zod.def.when = () => false;
+  expect(gated.safeParse("not-an-email").success).toBe(true);
+  const softPayload = { value: "not-an-email", issues: [{ code: "custom", message: "soft", continue: true } as any] };
+  gated._zod.def.when = () => true;
+  const softOut = gated._zod.run(softPayload, {});
+  expect("issues" in softOut && softOut.issues.length).toBe(2);
+
+  const dynPat = z.email();
+  dynPat._zod.def.pattern = /^ok$/;
+  expect(dynPat.safeParse("ok").success).toBe(true);
+  expect(dynPat.safeParse("a@b.com").success).toBe(false);
+
+  const rx = z.string().regex(/foo/g);
+  for (let i = 0; i < 3; i++) expect(rx.safeParse("foo").success).toBe(true);
+});
