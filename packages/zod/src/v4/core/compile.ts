@@ -164,7 +164,7 @@ function makeLazyValidator(
 export function compile<T extends SomeType>(schema: T, options?: CompileOptions): T {
   try {
     const parser = compileFn(schema);
-    return withParserImpl(schema, parser, () => compileValidator(schema, parser as CompiledFn<unknown>));
+    return withParserImpl(schema, parser, () => compileValidator(schema, parser as CompiledFn<unknown>), true);
   } catch (err) {
     if (options?.strict) throw err;
     // a schema we can't compile still has to work, so hand it back untouched on the runtime parser — the same silent fallback global mode already does
@@ -190,10 +190,11 @@ export function withParser<T extends SomeType>(schema: T, parser: (input: unknow
 function withParserImpl<T extends SomeType>(
   schema: T,
   parser: (input: unknown) => core.output<T> | INVALID,
-  makeValidator?: () => CompiledFn<unknown>
+  makeValidator?: () => CompiledFn<unknown>,
+  skipCycleCheck?: boolean
 ): T {
   // generated code never receives the parse context, so only the runtime can close a reference cycle; compileFn refuses these too
-  if (isRecursiveSchema(schema as any)) {
+  if (!skipCycleCheck && isRecursiveSchema(schema as any)) {
     throw new ZodCompileUnsupportedError("a schema whose subtree contains a reference cycle");
   }
   const clone = util.clone(schema as any) as T;

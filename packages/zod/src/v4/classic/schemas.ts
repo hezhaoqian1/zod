@@ -23,16 +23,21 @@ function _ensureDefaultMemoizer(): void {
 // install shared JSON Schema processor once on this constructor's _zod prototype; last-write-wins during first init
 let _installingProcessor: object | undefined;
 function _setJSONSchemaProcessor(inst: { _zod: any }, processor: Processor<any>): void {
-  const proto = Object.getPrototypeOf(inst._zod);
-  if (!proto || proto === Object.prototype) {
-    inst._zod._processJSONSchema = processor;
+  const zod = inst._zod;
+  if (zod._processJSONSchema === processor) {
+    if (_installingProcessor !== zod) _installingProcessor = undefined;
     return;
   }
-  if (Object.prototype.hasOwnProperty.call(proto, "_processJSONSchema") && _installingProcessor !== inst._zod) {
+  const proto = Object.getPrototypeOf(zod);
+  if (!proto || proto === Object.prototype) {
+    zod._processJSONSchema = processor;
+    return;
+  }
+  if (Object.prototype.hasOwnProperty.call(proto, "_processJSONSchema") && _installingProcessor !== zod) {
     _installingProcessor = undefined;
     return;
   }
-  _installingProcessor = inst._zod;
+  _installingProcessor = zod;
   proto._processJSONSchema = processor;
 }
 
@@ -217,13 +222,13 @@ function _check<T extends ZodType>(inst: T, chks: readonly any[]): T {
     const ch = chks[i];
     next.push(typeof ch === "function" ? { _zod: { check: ch, def: { check: "custom" }, onattach: [] } } : ch);
   }
-  return core.clone(inst, util.mergeDefs(def, { checks: next }), { parent: true });
+  return core.clone(inst, util.cloneDefWith(def, "checks", next), { parent: true });
 }
 
 function _addCheck<T extends ZodType>(inst: T, ch: any): T {
   const def = inst.def;
   const prev = def.checks;
-  return core.clone(inst, util.mergeDefs(def, { checks: prev ? [...prev, ch] : [ch] }), { parent: true });
+  return core.clone(inst, util.cloneDefWith(def, "checks", prev ? [...prev, ch] : [ch]), { parent: true });
 }
 
 export const ZodType: core.$constructor<ZodType> = /*@__PURE__*/ core.$constructor<ZodType>(
@@ -1722,6 +1727,8 @@ export interface ZodObject<
   >;
 }
 
+const _getShape = (self: any) => self._zod.def.shape;
+
 export const ZodObject: core.$constructor<ZodObject> = /*@__PURE__*/ core.$constructor<ZodObject>(
   "ZodObject",
   (inst, def) => {
@@ -1730,27 +1737,27 @@ export const ZodObject: core.$constructor<ZodObject> = /*@__PURE__*/ core.$const
     ZodType.init(inst, def);
     _setJSONSchemaProcessor(inst, processors.objectProcessor);
 
-    util.installLazyProp(inst, "shape", (self) => self._zod.def.shape, false);
+    util.installLazyProp(inst, "shape", _getShape, false);
   },
   {
     keyof() {
       return _enum(Object.keys(this._zod.def.shape));
     },
     catchall(catchall) {
-      // `mergeDefs` rather than a spread: spreading reads `shape`, and resolving it can mint a whole fresh subtree
-      return core.clone(this, util.mergeDefs(this._zod.def, { catchall: catchall as any }));
+      // `cloneDefWith` rather than a spread: spreading reads `shape`, and resolving it can mint a whole fresh subtree
+      return core.clone(this, util.cloneDefWith(this._zod.def, "catchall", catchall));
     },
     passthrough() {
-      return core.clone(this, util.mergeDefs(this._zod.def, { catchall: unknown() }));
+      return core.clone(this, util.cloneDefWith(this._zod.def, "catchall", unknown()));
     },
     loose() {
-      return core.clone(this, util.mergeDefs(this._zod.def, { catchall: unknown() }));
+      return core.clone(this, util.cloneDefWith(this._zod.def, "catchall", unknown()));
     },
     strict() {
-      return core.clone(this, util.mergeDefs(this._zod.def, { catchall: never() }));
+      return core.clone(this, util.cloneDefWith(this._zod.def, "catchall", never()));
     },
     strip() {
-      return core.clone(this, util.mergeDefs(this._zod.def, { catchall: undefined }));
+      return core.clone(this, util.cloneDefWith(this._zod.def, "catchall", undefined));
     },
     extend(incoming) {
       return util.extend(this, incoming);
@@ -1785,10 +1792,7 @@ export function object<T extends core.$ZodLooseShape = Partial<Record<never, cor
 ): ZodObject<util.Writeable<T>, core.$strip> {
   return new ZodObject(
     util.initShape(
-      {
-        type: "object",
-        ...util.normalizeParams(params),
-      },
+      params ? { type: "object", ...util.normalizeParams(params) } : { type: "object" },
       shape ?? {}
     ) as any
   ) as any;
@@ -1802,11 +1806,9 @@ export function strictObject<T extends core.$ZodLooseShape>(
 ): ZodObject<util.Writeable<T>, core.$strict> {
   return new ZodObject(
     util.initShape(
-      {
-        type: "object",
-        catchall: never(),
-        ...util.normalizeParams(params),
-      },
+      params
+        ? { type: "object", catchall: never(), ...util.normalizeParams(params) }
+        : { type: "object", catchall: never() },
       shape ?? {}
     ) as any
   ) as any;
@@ -1820,11 +1822,9 @@ export function looseObject<T extends core.$ZodLooseShape>(
 ): ZodObject<util.Writeable<T>, core.$loose> {
   return new ZodObject(
     util.initShape(
-      {
-        type: "object",
-        catchall: unknown(),
-        ...util.normalizeParams(params),
-      },
+      params
+        ? { type: "object", catchall: unknown(), ...util.normalizeParams(params) }
+        : { type: "object", catchall: unknown() },
       shape ?? {}
     ) as any
   ) as any;

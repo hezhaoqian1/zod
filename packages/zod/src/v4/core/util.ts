@@ -580,7 +580,7 @@ export function mergeDefs(...defs: Record<string, any>[]): any {
         if (overridden) continue;
       }
       if (
-        Object.prototype.hasOwnProperty.call(d, "get") ||
+        !Object.prototype.hasOwnProperty.call(d, "value") ||
         !d.enumerable ||
         !d.writable ||
         !d.configurable ||
@@ -594,6 +594,36 @@ export function mergeDefs(...defs: Record<string, any>[]): any {
       }
     }
   }
+  return out;
+}
+
+/** Clones a schema def while overriding a single string property, preserving getters and descriptors. */
+export function cloneDefWith(def: Record<string, any>, key: string, value: unknown): any {
+  const out: Record<PropertyKey, any> = {};
+  const names = Object.getOwnPropertyNames(def);
+  for (let i = 0; i < names.length; i++) {
+    const k = names[i]!;
+    if (k === key) continue;
+    const d = Object.getOwnPropertyDescriptor(def, k)!;
+    if (
+      !Object.prototype.hasOwnProperty.call(d, "value") ||
+      !d.enumerable ||
+      !d.writable ||
+      !d.configurable ||
+      k in Object.prototype
+    ) {
+      defProp(out, k, d);
+    } else {
+      out[k] = d.value;
+    }
+  }
+  const syms = Object.getOwnPropertySymbols(def);
+  for (let i = 0; i < syms.length; i++) {
+    const k = syms[i]!;
+    defProp(out, k, Object.getOwnPropertyDescriptor(def, k)!);
+  }
+  if (key in Object.prototype) own(out, key, value);
+  else out[key] = value;
   return out;
 }
 

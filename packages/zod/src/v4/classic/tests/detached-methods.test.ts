@@ -272,6 +272,34 @@ test("mergeDefs preserves descriptors, symbols, __proto__, and overrides without
   const over = z.core.util.mergeDefs(g, { x: 2 });
   expect(boom).toBe(0);
   expect(over.x).toBe(2);
+
+  // cloneDefWith mirrors mergeDefs for single-key overrides including prototype pollution on Object.prototype.value
+  let reads2 = 0;
+  const c: Record<PropertyKey, any> = { plain: 1, [sym]: "s" };
+  Object.defineProperty(c, "lazy", {
+    get() {
+      reads2++;
+      return 7;
+    },
+    enumerable: true,
+    configurable: true,
+  });
+  Object.defineProperty(c, "checks", { value: [], writable: false, enumerable: false, configurable: false });
+  Object.defineProperty(c, "__proto__", { value: "own", writable: true, enumerable: true, configurable: true });
+  (Object.prototype as any).value = "polluted";
+  let cloned: any;
+  try {
+    cloned = z.core.util.cloneDefWith(c, "checks", ["next"]);
+  } finally {
+    delete (Object.prototype as any).value;
+  }
+  expect(reads2).toBe(0);
+  expect(Object.getPrototypeOf(cloned)).toBe(Object.prototype);
+  expect(Object.getOwnPropertyDescriptor(cloned, "__proto__")?.value).toBe("own");
+  expect(cloned[sym]).toBe("s");
+  expect(cloned.checks).toEqual(["next"]);
+  expect(cloned.lazy).toBe(7);
+  expect(reads2).toBe(1);
 });
 
 test("detached methods on enum, date, map, set, file, and wrappers work without `this` binding", () => {
