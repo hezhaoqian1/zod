@@ -757,7 +757,7 @@ export const $ZodCheckStringFormat: core.$constructor<$ZodCheckStringFormat> = /
           code: "invalid_format",
           format: def.format,
           input: payload.value,
-          ...(def.pattern ? { pattern: def.pattern.toString() } : {}),
+          pattern: p.toString(),
           inst,
           continue: !def.abort,
         });

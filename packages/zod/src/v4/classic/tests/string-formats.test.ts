@@ -235,4 +235,39 @@ test("format fast path parity (backward, skipChecks, when, NaN, stateful regex)"
 
   const rx = z.string().regex(/foo/g);
   for (let i = 0; i < 3; i++) expect(rx.safeParse("foo").success).toBe(true);
+
+  const skipBackPayload = { value: 123, issues: [{ code: "custom", message: "prior", continue: true } as any] };
+  const skipBackOut = email._zod.run(skipBackPayload, { direction: "backward", skipChecks: true });
+  expect(skipBackOut).toBe(skipBackPayload);
+  expect("issues" in skipBackOut && skipBackOut.issues.length).toBe(2);
+
+  const whenMismatch = z.email();
+  let whenCalled = false;
+  whenMismatch._zod.def.when = () => {
+    whenCalled = true;
+    return true;
+  };
+  const whenRes = whenMismatch.safeParse(123);
+  expect(whenCalled).toBe(true);
+  expect(whenRes.success).toBe(false);
+  if (!whenRes.success) expect(whenRes.error.issues.length).toBe(2);
+
+  const coerced = z.int();
+  coerced._zod.def.coerce = true;
+  expect(coerced.safeParse("1.5").success).toBe(false);
+  expect(coerced.safeParse("42")).toEqual({ success: true, data: 42 });
+
+  const backAbort = z.email();
+  let parseCalled = false;
+  const origParse = backAbort._zod.parse;
+  backAbort._zod.parse = (p, c) => {
+    parseCalled = true;
+    return origParse(p, c);
+  };
+  backAbort._zod.def.when = (p) => {
+    p.aborted = true;
+    return false;
+  };
+  backAbort._zod.run({ value: "a@b.com", issues: [] }, { direction: "backward" });
+  expect(parseCalled).toBe(false);
 });

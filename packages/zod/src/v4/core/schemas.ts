@@ -420,13 +420,27 @@ export interface $ZodStringFormat<Format extends string = string> extends $ZodTy
 }
 
 function failFormatType(
-  zod: _$ZodTypeInternals,
+  inst: $ZodType,
+  zod: _$ZodTypeInternals & { check: (payload: ParsePayload<any>) => util.MaybeAsync<void> },
+  def: checks.$ZodCheckDef,
   payload: ParsePayload<any>,
   ctx: ParseContextInternal
 ): util.MaybeAsync<ParsePayload> {
-  return ctx.direction === "backward"
-    ? zod.parse({ value: payload.value, issues: [] }, { ...ctx, skipChecks: true })
-    : zod.parse(payload, ctx);
+  if (ctx.skipChecks) return zod.parse(payload, ctx);
+  if (ctx.direction === "backward") {
+    const canary = zod.parse({ value: payload.value, issues: [] }, { ...ctx, skipChecks: true });
+    if (canary instanceof Promise) {
+      if (ctx.async === false) core.throwAsync(canary);
+      return canary.then((c) => (util.aborted(c) ? c : runFormatCheck(inst, zod, def, payload, ctx)));
+    }
+    return util.aborted(canary) ? canary : runFormatCheck(inst, zod, def, payload, ctx);
+  }
+  const res = zod.parse(payload, ctx);
+  if (res instanceof Promise) {
+    if (ctx.async === false) core.throwAsync(res);
+    return res.then((r) => (def.when || !util.aborted(r) ? runFormatCheck(inst, zod, def, r, ctx) : r));
+  }
+  return def.when || !util.aborted(res) ? runFormatCheck(inst, zod, def, res, ctx) : res;
 }
 
 function finishFormatCheck(
@@ -450,10 +464,11 @@ function runFormatCheck(
   if (ctx.skipChecks || payload.memo) return payload;
   const isAborted = payload.aborted === true || (payload.issues.length > 0 && util.aborted(payload));
   if (def.when ? (isAborted && util.aborted(payload, 0, true)) || !def.when(payload) : isAborted) {
-    return ctx.direction === "backward" && !isAborted ? zod.parse(payload, ctx) : payload;
+    return ctx.direction === "backward" && !util.aborted(payload) ? zod.parse(payload, ctx) : payload;
   }
   const currLen = payload.issues.length;
-  const r = zod.check(payload);
+  const runCheck = (zod as any)._run;
+  const r = runCheck ? runCheck(payload, ctx) : zod.check(payload);
   if (r instanceof Promise) {
     if (ctx.async === false) core.throwAsync(r);
     return r.then(() => finishFormatCheck(inst, zod, payload, ctx, currLen));
@@ -472,7 +487,7 @@ export const $ZodStringFormat: core.$constructor<$ZodStringFormat> = /*@__PURE__
       zod.run = (payload, ctx) =>
         typeof payload.value === "string"
           ? runFormatCheck(inst, zod, def, payload, ctx)
-          : failFormatType(zod, payload, ctx);
+          : failFormatType(inst, zod, def, payload, ctx);
     }
   }
 );
@@ -1505,7 +1520,7 @@ export const $ZodNumberFormat: core.$constructor<$ZodNumberFormat> = /*@__PURE__
       zod.run = (payload, ctx) =>
         Number.isFinite(payload.value)
           ? runFormatCheck(inst, zod, def, payload, ctx)
-          : failFormatType(zod, payload, ctx);
+          : failFormatType(inst, zod, def, payload, ctx);
     }
   }
 );
@@ -1640,7 +1655,7 @@ export const $ZodBigIntFormat: core.$constructor<$ZodBigIntFormat> = /*@__PURE__
       zod.run = (payload, ctx) =>
         typeof payload.value === "bigint"
           ? runFormatCheck(inst, zod, def, payload, ctx)
-          : failFormatType(zod, payload, ctx);
+          : failFormatType(inst, zod, def, payload, ctx);
     }
   }
 );
