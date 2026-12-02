@@ -719,7 +719,7 @@ test("when", () => {
   `);
 });
 
-test("runChecks abort and when gating with continue, explicit abort, and direct payload.aborted", () => {
+test("runChecks abort and when gating with continue, explicit abort, and direct payload.aborted", async () => {
   const ran: string[] = [];
   let whenThis: unknown;
   const whenDef = {
@@ -760,21 +760,46 @@ test("runChecks abort and when gating with continue, explicit abort, and direct 
   expect(hardAbort.safeParse("ok").success).toBe(false);
   expect(ran).toEqual([]);
 
-  // direct payload.aborted = true without pushing an issue still skips subsequent when-gated check
+  // direct payload.aborted = true without pushing an issue skips both non-when and when-gated checks (sync and async)
   ran.length = 0;
   const flagAbort = z
     .string()
     .check((ctx) => {
       ctx.aborted = true;
     })
+    .trim()
+    .refine(() => {
+      ran.push("after-flag-plain");
+      return false;
+    })
     .refine(
       () => {
-        ran.push("after-flag");
+        ran.push("after-flag-when");
         return false;
       },
       { when: () => true }
     );
-  expect(flagAbort.safeParse("ok").success).toBe(true);
+  expect(flagAbort.safeParse("  ok  ")).toEqual({ success: true, data: "  ok  " });
+  expect(ran).toEqual([]);
+
+  const asyncFlagAbort = z
+    .string()
+    .check(async (ctx) => {
+      await Promise.resolve();
+      ctx.aborted = true;
+    })
+    .refine(() => {
+      ran.push("after-async-plain");
+      return false;
+    })
+    .refine(
+      () => {
+        ran.push("after-async-when");
+        return false;
+      },
+      { when: () => true }
+    );
+  expect(await asyncFlagAbort.safeParseAsync("ok")).toEqual({ success: true, data: "ok" });
   expect(ran).toEqual([]);
 
   // whenHasLength and whenHasSize tolerate nullish values after type failure

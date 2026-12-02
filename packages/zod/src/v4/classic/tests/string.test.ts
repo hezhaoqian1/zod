@@ -1630,6 +1630,10 @@ test("length fast paths respect astral code points and pure overwrite checks kee
   expect(z.string().length(2).safeParse(emoji2).success).toBe(true);
   expect(z.string().length(4).safeParse(emoji2).success).toBe(false);
   expect(z.string().min(0).safeParse("").success).toBe(true);
+  // negative minLength still compares against min rather than min * 2 on custom negative lengths
+  const negMin = z.any().check(z.minLength(-1));
+  expect(negMin.safeParse({ length: -1 }).success).toBe(true);
+  expect(negMin.safeParse({ length: -1.5 }).success).toBe(false);
 
   // shared pure overwrite tx functions still produce independent check instances
   const t1 = z.trim();

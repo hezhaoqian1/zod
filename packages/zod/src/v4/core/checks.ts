@@ -623,14 +623,12 @@ export const $ZodCheckMinLength: core.$constructor<$ZodCheckMinLength> = /*@__PU
 
     inst._zod.def.when ??= util.whenHasLength;
     const min = def.minimum;
-    const min2 = min * 2;
 
     inst._zod.check = (payload) => {
       const input = payload.value;
       const units = input.length;
       // A code point is one or two UTF-16 units, so fewer units than the floor can never reach it and twice the floor always clears it. Only in between is the exact count in doubt.
-      if (units >= min2) return;
-      if (units >= min && (typeof input !== "string" || util.codePointLength(input) >= min)) return;
+      if (units >= min && (units >= min * 2 || typeof input !== "string" || util.codePointLength(input) >= min)) return;
       const origin = util.getLengthableOrigin(input);
       payload.issues.push({
         origin,

@@ -209,14 +209,15 @@ function runChecks(
   payload: ParsePayload,
   ctx?: ParseContextInternal | undefined,
   start = 0,
-  isAborted = (payload.aborted || payload.issues.length > 0) && util.aborted(payload)
+  isAborted = payload.issues.length > 0 && util.aborted(payload)
 ): util.MaybeAsync<ParsePayload> {
   if (payload.memo) return payload;
 
   for (let i = start; i < checks.length; i++) {
     const ch = checks[i]!._zod;
+    isAborted = isAborted || payload.aborted === true;
     if (ch.def.when) {
-      if (((payload.aborted || isAborted) && util.aborted(payload, 0, true)) || !ch.def.when(payload)) continue;
+      if ((isAborted && util.aborted(payload, 0, true)) || !ch.def.when(payload)) continue;
     } else if (isAborted) {
       continue;
     }
