@@ -2086,8 +2086,8 @@ function handlePropertyResult(
   final: ParsePayload,
   key: PropertyKey,
   isPresent: boolean,
-  optin: "optional" | "defaulted" | undefined,
-  optout: "optional" | undefined
+  optin?: "optional" | "defaulted" | undefined,
+  optout?: "optional" | undefined
 ) {
   const isOptionalOut = optout === "optional";
   // The middle rung means "absence permitted, nothing supplied in its place", so an absent key contributes nothing — whatever the schema made of `undefined` is invented, not substituted. Only `optional` reaches this with a value: `defaulted` substitutes, and a schema that isn't optional-out has to keep the key.
@@ -2208,8 +2208,6 @@ function handleCatchall(
   const keySet = def.keySet;
   const _catchall = def.catchall!._zod;
   const t = _catchall.def.type;
-  const optin = _catchall.optin;
-  const optout = _catchall.optout;
   // starts at 0, not the current length: the shape phase already ran and may have aborted
   let seen = 0;
   try {
@@ -2231,9 +2229,11 @@ function handleCatchall(
 
       if (r instanceof Promise) {
         proms ??= [];
-        proms.push(r.then((r) => handlePropertyResult(r, payload, key, true, optin, optout)));
+        proms.push(r.then((r) => handlePropertyResult(r, payload, key, true)));
+      } else if (r.issues.length) {
+        handlePropertyResult(r, payload, key, true);
       } else {
-        handlePropertyResult(r, payload, key, true, optin, optout);
+        (payload.value as any)[key] = r.value;
       }
     }
   } catch (err) {
@@ -2439,6 +2439,21 @@ function finishObjectAsync(
   return handleCatchall(proms, input, payload, ctx, value, inst) as Promise<ParsePayload<any>>;
 }
 
+function pushFieldIssues(
+  payload: ParsePayload<any>,
+  res: ParsePayload<any> | 0,
+  key: PropertyKey,
+  ctx: ParseContextInternal | undefined
+): boolean {
+  if (!res) {
+    payload.issues.push({ code: "invalid_type", expected: "nonoptional", input: undefined, path: [key] });
+    return !!ctx?.abortEarly;
+  }
+  const start = payload.issues.length;
+  util.pushPrefixed(payload.issues, key, res.issues);
+  return !!ctx?.abortEarly && util.aborted(payload, start);
+}
+
 function generateObjectFastpass(
   inst: $ZodObject,
   value: ReturnType<typeof normalizeDef>,
@@ -2453,20 +2468,26 @@ function generateObjectFastpass(
   // non-memoized all-required shapes allocate a single full object literal with exact in-object V8 shape
   const allReq = !useMemo && keys.every((k) => shape[k]?._zod?.optin === undefined);
   // a symbol has no source literal, so it is read as `syms[i]` off the closed-over scope
-  const scope: Record<string, any> = { shape, inst, syms, keys, value, catchall, finishAsync: finishObjectAsync };
+  const scope: Record<string, any> = {
+    shape,
+    inst,
+    syms,
+    keys,
+    value,
+    catchall,
+    finishAsync: finishObjectAsync,
+    pushErr: pushFieldIssues,
+  };
   if (useMemo) scope.memo = memo;
+  if (catchall) scope.catchallFn = handleCatchall;
   const doc = new Doc(["payload", "ctx"], scope);
-
-  // prefixes in place, like util.prefixIssues. payload.value must leave input before early return so catchall never mutates caller's input
-  const abortTail = (id: string) => (allReq ? `${id}_p=0;break L;` : "payload.value=r;return payload;");
-  const prefixStr = (id: string, k: string) =>
-    `let ${id}_a=0;for(let i=0;i<${id}.issues.length;i++){const s=${id}.issues[i];if(s.path)s.path.unshift(${k});else s.path=[${k}];payload.issues.push(s);if(s.continue!==true)${id}_a=1;}if(${id}_a&&ctx&&ctx.abortEarly){${abortTail(id)}}`;
 
   doc.write("const input=payload.value;");
   const lit: string[] = [];
   const errAssign: string[] = [];
+  const retR = "{payload.value=r;return payload;}";
   if (allReq) {
-    if (keys.length) doc.write(`let _ap,_ai,_ain,${keys.map((_, i) => `k${i},k${i}_p`).join(",")};`);
+    if (keys.length) doc.write(`let _ap,_ai,_ain,${keys.map((_, i) => `v${i},k${i}_p`).join(",")};`);
     doc.write("L:{");
   } else {
     doc.write(useMemo ? "const r=memo.alloc(inst,payload,{},ctx);" : "const r={};");
@@ -2479,29 +2500,30 @@ function generateObjectFastpass(
     const optin = schema?._zod?.optin;
     const isOptionalIn = optin !== undefined;
     const isOptionalOut = schema?._zod?.optout === "optional";
+    if (allReq) {
+      // extract v_i immediately so per-field payload objects stay short-lived for V8 escape analysis and out-of-line error helpers keep wide-object bytecode under TurboFan's inlining cap
+      doc.write(
+        `const ${id}_in=input[${k}],${id}=shape[${k}]._zod.run({value:${id}_in,issues:[]},ctx);if(${id} instanceof Promise){_ap=${id};_ai=${i};_ain=${id}_in;break L;}v${i}=${id}.value;${id}_p=${id}_in!==undefined||${k} in input;if(${id}.issues.length){if(pushErr(payload,${id},${k},ctx)){${id}_p=0;break L;}}else if(!${id}_p&&pushErr(payload,0,${k},ctx))break L;`
+      );
+      lit.push(typeof key === "symbol" ? `[${k}]:v${i}` : `${k}:v${i}`);
+      errAssign.push(`if(${id}_p)r[${k}]=v${i};`);
+      continue;
+    }
     doc.write(
-      allReq
-        ? `const ${id}_in=input[${k}];${id}=shape[${k}]._zod.run({value:${id}_in,issues:[]},ctx);if(${id} instanceof Promise){_ap=${id};_ai=${i};_ain=${id}_in;break L;}`
-        : `const ${id}_in=input[${k}],${id}=shape[${k}]._zod.run({value:${id}_in,issues:[]},ctx);if(${id} instanceof Promise)return finishAsync(payload,ctx,input,r,keys,${i},${id},${id}_in,value,inst,catchall);`
+      `const ${id}_in=input[${k}],${id}=shape[${k}]._zod.run({value:${id}_in,issues:[]},ctx);if(${id} instanceof Promise)return finishAsync(payload,ctx,input,r,keys,${i},${id},${id}_in,value,inst,catchall);`
     );
     const isPresent = `(${id}_in!==undefined||${k} in input)`;
     if (isOptionalIn && isOptionalOut) {
       const assign = optin === "optional" ? `${id}_p` : `${id}.value!==undefined||${id}_p`;
       doc.write(
-        `const ${id}_p=${isPresent};if(!${id}.issues.length||${id}_p){if(${id}.issues.length){${prefixStr(id, k)}}if(${assign})r[${k}]=${id}.value;}`
+        `const ${id}_p=${isPresent};if(!${id}.issues.length||${id}_p){if(${id}.issues.length&&pushErr(payload,${id},${k},ctx))${retR}if(${assign})r[${k}]=${id}.value;}`
       );
     } else if (!isOptionalIn) {
       doc.write(
-        `${allReq ? "" : "const "}${id}_p=${isPresent};if(${id}.issues.length){${prefixStr(id, k)}}if(!${id}_p&&!${id}.issues.length){payload.issues.push({code:"invalid_type",expected:"nonoptional",input:undefined,path:[${k}]});if(ctx&&ctx.abortEarly){${allReq ? "break L;" : "payload.value=r;return payload;"}}}`
+        `const ${id}_p=${isPresent};if(${id}.issues.length){if(pushErr(payload,${id},${k},ctx))${retR}}else if(!${id}_p&&pushErr(payload,0,${k},ctx))${retR}if(${id}_p)r[${k}]=${id}.value;`
       );
-      if (allReq) {
-        lit.push(typeof key === "symbol" ? `[${k}]:${id}.value` : `${k}:${id}.value`);
-        errAssign.push(`if(${id}_p)r[${k}]=${id}.value;`);
-      } else {
-        doc.write(`if(${id}_p)r[${k}]=${id}.value;`);
-      }
     } else {
-      doc.write(`if(${id}.issues.length){${prefixStr(id, k)}}`);
+      doc.write(`if(${id}.issues.length&&pushErr(payload,${id},${k},ctx))${retR}`);
       if (optin === "defaulted") {
         doc.write(`r[${k}]=${id}.value;`);
       } else {
@@ -2510,15 +2532,32 @@ function generateObjectFastpass(
     }
   }
 
+  // inline <= 8 declared string keys on valid strict parses so inputs with no extra keys skip Set.has and handleCatchall; non-strict catchall delegates once without double-scanning
+  const callCatchall = catchall ? "return catchallFn(undefined,input,payload,ctx,value,inst);" : "return payload;";
+  let catchallTail = callCatchall;
+  if (catchall && catchall._zod.def.type === "never") {
+    const strKeys = keys.filter((k): k is string => typeof k === "string");
+    if (strKeys.length <= 8) {
+      const check = strKeys.length ? `if(${strKeys.map((k) => `_k!==${util.esc(k)}`).join("&&")})` : "";
+      catchallTail = `for(const _k in input){${check}${callCatchall}}return payload;`;
+    }
+  }
+
   if (allReq) {
     doc.write("}");
     doc.write(
-      `if(${keys.length ? "!_ap&&" : ""}!payload.issues.length){payload.value={${lit.join(",")}};return payload;}`
+      `if(${keys.length ? "!_ap&&" : ""}!payload.issues.length){payload.value={${lit.join(",")}};${catchallTail}}`
     );
     doc.write(`const r={};${errAssign.join("")}`);
     if (keys.length) doc.write("if(_ap)return finishAsync(payload,ctx,input,r,keys,_ai,_ap,_ain,value,inst,catchall);");
+    doc.write(`payload.value=r;${callCatchall}`);
+  } else {
+    doc.write(
+      catchallTail !== callCatchall
+        ? `payload.value=r;if(!payload.issues.length){${catchallTail}}${callCatchall}`
+        : `payload.value=r;${callCatchall}`
+    );
   }
-  doc.write("payload.value=r;return payload;");
   // closing `shape` in is what pays: turbofan specializes the parser against that one shape object, so every `shape[k]._zod.run` folds to a known callee. as a parameter it stays a generic load and measures 13% slower even with the forwarding frame gone
   return doc.compile() as (payload: any, ctx: any) => any;
 }
@@ -2544,11 +2583,7 @@ export const $ZodObjectJIT: core.$constructor<$ZodObject> = /*@__PURE__*/ core.$
             ? false
             : generateObjectFastpass(inst, value, def, !!(memo && inst._zod.parse !== ownParse), memo);
         }
-        if (fastpass) {
-          payload = fastpass(payload, ctx);
-          if (!value.catchall || payload instanceof Promise) return payload;
-          return handleCatchall(undefined, input, payload, ctx, value, inst);
-        }
+        if (fastpass) return fastpass(payload, ctx);
       }
 
       return parseObject(inst, value, memo, payload, ctx);

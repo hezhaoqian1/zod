@@ -1102,3 +1102,56 @@ test("recursive ZodObject schema unions do not trigger TS2589 (#6015)", () => {
   expect(walk(z.array(z.string()))).toBe("array");
   expect(direct.parse({})).toEqual({});
 });
+
+test("object JIT strict inline skip and catchall fast paths preserve edge-case semantics", async () => {
+  // empty strictObject accepts {} and rejects any own enumerable key
+  const emptyStrict = z.strictObject({});
+  expect(emptyStrict.parse({})).toEqual({});
+  expect(emptyStrict.safeParse({ a: 1 }).success).toBe(false);
+
+  // <= 8 keys strictObject with symbol key still rejects string key matching symbol description
+  const sym = Symbol("x");
+  const symStrict = z.strictObject({ [sym]: z.number(), a: z.string() } as any);
+  expect(symStrict.parse({ [sym]: 1, a: "ok" })).toEqual({ [sym]: 1, a: "ok" });
+  expect(symStrict.safeParse({ [sym]: 1, a: "ok", x: 2 }).success).toBe(false);
+
+  // strictObject reports undeclared __proto__ as unrecognized while accepting declared __proto__
+  const undeclaredProto = z.strictObject({ a: z.string() });
+  const undeclaredRes = undeclaredProto.safeParse(JSON.parse('{"a":"ok","__proto__":1}'));
+  expect(undeclaredRes.success).toBe(false);
+  if (!undeclaredRes.success) expect(undeclaredRes.error.issues[0]?.code).toBe("unrecognized_keys");
+  const declaredProto = z.strictObject({ a: z.string(), ["__proto__"]: z.number() } as any);
+  expect(declaredProto.parse(JSON.parse('{"a":"ok","__proto__":1}'))).toEqual({ a: "ok" });
+
+  // > 8 keys strictObject delegates cleanly to handleCatchall
+  const wideStrict = z.strictObject(
+    Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`k${i}`, z.number()])) as Record<string, z.ZodNumber>
+  );
+  const wideInput = Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`k${i}`, i]));
+  expect(wideStrict.parse(wideInput)).toEqual(wideInput);
+  expect(wideStrict.safeParse({ ...wideInput, extra: 1 }).success).toBe(false);
+
+  // catchall sync and async valid/invalid paths prefix issues and drop undeclared __proto__
+  const syncCatch = z.object({ a: z.string() }).catchall(z.number());
+  expect(syncCatch.parse(JSON.parse('{"a":"x","n":1,"__proto__":2}'))).toEqual({ a: "x", n: 1 });
+  const syncBad = syncCatch.safeParse({ a: "x", n: "bad" });
+  expect(syncBad.success).toBe(false);
+  if (!syncBad.success) expect(syncBad.error.issues[0]?.path).toEqual(["n"]);
+
+  const asyncCatch = z.object({ a: z.string() }).catchall(z.number().refine(async (n) => n > 0, "positive"));
+  expect(await asyncCatch.parseAsync({ a: "x", n: 2 })).toEqual({ a: "x", n: 2 });
+  const asyncBad = await asyncCatch.safeParseAsync({ a: "x", n: -1 });
+  expect(asyncBad.success).toBe(false);
+  if (!asyncBad.success) expect(asyncBad.error.issues[0]?.path).toEqual(["n"]);
+
+  // abortEarly stops strictObject/catchall after an aborting shape failure
+  let extraChecks = 0;
+  const abortCatch = z.object({ a: z.string() }).catchall(
+    z.number().refine(() => {
+      extraChecks++;
+      return true;
+    })
+  );
+  expect(z.validate(abortCatch, { a: 123, b: 1 })).toBe(false);
+  expect(extraChecks).toBe(0);
+});
