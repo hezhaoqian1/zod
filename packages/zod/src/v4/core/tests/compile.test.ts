@@ -3338,3 +3338,45 @@ test("compiled set fast-clones pure plain Sets, preserves single-pass custom ite
   expect(compile(enumRec, { strict: true }).parse({ a: 1, b: 2, c: 3 })).toEqual({ a: 1, b: 2, c: 3 });
   expect(compile(enumRec, { strict: true }).safeParse({ a: 1, b: 2, c: 3, extra: 4 }).success).toBe(false);
 });
+
+test("compiled optional/nullable drop dead copy vars and optional object keys short-circuit in checks", () => {
+  // pass-through optional and nullable return accessor directly without a let copy variable
+  const optCode = compileFn(z.string().optional(), { debug: true }).code;
+  const nullCode = compileFn(z.string().nullable(), { debug: true }).code;
+  expect(optCode).not.toContain("let ");
+  expect(nullCode).not.toContain("let ");
+  expect(compile(z.string().optional(), { strict: true }).parse(undefined)).toBeUndefined();
+  expect(compile(z.string().optional(), { strict: true }).parse("ok")).toBe("ok");
+  expect(compile(z.string().nullable(), { strict: true }).parse(null)).toBeNull();
+  expect(compile(z.string().nullable(), { strict: true }).parse("ok")).toBe("ok");
+
+  // transforming optional and nullable keep the output variable and preserve sentinel values
+  const trimOpt = compile(z.string().trim().optional(), { strict: true });
+  const trimNull = compile(z.string().trim().nullable(), { strict: true });
+  expect(trimOpt.parse(undefined)).toBeUndefined();
+  expect(trimOpt.parse(" hi ")).toBe("hi");
+  expect(trimNull.parse(null)).toBeNull();
+  expect(trimNull.parse(" hi ")).toBe("hi");
+
+  // optional object keys short-circuit !== undefined before `in`, while Object.prototype keys stay guarded
+  const optObj = z.object({ a: z.string(), b: z.number().optional(), toString: z.string().optional() });
+  const optObjCode = compileFn(optObj, { debug: true }).code;
+  expect(optObjCode).toContain('!== undefined || "b" in input');
+  const cOptObj = compile(optObj, { strict: true });
+  expect(cOptObj.parse({ a: "x", b: 3 })).toEqual({ a: "x", b: 3 });
+  expect(cOptObj.parse({ a: "x", b: undefined })).toEqual({ a: "x", b: undefined });
+  expect(cOptObj.parse({ a: "x" })).toEqual({ a: "x" });
+
+  // small looseObject combines __proto__ and declared keys into one skip condition
+  const looseCode = compileFn(z.looseObject({ a: z.string(), b: z.number() }), { debug: true }).code;
+  expect(looseCode).toContain('k === "__proto__" || k === "a" || k === "b"');
+  expect(
+    compile(z.looseObject({ a: z.string(), b: z.number() }), { strict: true }).parse(
+      JSON.parse('{"a":"x","b":1,"__proto__":2,"c":3}')
+    )
+  ).toEqual({
+    a: "x",
+    b: 1,
+    c: 3,
+  });
+});

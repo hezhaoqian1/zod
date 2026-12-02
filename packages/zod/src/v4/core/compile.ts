@@ -1503,11 +1503,13 @@ function generateDateCheck(doc: Doc, ctx: CompileContext, accessor: string): str
 }
 
 // inline <= 6 known string keys as `===` checks instead of allocating a Set
-function emitSkipKnownKeys(doc: Doc, ctx: CompileContext, keys: string[], kVar: string): void {
-  if (keys.length === 0) return;
-  if (keys.length <= 6) {
-    doc.write(`if (${keys.map((k) => `${kVar} === ${util.esc(k)}`).join(" || ")}) continue;`);
+function emitSkipKnownKeys(doc: Doc, ctx: CompileContext, keys: string[], kVar: string, skipProto = false): void {
+  const list = skipProto ? ["__proto__", ...keys] : keys;
+  if (list.length === 0) return;
+  if (list.length <= 6) {
+    doc.write(`if (${list.map((k) => `${kVar} === ${util.esc(k)}`).join(" || ")}) continue;`);
   } else {
+    if (skipProto) doc.write(`if (${kVar} === "__proto__") continue;`);
     doc.write(`if (${addConstant(ctx, new Set(keys))}.has(${kVar})) continue;`);
   }
 }
@@ -1541,6 +1543,7 @@ function generateObjectCheck(
   // Map from key to output accessor for that property
   const propOutputs = new Map<string | symbol, string>();
   const presentExprs = new Map<string | symbol, string>();
+  const inputVars = new Map<string | symbol, string>();
 
   // Validate each property and collect output accessors
   for (const key of allKeys) {
@@ -1564,6 +1567,7 @@ function generateObjectCheck(
       inputVar = newVar(ctx);
       doc.write(`const ${inputVar} = ${accessor}[${kx}];`);
       presentExpr = `${kx} in ${accessor}`;
+      inputVars.set(key, inputVar);
     }
     presentExprs.set(key, presentExpr);
 
@@ -1630,8 +1634,7 @@ function generateObjectCheck(
     if (unknownKeysMode === "schema") {
       doc.write(`for (const k in ${accessor}) {`);
       doc.indented((d) => {
-        d.write(`if (k === "__proto__") continue;`);
-        emitSkipKnownKeys(d, ctx, keys, "k");
+        emitSkipKnownKeys(d, ctx, keys, "k", true);
         const valVar = newVar(ctx);
         d.write(`const ${valVar} = ${accessor}[k];`);
         compileChild(d, ctx, catchall!, valVar, false);
@@ -1654,7 +1657,9 @@ function generateObjectCheck(
     const out = propOutputs.get(k);
     const presentExpr = presentExprs.get(k)!;
     if (dropsWhenAbsent(propShape[k]!)) {
-      doc.write(`if (${presentExpr}) ${outputVar}[${kx}] = ${out};`);
+      // non-Object.prototype defined values already prove presence, skipping the `in` lookup
+      const inVar = inputVars.get(k);
+      doc.write(`if (${inVar ? `${inVar} !== undefined || ` : ""}${presentExpr}) ${outputVar}[${kx}] = ${out};`);
     } else if (mayOmitUndefined(propShape[k]!)) {
       doc.write(`if (${out} !== undefined || ${presentExpr}) ${outputVar}[${kx}] = ${out};`);
     } else {
@@ -1667,8 +1672,7 @@ function generateObjectCheck(
     doc.write(`for (const k in ${accessor}) {`);
     doc.indented((d) => {
       // Skip __proto__: assigning obj["__proto__"] on a plain {} replaces the prototype via the setter rather than adding an own property. Mirrors the runtime catchall fix (#5898).
-      d.write(`if (k === "__proto__") continue;`);
-      emitSkipKnownKeys(d, ctx, keys, "k");
+      emitSkipKnownKeys(d, ctx, keys, "k", true);
       if (unknownKeysMode === "passthrough") {
         d.write(`${outputVar}[k] = ${accessor}[k];`);
       } else {
@@ -1721,13 +1725,35 @@ function generateOptionalCheck(
     return outputVar;
   }
 
-  const outputVar = buildsValue ? newVar(ctx) : null;
-  if (outputVar) doc.write(`let ${outputVar};`);
-  doc.write(`if (${accessor} !== undefined) {`);
+  return emitGuardedInner(doc, ctx, def.innerType, accessor, "undefined", buildsValue);
+}
+
+// skip the copy variable when a guarded inner schema returns `accessor` unchanged (sentinel already matches `accessor`)
+function emitGuardedInner(
+  doc: Doc,
+  ctx: CompileContext,
+  innerType: SomeType,
+  accessor: string,
+  sentinel: "undefined" | "null",
+  buildsValue: boolean
+): string | null {
+  const declIdx = doc.content.length;
+  doc.write(`if (${accessor} !== ${sentinel}) {`);
+  let innerOutput: string | null = null;
   doc.indented((d) => {
-    const innerOutput = generateCheck(d, ctx, def.innerType, accessor, buildsValue);
-    if (outputVar && innerOutput !== null) d.write(`${outputVar} = ${innerOutput};`);
+    innerOutput = generateCheck(d, ctx, innerType, accessor, buildsValue);
   });
+  if (!buildsValue || innerOutput === accessor) {
+    doc.write(`}`);
+    return buildsValue ? accessor : null;
+  }
+  const outputVar = newVar(ctx);
+  doc.content.splice(
+    declIdx,
+    0,
+    " ".repeat(doc.indent * 2) + (sentinel === "null" ? `let ${outputVar} = null;` : `let ${outputVar};`)
+  );
+  if (innerOutput !== null) doc.indented((d) => d.write(`${outputVar} = ${innerOutput};`));
   doc.write(`}`);
   return outputVar;
 }
@@ -1961,15 +1987,7 @@ function generateNullableCheck(
   buildsValue = true
 ): string | null {
   const def = schema._zod.def as unknown as { innerType: SomeType };
-  const outputVar = buildsValue ? newVar(ctx) : null;
-  if (outputVar) doc.write(`let ${outputVar} = null;`);
-  doc.write(`if (${accessor} !== null) {`);
-  doc.indented((d) => {
-    const innerOutput = generateCheck(d, ctx, def.innerType, accessor, buildsValue);
-    if (outputVar && innerOutput !== null) d.write(`${outputVar} = ${innerOutput};`);
-  });
-  doc.write(`}`);
-  return outputVar;
+  return emitGuardedInner(doc, ctx, def.innerType, accessor, "null", buildsValue);
 }
 
 function generateSizeGate(
@@ -2125,50 +2143,35 @@ function generateDefaultCheck(
     return generateCheck(doc, ctx, def.innerType, inputVar, buildsValue);
   }
 
+  // Default allows undefined (replaces with default value), otherwise validates inner type
+  if (!defaultExpr || (!buildsValue && !isGetter)) {
+    // missing default or static assert-only default cannot throw on undefined, so only validate defined inputs
+    return emitGuardedInner(doc, ctx, def.innerType, accessor, "undefined", defaultExpr ? false : buildsValue);
+  }
+
   const outputVar = buildsValue ? newVar(ctx) : null;
   const innerMayBeUndef = mayOutputUndefined(def.innerType);
-
-  // Default allows undefined (replaces with default value), otherwise validates inner type
-  if (defaultExpr) {
-    if (!outputVar && !isGetter) {
-      // static default cannot throw, so assert mode only needs to validate defined inputs
-      doc.write(`if (${accessor} !== undefined) {`);
-      doc.indented((d) => {
-        generateCheck(d, ctx, def.innerType, accessor, false);
-      });
-      doc.write(`}`);
-      return null;
+  if (outputVar) doc.write(`let ${outputVar};`);
+  doc.write(`if (${accessor} === undefined) {`);
+  doc.indented((d) => {
+    // static defaults emit inline literals; getter defaults clone/invoke per parse
+    d.write(outputVar ? `${outputVar} = ${defaultExpr};` : `${defaultExpr};`);
+  });
+  doc.write(`} else {`);
+  doc.indented((d) => {
+    const needInner = Boolean(outputVar) || innerMayBeUndef;
+    const innerOutput = generateCheck(d, ctx, def.innerType, accessor, needInner);
+    if (outputVar) {
+      d.write(
+        innerMayBeUndef
+          ? `${outputVar} = ${innerOutput} === undefined ? ${defaultExpr} : ${innerOutput};`
+          : `${outputVar} = ${innerOutput};`
+      );
+    } else if (innerMayBeUndef) {
+      d.write(`if (${innerOutput} === undefined) ${defaultExpr};`);
     }
-    if (outputVar) doc.write(`let ${outputVar};`);
-    doc.write(`if (${accessor} === undefined) {`);
-    doc.indented((d) => {
-      // static defaults emit inline literals; getter defaults clone/invoke per parse
-      d.write(outputVar ? `${outputVar} = ${defaultExpr};` : `${defaultExpr};`);
-    });
-    doc.write(`} else {`);
-    doc.indented((d) => {
-      const needInner = Boolean(outputVar) || innerMayBeUndef;
-      const innerOutput = generateCheck(d, ctx, def.innerType, accessor, needInner);
-      if (outputVar) {
-        d.write(
-          innerMayBeUndef
-            ? `${outputVar} = ${innerOutput} === undefined ? ${defaultExpr} : ${innerOutput};`
-            : `${outputVar} = ${innerOutput};`
-        );
-      } else if (innerMayBeUndef) {
-        d.write(`if (${innerOutput} === undefined) ${defaultExpr};`);
-      }
-    });
-    doc.write(`}`);
-  } else {
-    if (outputVar) doc.write(`let ${outputVar};`);
-    doc.write(`if (${accessor} !== undefined) {`);
-    doc.indented((d) => {
-      const innerOutput = generateCheck(d, ctx, def.innerType, accessor, buildsValue);
-      if (outputVar && innerOutput !== null) d.write(`${outputVar} = ${innerOutput};`);
-    });
-    doc.write(`}`);
-  }
+  });
+  doc.write(`}`);
 
   return outputVar;
 }
