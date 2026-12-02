@@ -931,9 +931,10 @@ function generateOverwriteCheck(
   }
 
   // pure built-ins never throw; user callbacks clear `definite`
-  const txConst = (tx as { [util.PURE_OVERWRITE]?: boolean })[util.PURE_OVERWRITE]
-    ? addConstant(ctx, tx)
-    : addUserConstant(ctx, tx);
+  const txConst =
+    hasOwn.call(tx, util.PURE_OVERWRITE) && (tx as { [util.PURE_OVERWRITE]?: boolean })[util.PURE_OVERWRITE]
+      ? addConstant(ctx, tx)
+      : addUserConstant(ctx, tx);
   doc.write(`const ${newAccessor} = ${txConst}(${currentAccessor});`);
 }
 
@@ -1071,7 +1072,11 @@ function generateStringFormatCheck(
   // custom formats run their own predicate ahead of built-in format names
   const customFn = (def as unknown as { fn?: unknown }).fn;
   if (typeof customFn === "function") {
-    if (def.pattern instanceof RegExp && (customFn as { [util.REGEX_FORMAT]?: boolean })[util.REGEX_FORMAT]) {
+    if (
+      def.pattern instanceof RegExp &&
+      hasOwn.call(customFn, util.REGEX_FORMAT) &&
+      (customFn as { [util.REGEX_FORMAT]?: boolean })[util.REGEX_FORMAT]
+    ) {
       const patternConst = addConstant(ctx, def.pattern);
       doc.write(`${patternConst}.lastIndex = 0;`);
       doc.write(`if (!${patternConst}.test(${accessor})) ${ctx.fail}`);
@@ -1823,7 +1828,12 @@ function hasValueRewritingCheck(schema: SomeType): boolean {
   if (!list?.length) return false;
   for (const ch of list) {
     const def = ch._zod.def as { check?: string; tx?: { [util.PURE_OVERWRITE]?: boolean }; fn?: unknown };
-    if (def.check === "overwrite" && !def.tx?.[util.PURE_OVERWRITE]) return true;
+    if (
+      def.check === "overwrite" &&
+      !(def.tx && hasOwn.call(def.tx, util.PURE_OVERWRITE) && def.tx[util.PURE_OVERWRITE])
+    ) {
+      return true;
+    }
     // `.check()` and `.superRefine()` run on a mutable payload and may rewrite `payload.value`
     if (def.check === "custom" && !def.fn) return true;
   }
@@ -3008,7 +3018,10 @@ function generateCatchCheck(doc: Doc, ctx: CompileContext, schema: SomeType, acc
   };
 
   // An untagged catchValue is a user callback, and one reading `ctx.error` needs the caller's per-parse error map. Catch *succeeds*, so a wrong message there is unobservable — refuse at codegen, and not islandable either, since `runtimeRun` has no context to hand it.
-  if (!(def.catchValue as { [util.CONSTANT_CATCH]?: boolean })[util.CONSTANT_CATCH]) {
+  if (
+    !hasOwn.call(def.catchValue, util.CONSTANT_CATCH) ||
+    !(def.catchValue as { [util.CONSTANT_CATCH]?: boolean })[util.CONSTANT_CATCH]
+  ) {
     throw new ZodCompileUnsupportedError("catch with a callback (only a constant catch value compiles)", false);
   }
 

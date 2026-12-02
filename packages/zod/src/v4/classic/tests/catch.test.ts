@@ -633,3 +633,28 @@ test("constant catch shallow-clones mutable values across parses (#6770)", () =>
   const cbSchema = z.array(z.string()).catch(() => shared);
   expect(cbSchema.parse(1)).toBe(shared);
 });
+
+test("internal constant-catch, overwrite, and regex-format tags ignore Object.prototype pollution", () => {
+  const cbCatch = z.string().catch((ctx) => ctx.error.issues[0]!.message);
+  const userOv = z.string().overwrite((v) => v);
+  let rtRes: unknown;
+  let compileThrew = false;
+  let ovDefinite: boolean | undefined;
+  (Object.prototype as any)[z.core.util.CONSTANT_CATCH] = true;
+  (Object.prototype as any)[z.core.util.PURE_OVERWRITE] = true;
+  try {
+    rtRes = cbCatch.parse(123, { error: () => "MAPPED" });
+    try {
+      z.compile(cbCatch, { strict: true });
+    } catch {
+      compileThrew = true;
+    }
+    ovDefinite = (z.compile(userOv, { strict: true }) as any)._zod.bag.validator?.definite;
+  } finally {
+    delete (Object.prototype as any)[z.core.util.CONSTANT_CATCH];
+    delete (Object.prototype as any)[z.core.util.PURE_OVERWRITE];
+  }
+  expect(rtRes).toBe("MAPPED");
+  expect(compileThrew).toBe(true);
+  expect(ovDefinite).toBe(false);
+});

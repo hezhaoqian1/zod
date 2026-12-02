@@ -4421,13 +4421,14 @@ export const $ZodTransform: core.$constructor<$ZodTransform> = /*@__PURE__*/ cor
     inst._zod.optin = "optional";
     core.globalConfig.memoizer?.guard(inst);
 
+    const tx = def.transform;
     inst._zod.parse = (payload, ctx) => {
       if (ctx.direction === "backward") {
         throw new core.$ZodEncodeError(inst.constructor.name);
       }
 
       const start = payload.issues.length;
-      const _out = def.transform(payload.value, payload);
+      const _out = tx(payload.value, payload);
       if (_out instanceof Promise) {
         if (ctx.async === false) core.throwAsync(_out);
         return _out.then((output) => {
@@ -4914,6 +4915,15 @@ function handleCatchResult(payload: ParsePayload, result: ParsePayload, def: $Zo
     return payload;
   }
 
+  // constant catch thunks ignore ctx, so skip finalizing issues and spreading result
+  if (
+    Object.prototype.hasOwnProperty.call(def.catchValue, util.CONSTANT_CATCH) &&
+    (def.catchValue as { [util.CONSTANT_CATCH]?: boolean })[util.CONSTANT_CATCH]
+  ) {
+    payload.value = (def.catchValue as () => unknown)();
+    return payload;
+  }
+
   // Spread the inner's own payload, not ours: `value` has to stay the input the catch was handed, and the inner ran on a payload of its own so its issues are already private to this call.
   payload.value = def.catchValue({
     ...result,
@@ -4935,13 +4945,14 @@ export const $ZodCatch: core.$constructor<$ZodCatch> = /*@__PURE__*/ core.$const
   util.defineLazyInternal(inst, "values", (zod) => zod.def.innerType._zod.values);
   util.defineLazyInternal(inst, "outValues", (zod) => outValuesOf(zod.def.innerType) ?? null);
 
+  const innerZod = def.innerType._zod;
   inst._zod.parse = (payload, ctx) => {
     if (ctx.direction === "backward") {
-      return def.innerType._zod.run(payload, ctx);
+      return innerZod.run(payload, ctx);
     }
 
     // Forward direction (decode): apply catch logic
-    const result = def.innerType._zod.run({ value: payload.value, issues: [] }, ctx);
+    const result = innerZod.run({ value: payload.value, issues: [] }, ctx);
     if (result instanceof Promise) {
       return result.then((result) => handleCatchResult(payload, result, def, ctx));
     }
@@ -5027,33 +5038,35 @@ export const $ZodPipe: core.$constructor<$ZodPipe> = /*@__PURE__*/ core.$constru
   util.defineLazyInternal(inst, "outValues", (zod) => outValuesOf(zod.def.out) ?? null);
   util.defineLazyInternal(inst, "outPropValues", (zod) => outPropValuesOf(zod.def.out) ?? null);
 
+  const inZod = def.in._zod;
+  const outZod = def.out._zod;
   inst._zod.parse = (payload, ctx) => {
     if (ctx.direction === "backward") {
-      const right = def.out._zod.run(payload, ctx);
+      const right = outZod.run(payload, ctx);
       // canary pass only validates the incoming output type without running def.in
       if (ctx.skipChecks) return right;
       if (right instanceof Promise) {
-        return right.then((right) => handlePipeResult(right, def.in, ctx));
+        return right.then((right) => handlePipeResult(right, inZod, ctx));
       }
-      return handlePipeResult(right, def.in, ctx);
+      return handlePipeResult(right, inZod, ctx);
     }
 
-    const left = def.in._zod.run(payload, ctx);
+    const left = inZod.run(payload, ctx);
     if (left instanceof Promise) {
-      return left.then((left) => handlePipeResult(left, def.out, ctx));
+      return left.then((left) => handlePipeResult(left, outZod, ctx));
     }
-    return handlePipeResult(left, def.out, ctx);
+    return handlePipeResult(left, outZod, ctx);
   };
 });
 
-function handlePipeResult(left: ParsePayload, next: $ZodType, ctx: ParseContextInternal) {
+function handlePipeResult(left: ParsePayload, nextZod: $ZodType["_zod"], ctx: ParseContextInternal) {
   // Any issue stops the pipe, so a failing refinement never feeds its transform. An unrecognized key is the exception: it describes the input's extra properties, not the value being piped, and an enclosing intersection may yet reconcile it.
-  if (left.issues.some((iss) => iss.code !== "unrecognized_keys")) {
+  if (left.issues.length && left.issues.some((iss) => iss.code !== "unrecognized_keys")) {
     // prevent further checks
     left.aborted = true;
     return left;
   }
-  return next._zod.run({ value: left.value, issues: left.issues }, ctx);
+  return nextZod.run({ value: left.value, issues: left.issues }, ctx);
 }
 
 ////////////////////////////////////////////
@@ -5209,12 +5222,13 @@ export const $ZodReadonly: core.$constructor<$ZodReadonly> = /*@__PURE__*/ core.
     util.defineLazyInternal(inst, "optin", (zod) => zod.def.innerType?._zod?.optin);
     util.defineLazyInternal(inst, "optout", (zod) => zod.def.innerType?._zod?.optout);
 
+    const innerZod = def.innerType._zod;
     inst._zod.parse = (payload, ctx) => {
       if (ctx.direction === "backward") {
-        return def.innerType._zod.run(payload, ctx);
+        return innerZod.run(payload, ctx);
       }
       const input = payload.value;
-      const result = def.innerType._zod.run(payload, ctx);
+      const result = innerZod.run(payload, ctx);
       if (result instanceof Promise) {
         return result.then((r) => handleReadonlyResult(r, input));
       }
@@ -5235,7 +5249,10 @@ function handleReadonlyResult(payload: ParsePayload, input: unknown): ParsePaylo
       return payload;
     }
   }
-  payload.value = Object.freeze(payload.value);
+  const v = payload.value;
+  if (v !== null && (typeof v === "object" || typeof v === "function")) {
+    payload.value = Object.freeze(v);
+  }
   return payload;
 }
 
