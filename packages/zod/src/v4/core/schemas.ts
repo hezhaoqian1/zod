@@ -1644,7 +1644,7 @@ export const $ZodUndefined: core.$constructor<$ZodUndefined> = /*@__PURE__*/ cor
   (inst, def) => {
     $ZodType.init(inst, def);
     inst._zod.pattern = regexes.undefined;
-    inst._zod.values = new Set([undefined]);
+    util.defineLazyInternal(inst, "values", () => new Set([undefined]));
 
     inst._zod.parse = (payload, _ctx) => {
       const input = payload.value;
@@ -1687,7 +1687,7 @@ export interface $ZodNull extends $ZodType {
 export const $ZodNull: core.$constructor<$ZodNull> = /*@__PURE__*/ core.$constructor("$ZodNull", (inst, def) => {
   $ZodType.init(inst, def);
   inst._zod.pattern = regexes.null;
-  inst._zod.values = new Set([null]);
+  util.defineLazyInternal(inst, "values", () => new Set([null]));
 
   inst._zod.parse = (payload, _ctx) => {
     const input = payload.value;
@@ -4268,9 +4268,8 @@ export interface $ZodEnum<T extends util.EnumLike = util.EnumLike> extends $ZodT
 export const $ZodEnum: core.$constructor<$ZodEnum> = /*@__PURE__*/ core.$constructor("$ZodEnum", (inst, def) => {
   $ZodType.init(inst, def);
 
-  const values = util.getEnumValues(def.entries);
-  const valuesSet = new Set<util.Primitive>(values);
-  inst._zod.values = valuesSet;
+  const zod = inst._zod;
+  util.defineLazyInternal(inst, "values", (zod) => new Set<util.Primitive>(util.getEnumValues(zod.def.entries)));
 
   util.defineLazyInternal(inst, "pattern", (zod) => {
     const patternValues = util.getEnumValues(zod.def.entries).filter((k) => util.propertyKeyTypes.has(typeof k));
@@ -4280,15 +4279,15 @@ export const $ZodEnum: core.$constructor<$ZodEnum> = /*@__PURE__*/ core.$constru
     );
   });
 
-  inst._zod.parse = (payload, _ctx) => {
+  zod.parse = (payload, _ctx) => {
     const input = payload.value;
-    if (valuesSet.has(input)) {
+    if (zod.values.has(input)) {
       return payload;
     }
     payload.issues.push({
       code: "invalid_value",
 
-      values,
+      values: util.getEnumValues(def.entries),
       input,
       inst,
     });
@@ -4325,8 +4324,8 @@ export const $ZodLiteral: core.$constructor<$ZodLiteral> = /*@__PURE__*/ core.$c
   (inst, def) => {
     $ZodType.init(inst, def);
 
-    const values = new Set<util.Literal>(def.values);
-    inst._zod.values = values;
+    const zod = inst._zod;
+    util.defineLazyInternal(inst, "values", (zod) => new Set<util.Literal>(zod.def.values));
 
     util.defineLazyInternal(inst, "pattern", (zod) => {
       const vals = zod.def.values;
@@ -4342,20 +4341,35 @@ export const $ZodLiteral: core.$constructor<$ZodLiteral> = /*@__PURE__*/ core.$c
       );
     });
 
-    inst._zod.parse = (payload, _ctx) => {
-      const input = payload.value;
-      if (values.has(input)) {
+    const vals = def.values;
+    const v0 = vals[0];
+    // single non-NaN literal avoids Set allocation and hash lookup while preserving SameValueZero (-0 === 0)
+    if (vals.length === 1 && !Number.isNaN(v0)) {
+      zod.parse = (payload, _ctx) => {
+        if (payload.value === v0) return payload;
+        payload.issues.push({
+          code: "invalid_value",
+          values: def.values,
+          input: payload.value,
+          inst,
+        });
         return payload;
-      }
-      payload.issues.push({
-        code: "invalid_value",
-
-        values: def.values,
-        input,
-        inst,
-      });
-      return payload;
-    };
+      };
+    } else {
+      zod.parse = (payload, _ctx) => {
+        const input = payload.value;
+        if (zod.values.has(input)) {
+          return payload;
+        }
+        payload.issues.push({
+          code: "invalid_value",
+          values: def.values,
+          input,
+          inst,
+        });
+        return payload;
+      };
+    }
   }
 );
 

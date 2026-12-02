@@ -173,3 +173,48 @@ test("get literal values", () => {
   expect(literalStringSchema.values).toEqual(new Set(["asdf"]));
   expect(literalStringSchema._zod.def.values).toEqual(["asdf"]);
 });
+
+test("lazy _zod.values on literal, enum, undefined, and null preserves SameValueZero and Set isolation", () => {
+  const hasOwn = (obj: object, key: string) => Object.prototype.hasOwnProperty.call(obj, key);
+
+  // single non-NaN literal parses without materializing _zod.values
+  const lit = z.literal("active");
+  expect(hasOwn(lit._zod, "values")).toBe(false);
+  expect(lit.parse("active")).toBe("active");
+  expect(lit.safeParse("other").success).toBe(false);
+  expect(hasOwn(lit._zod, "values")).toBe(false);
+  expect(lit._zod.values).toEqual(new Set(["active"]));
+  expect(hasOwn(lit._zod, "values")).toBe(true);
+
+  // SameValueZero parity for -0, 0, NaN, empty, and multi-value literals
+  expect(z.literal(0).parse(-0)).toBe(-0);
+  expect(z.literal(-0).parse(0)).toBe(0);
+  expect(z.literal(Number.NaN).safeParse(Number.NaN).success).toBe(true);
+  expect(z.literal(Number.NaN).safeParse(0).success).toBe(false);
+  expect(z.literal([]).safeParse(undefined).success).toBe(false);
+  const multi = z.literal(["a", "b"]);
+  expect(hasOwn(multi._zod, "values")).toBe(false);
+  expect(multi.parse("b")).toBe("b");
+  expect(multi.safeParse("c").success).toBe(false);
+
+  // enum defers _zod.values until read or parsed and preserves error values list
+  const en = z.enum(["a", "b", "c"]);
+  expect(hasOwn(en._zod, "values")).toBe(false);
+  expect(en.parse("b")).toBe("b");
+  const badEnum = en.safeParse("z");
+  expect(badEnum.success).toBe(false);
+  if (!badEnum.success) expect(badEnum.error.issues[0]).toMatchObject({ values: ["a", "b", "c"] });
+
+  // undefined and null materialize isolated Set instances lazily
+  const u1 = z.undefined();
+  const u2 = z.undefined();
+  expect(hasOwn(u1._zod, "values")).toBe(false);
+  u1._zod.values.add("extra" as never);
+  expect(u2._zod.values).toEqual(new Set([undefined]));
+
+  const n1 = z.null();
+  const n2 = z.null();
+  expect(hasOwn(n1._zod, "values")).toBe(false);
+  n1._zod.values.add("extra" as never);
+  expect(n2._zod.values).toEqual(new Set([null]));
+});
