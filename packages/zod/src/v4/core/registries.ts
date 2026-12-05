@@ -90,7 +90,7 @@ export class $ZodRegistry<Meta extends MetadataType = MetadataType, Schema exten
       p = p._zod.parent as Schema | undefined;
     }
     if (!parentMeta) return own;
-    if (typeof parentMeta === "object" && Object.prototype.propertyIsEnumerable.call(parentMeta, "id")) {
+    if (Object.prototype.propertyIsEnumerable.call(parentMeta, "id")) {
       // copy own enumerable keys except `id` into a fast-mode object without `delete`
       const f: any = {};
       let hasKey = false;

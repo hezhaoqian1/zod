@@ -353,4 +353,14 @@ test("get() preserves symbol and empty-object metadata across parent chains", ()
   expect(inherited).toEqual({ title: "ok", [sym2]: 42 });
   expect(Object.prototype.hasOwnProperty.call(inherited, "id")).toBe(false);
   expect(emptyPolluted).toBeUndefined();
+
+  // callable function metadata with own enumerable id still strips id on derived children
+  const regFn = z.registry<(() => void) & { id?: string; label: string }>();
+  const fnBase = z.string();
+  const fnChild = fnBase.min(1);
+  regFn.add(
+    fnBase,
+    Object.assign(() => {}, { id: "FnId", label: "ok" })
+  );
+  expect(regFn.get(fnChild)).toEqual({ label: "ok" });
 });

@@ -462,17 +462,19 @@ function runFormatCheck(
   ctx: ParseContextInternal
 ): util.MaybeAsync<ParsePayload> {
   if (ctx.skipChecks || payload.memo) return payload;
-  const isAborted = payload.aborted === true || (payload.issues.length > 0 && util.aborted(payload));
-  if (def.when ? (isAborted && util.aborted(payload, 0, true)) || !def.when(payload) : isAborted) {
+  const issues = payload.issues;
+  const when = def.when;
+  const isAborted = payload.aborted === true || (issues.length > 0 && util.aborted(payload));
+  if (when ? (isAborted && util.aborted(payload, 0, true)) || !when(payload) : isAborted) {
     return ctx.direction === "backward" && !util.aborted(payload) ? zod.parse(payload, ctx) : payload;
   }
-  const currLen = payload.issues.length;
-  const runCheck = (zod as any)._run;
-  const r = runCheck ? runCheck(payload, ctx) : zod.check(payload);
-  if (r instanceof Promise) {
+  const currLen = issues.length;
+  const r = zod.check(payload);
+  if (r !== undefined && r instanceof Promise) {
     if (ctx.async === false) core.throwAsync(r);
     return r.then(() => finishFormatCheck(inst, zod, payload, ctx, currLen));
   }
+  if (issues.length === currLen && ctx.direction !== "backward") return payload;
   return finishFormatCheck(inst, zod, payload, ctx, currLen);
 }
 
