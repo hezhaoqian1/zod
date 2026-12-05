@@ -722,8 +722,8 @@ export function slugify(input: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
-export const captureStackTrace: (targetObject: object, constructorOpt?: Function) => void =
-  (Error as any).captureStackTrace ?? (() => {});
+export const captureStackTrace: (targetObject: object, constructorOpt?: Function) => void = /*@__PURE__*/ (() =>
+  (Error as any).captureStackTrace ?? (() => {}))();
 
 export function isObject(data: any): data is Record<PropertyKey, unknown> {
   return typeof data === "object" && data !== null && !Array.isArray(data);
@@ -1167,8 +1167,8 @@ export function explicitlyAborted(x: schemas.ParsePayload, startIndex = 0): bool
 
 export function prefixIssues(path: PropertyKey, issues: errors.$ZodRawIssue[]): errors.$ZodRawIssue[] {
   return issues.map((iss) => {
-    (iss as any).path ??= [];
-    (iss as any).path.unshift(path);
+    if (iss.path) iss.path.unshift(path);
+    else (iss as any).path = [path];
     return iss;
   });
 }
@@ -1177,8 +1177,8 @@ export function prefixIssues(path: PropertyKey, issues: errors.$ZodRawIssue[]): 
 export function pushPrefixed(target: errors.$ZodRawIssue[], path: PropertyKey, issues: errors.$ZodRawIssue[]): void {
   // a loop, since spreading a long list into push() overflows the stack
   for (const iss of issues) {
-    (iss as any).path ??= [];
-    (iss as any).path.unshift(path);
+    if (iss.path) iss.path.unshift(path);
+    else (iss as any).path = [path];
     target.push(iss);
   }
 }

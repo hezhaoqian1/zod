@@ -306,6 +306,21 @@ function _rawSafeEncode(this: any, data: unknown, params?: any) {
   return parse.safeEncode(this, data, params);
 }
 
+async function _classicParseAsync(this: ZodType, data: unknown, params?: core.ParseContext<core.$ZodIssue>) {
+  return await parse.parseAsync(this, data, params, _classicParseAsyncOpts);
+}
+const _classicParseAsyncOpts = { callee: _classicParseAsync };
+
+async function _classicEncodeAsync(this: ZodType, data: any, params?: core.ParseContext<core.$ZodIssue>) {
+  return await parse.encodeAsync(this, data, params, _classicEncodeAsyncOpts);
+}
+const _classicEncodeAsyncOpts = { callee: _classicEncodeAsync };
+
+async function _classicDecodeAsync(this: ZodType, data: any, params?: core.ParseContext<core.$ZodIssue>) {
+  return await parse.decodeAsync(this, data, params, _classicDecodeAsyncOpts);
+}
+const _classicDecodeAsyncOpts = { callee: _classicDecodeAsync };
+
 function _materializeParse(self: any, key: "parse" | "decode"): any {
   const fn = (data: unknown, params?: any) => parse.parse(self, data, params, opts);
   const opts = { callee: fn };
@@ -435,16 +450,14 @@ export const ZodType: core.$constructor<ZodType> = /*@__PURE__*/ core.$construct
     set parse(value: ZodType["parse"]) {
       _fastOwn(this, "parse", value);
     },
-    parseAsync: async function _parseAsync(data, params) {
-      return await parse.parseAsync(this, data, params, { callee: _parseAsync });
-    },
+    parseAsync: _classicParseAsync,
     get safeParse(): ZodType["safeParse"] {
       return this == null ? (_rawSafeParse as any) : _materializeSafeParse(this, "safeParse");
     },
     set safeParse(value: ZodType["safeParse"]) {
       _fastOwn(this, "safeParse", value);
     },
-    async safeParseAsync(data, params) {
+    safeParseAsync(data, params) {
       return parse.safeParseAsync(this, data, params);
     },
     // `spa` is an alias: same function object as `safeParseAsync`, as before.
@@ -479,12 +492,8 @@ export const ZodType: core.$constructor<ZodType> = /*@__PURE__*/ core.$construct
     set decode(value: ZodType["decode"]) {
       _fastOwn(this, "decode", value);
     },
-    encodeAsync: async function _encodeAsync(data, params) {
-      return await parse.encodeAsync(this, data, params, { callee: _encodeAsync });
-    },
-    decodeAsync: async function _decodeAsync(data, params) {
-      return await parse.decodeAsync(this, data, params, { callee: _decodeAsync });
-    },
+    encodeAsync: _classicEncodeAsync,
+    decodeAsync: _classicDecodeAsync,
     get safeEncode(): ZodType["safeEncode"] {
       if (this == null) return _rawSafeEncode as any;
       return _fastOwn(this, "safeEncode", ((data: unknown, params?: any) =>
@@ -499,10 +508,10 @@ export const ZodType: core.$constructor<ZodType> = /*@__PURE__*/ core.$construct
     set safeDecode(value: ZodType["safeDecode"]) {
       _fastOwn(this, "safeDecode", value);
     },
-    async safeEncodeAsync(data, params) {
+    safeEncodeAsync(data, params) {
       return parse.safeEncodeAsync(this, data, params);
     },
-    async safeDecodeAsync(data, params) {
+    safeDecodeAsync(data, params) {
       return parse.safeDecodeAsync(this, data, params);
     },
     toJSONSchema(params) {

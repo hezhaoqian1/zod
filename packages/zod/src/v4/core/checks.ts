@@ -32,9 +32,9 @@ export interface $ZodCheck<in T = never> {
 export const $ZodCheck: core.$constructor<$ZodCheck<any>> = /*@__PURE__*/ core.$constructor(
   "$ZodCheck",
   (inst, def) => {
-    inst._zod ??= {} as any;
-    inst._zod.def = def;
-    inst._zod.onattach ??= [];
+    const zod = inst._zod;
+    zod.def = def;
+    if (!zod.onattach) zod.onattach = [];
   }
 );
 

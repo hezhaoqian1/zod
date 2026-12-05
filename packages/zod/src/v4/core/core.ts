@@ -216,9 +216,10 @@ interface GlobalThisWithConfig {
   __zod_globalConfig?: $ZodConfig;
 }
 
-const _g = globalThis as GlobalThisWithConfig;
-if (!_g.__zod_globalConfig) _g.__zod_globalConfig = {};
-export const globalConfig: $ZodConfig = _g.__zod_globalConfig;
+if (!(globalThis as GlobalThisWithConfig).__zod_globalConfig) {
+  (globalThis as GlobalThisWithConfig).__zod_globalConfig = {};
+}
+export const globalConfig: $ZodConfig = (globalThis as GlobalThisWithConfig).__zod_globalConfig!;
 
 export function config(newConfig?: Partial<$ZodConfig>): $ZodConfig {
   if (newConfig) Object.assign(globalConfig, newConfig);

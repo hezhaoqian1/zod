@@ -1306,3 +1306,37 @@ test("error formatters, prettifyError, toDotPath, and ZodError stay prototype-sa
   expect(pollutedPlain.issues).toHaveLength(1);
   expect(pollutedPlain.toString()).toContain('"ok2"');
 });
+
+test("safe async parse/encode helpers, path prefixing, and captureStackTrace contract", async () => {
+  const numStr = z.codec(z.string(), z.number(), {
+    decode: async (s) => Number(s),
+    encode: async (n) => String(n),
+  });
+  const okEnc = await numStr.safeEncodeAsync(42);
+  expect(okEnc).toEqual({ success: true, data: "42" });
+  const badEnc = await numStr.safeEncodeAsync("bad" as any, { error: () => "custom enc", reportInput: true });
+  expect(badEnc.success).toBe(false);
+  if (!badEnc.success) {
+    expect(badEnc.error.issues[0]?.message).toBe("custom enc");
+    expect(badEnc.error.issues[0]?.input).toBe("bad");
+  }
+  const okDec = await numStr.safeDecodeAsync("7");
+  expect(okDec).toEqual({ success: true, data: 7 });
+
+  const throwing = z.string().check(() => {
+    throw new Error("sync boom");
+  });
+  await expect(throwing.safeParseAsync("x")).rejects.toThrow("sync boom");
+  await expect(throwing.safeEncodeAsync("x")).rejects.toThrow("sync boom");
+  await expect(throwing.safeDecodeAsync("x")).rejects.toThrow("sync boom");
+
+  const out: z.core.$ZodRawIssue[] = [];
+  z.core.util.pushPrefixed(out, "root", [
+    { code: "custom", input: 1 } as any,
+    { code: "custom", input: 2, path: ["leaf"] } as any,
+  ]);
+  expect(out.map((i) => i.path)).toEqual([["root"], ["root", "leaf"]]);
+  const pref = z.core.util.prefixIssues("p", [{ code: "custom", input: 1 } as any]);
+  expect(pref[0]?.path).toEqual(["p"]);
+  expect(typeof z.core.util.captureStackTrace).toBe("function");
+});
