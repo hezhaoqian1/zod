@@ -1894,3 +1894,47 @@ test("lazy classic member descriptors, null receiver, shadowing, and Object.prot
     expect(r.stdEnum).toBe(false);
   }
 });
+
+test("z.url invokes custom hostname and protocol RegExp.test once per parse on mismatch", () => {
+  let hostCalls = 0;
+  let protoCalls = 0;
+  class CountingRe extends RegExp {
+    constructor(
+      re: RegExp,
+      private inc: () => void
+    ) {
+      super(re.source, re.flags);
+    }
+    override test(s: string) {
+      this.inc();
+      return super.test(s);
+    }
+  }
+  const sHost = z.url({ hostname: new CountingRe(/^allowed\.example$/, () => hostCalls++) });
+  expect(z.validate(sHost, "https://allowed.example")).toBe(true);
+  hostCalls = 0;
+  expect(z.validate(sHost, "https://other.example")).toBe(false);
+  expect(hostCalls).toBe(1);
+
+  const sProto = z.url({ protocol: new CountingRe(/^ftp$/, () => protoCalls++) });
+  expect(z.validate(sProto, "ftp://other.example")).toBe(true);
+  protoCalls = 0;
+  expect(z.validate(sProto, "https://other.example")).toBe(false);
+  expect(protoCalls).toBe(1);
+
+  // runtime safeParse (without compile-mode fallback double-pass) also invokes once
+  const prev = z.core.globalConfig.postProcessor;
+  z.core.globalConfig.postProcessor = undefined;
+  try {
+    hostCalls = 0;
+    protoCalls = 0;
+    const rtHost = z.url({ hostname: new CountingRe(/^allowed\.example$/, () => hostCalls++) });
+    expect(rtHost.safeParse("https://other.example").success).toBe(false);
+    expect(hostCalls).toBe(1);
+    const rtProto = z.url({ protocol: new CountingRe(/^ftp$/, () => protoCalls++) });
+    expect(rtProto.safeParse("https://other.example").success).toBe(false);
+    expect(protoCalls).toBe(1);
+  } finally {
+    z.core.globalConfig.postProcessor = prev;
+  }
+});

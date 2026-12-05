@@ -586,99 +586,12 @@ export function canParseURL(input: string): boolean {
   }
 }
 
-// fast path for clean ASCII http(s) domain URLs without normalization, matching WHATWG URL and regexes.domain rules
-function fastHttpURL(s: string, hostname: RegExp | undefined, protocol: RegExp | undefined): boolean {
-  const len = s.length;
-  if (len < 11) return false;
-  if (
-    (s.charCodeAt(0) | 32) !== 104 ||
-    (s.charCodeAt(1) | 32) !== 116 ||
-    (s.charCodeAt(2) | 32) !== 116 ||
-    (s.charCodeAt(3) | 32) !== 112
-  ) {
-    return false;
-  }
-  let i = 4;
-  const isHttps = (s.charCodeAt(4) | 32) === 115;
-  if (isHttps) i = 5;
-  if (s.charCodeAt(i) !== 58 || s.charCodeAt(i + 1) !== 47 || s.charCodeAt(i + 2) !== 47) return false;
-  i += 3;
-  const hostStart = i;
-  const hostLimit = hostStart + 253 < len ? hostStart + 254 : len;
-  let labelLen = 0;
-  let labelCount = 0;
-  let lastChar = 0;
-  let lastLabelAlpha = true;
-  let hasUpper = false;
-  for (; i < hostLimit; i++) {
-    const c = s.charCodeAt(i);
-    if ((c - 97) >>> 0 < 26) {
-      // a-z
-    } else if (c === 46) {
-      if (labelLen === 0 || labelLen > 63 || lastChar === 45) return false;
-      labelCount++;
-      labelLen = 0;
-      lastChar = 0;
-      lastLabelAlpha = true;
-      continue;
-    } else if (c === 47 || c === 63 || c === 35 || c === 58) {
-      break;
-    } else if ((c - 48) >>> 0 < 10) {
-      lastLabelAlpha = false;
-    } else if ((c - 65) >>> 0 < 26) {
-      hasUpper = true;
-    } else if (c === 45) {
-      // reject leading hyphen and "--" so xn-- punycode falls back to WHATWG URL
-      if (labelLen === 0 || lastChar === 45) return false;
-      lastLabelAlpha = false;
-    } else {
-      return false;
-    }
-    labelLen++;
-    lastChar = c;
-  }
-  const hostLen = i - hostStart;
-  if (labelCount === 0 || hostLen > 253 || labelLen < 2 || labelLen > 63 || !lastLabelAlpha || lastChar === 45) {
-    return false;
-  }
-  const hostEnd = i;
-  if (i < len && s.charCodeAt(i) === 58) {
-    i++;
-    let port = 0;
-    for (; i < len; i++) {
-      const c = s.charCodeAt(i);
-      if ((c - 48) >>> 0 < 10) {
-        port = port * 10 + (c - 48);
-        if (port > 65535) return false;
-      } else if (c === 47 || c === 63 || c === 35) {
-        break;
-      } else {
-        return false;
-      }
-    }
-  }
-  for (; i < len; i++) {
-    if ((s.charCodeAt(i) - 0x21) >>> 0 > 0x5d) return false;
-  }
-  if (hostname !== undefined && hostname !== regexes.domain) {
-    const h = hasUpper ? s.slice(hostStart, hostEnd).toLowerCase() : s.slice(hostStart, hostEnd);
-    if (hostname.global || hostname.sticky) hostname.lastIndex = 0;
-    if (!hostname.test(h)) return false;
-  }
-  if (protocol !== undefined && protocol !== regexes.httpProtocol) {
-    if (protocol.global || protocol.sticky) protocol.lastIndex = 0;
-    if (!protocol.test(isHttps ? "https" : "http")) return false;
-  }
-  return true;
-}
-
 export function validateURL(
   trimmed: string,
   def: Pick<$ZodURLDef, "protocol" | "hostname" | "normalize">
 ): URL | true | typeof URL_BAD_FORMAT | typeof URL_UNPARSEABLE {
-  if (!def.normalize) {
-    if (fastHttpURL(trimmed, def.hostname, def.protocol)) return true;
-    if (!def.hostname && !def.protocol) return canParseURL(trimmed) || URL_UNPARSEABLE;
+  if (!("normalize" in def) && !("hostname" in def) && !("protocol" in def)) {
+    return canParseURL(trimmed) || URL_UNPARSEABLE;
   }
   return parseURLObject(trimmed, def);
 }
@@ -1107,83 +1020,12 @@ export interface $ZodIPv6 extends $ZodType {
   _zod: $ZodIPv6Internals;
 }
 
-// WHATWG URL §3.5.5 IPv6 parser over s[0..end), rejecting anything outside hex digits, ':' and embedded IPv4 octets
-function isValidIPv6Range(s: string, end: number): boolean {
-  if (end < 2 || end > 45) return false;
-  let i = 0;
-  let pieceIndex = 0;
-  let compress = -1;
-
-  if (s.charCodeAt(0) === 58) {
-    if (s.charCodeAt(1) !== 58) return false;
-    i = 2;
-    pieceIndex = 1;
-    compress = 1;
-  }
-
-  while (i < end) {
-    if (pieceIndex === 8) return false;
-    const c0 = s.charCodeAt(i);
-    if (c0 === 58) {
-      if (compress !== -1) return false;
-      i++;
-      pieceIndex++;
-      compress = pieceIndex;
-      continue;
-    }
-    let digits = 0;
-    let j = i;
-    while (j < end && digits < 4) {
-      const c = s.charCodeAt(j);
-      if ((c - 48) >>> 0 < 10 || ((c | 32) - 97) >>> 0 < 6) {
-        j++;
-        digits++;
-      } else {
-        break;
-      }
-    }
-    if (j < end && s.charCodeAt(j) === 46) {
-      if (digits === 0 || pieceIndex > 6) return false;
-      let numbersSeen = 0;
-      while (i < end) {
-        if (numbersSeen > 0) {
-          if (s.charCodeAt(i) !== 46 || numbersSeen >= 4) return false;
-          i++;
-        }
-        if (i >= end) return false;
-        const d0 = s.charCodeAt(i) - 48;
-        if (d0 >>> 0 > 9) return false;
-        let ipv4Piece = d0;
-        i++;
-        while (i < end) {
-          const d = s.charCodeAt(i) - 48;
-          if (d >>> 0 > 9) break;
-          if (ipv4Piece === 0) return false;
-          ipv4Piece = ipv4Piece * 10 + d;
-          if (ipv4Piece > 255) return false;
-          i++;
-        }
-        numbersSeen++;
-      }
-      if (numbersSeen !== 4) return false;
-      pieceIndex += 2;
-      break;
-    }
-    if (digits === 0) return false;
-    i = j;
-    pieceIndex++;
-    if (i < end) {
-      if (s.charCodeAt(i) !== 58) return false;
-      i++;
-      if (i === end) return false;
-    }
-  }
-
-  return compress !== -1 ? true : pieceIndex === 8;
-}
+/** An IPv6 address is written with hex digits, colons and dots, and nothing else. The guard is what makes the check below an IPv6 check: `new URL("http://[...]")` parses an authority, not an address, so `@` and `\` re-delimit it and `"::@1\\"` validates against the host `0.0.0.1`. The URL parser also deletes ASCII tab, LF and CR rather than failing, which is how `"::1\n"` validated as `::1`. */
+const ipv6Alphabet = /^[0-9a-fA-F:.]+$/;
 
 export function isValidIPv6(value: string): boolean {
-  return isValidIPv6Range(value, value.length);
+  if (!ipv6Alphabet.test(value)) return false;
+  return canParseURL(`http://[${value}]`);
 }
 
 export const $ZodIPv6: core.$constructor<$ZodIPv6> = /*@__PURE__*/ core.$constructor("$ZodIPv6", (inst, def): void => {
@@ -1272,7 +1114,7 @@ export function isValidCIDRv6(value: string): boolean {
     prefixNum = prefixNum * 10 + d;
   }
   if (prefixNum > 128) return false;
-  return isValidIPv6Range(value, slash);
+  return isValidIPv6(value.slice(0, slash));
 }
 
 export const $ZodCIDRv6: core.$constructor<$ZodCIDRv6> = /*@__PURE__*/ core.$constructor(
