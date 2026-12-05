@@ -426,7 +426,7 @@ function tryParseBraceQuant(src: string, start: number): { lo: number; hi: numbe
   return { lo, hi, next: j + 1 };
 }
 
-// route only ReDoS-risky patterns (nested quantifiers, 2+ alternation groups, repeated alternations, 2+ variable quantifiers, or unanchored quantifiers) to NFA
+// route only ReDoS-risky patterns (nested quantifiers, lookarounds, 2+ alternation groups, repeated alternations, 2+ variable quantifiers, or unanchored multi-branch alternations) to NFA
 function needsLinearMatcher(src: string): boolean {
   const len = src.length;
   const grpQuant: boolean[] = [];
@@ -434,7 +434,9 @@ function needsLinearMatcher(src: string): boolean {
   let varQuants = 0;
   let altGroups = 0;
   let branches = 0;
+  let altBranches = 0;
   let topAlt = false;
+  let hasLargeFixed = false;
   let lastWasGroup = false;
   let lastGrpQuant = false;
   let lastGrpAlt = false;
@@ -465,13 +467,12 @@ function needsLinearMatcher(src: string): boolean {
         i++;
         if (i < len) {
           const next = src.charCodeAt(i);
-          if (next === 58 || next === 61 || next === 33) i++;
+          if (next === 61 || next === 33) return true;
+          if (next === 58) i++;
           else if (next === 60) {
-            if (i + 1 < len && (src.charCodeAt(i + 1) === 61 || src.charCodeAt(i + 1) === 33)) i += 2;
-            else {
-              const after = skipNamedCapture(src, i);
-              if (after >= 0) i = after;
-            }
+            if (i + 1 < len && (src.charCodeAt(i + 1) === 61 || src.charCodeAt(i + 1) === 33)) return true;
+            const after = skipNamedCapture(src, i);
+            if (after >= 0) i = after;
           } else {
             const mod = parseModifierGroup(src, i);
             if (mod) i = mod.next;
@@ -482,6 +483,7 @@ function needsLinearMatcher(src: string): boolean {
       continue;
     }
     if (c === 124) {
+      altBranches++;
       if (grpAlt.length === 0) topAlt = true;
       else if (!grpAlt[grpAlt.length - 1]) {
         grpAlt[grpAlt.length - 1] = true;
@@ -535,6 +537,8 @@ function needsLinearMatcher(src: string): boolean {
         } else if (++varQuants >= 2) {
           return true;
         }
+      } else if (lo > 16) {
+        hasLargeFixed = true;
       }
       lastWasGroup = false;
       continue;
@@ -542,7 +546,7 @@ function needsLinearMatcher(src: string): boolean {
     i++;
     lastWasGroup = false;
   }
-  return topAlt && varQuants >= 1;
+  return (topAlt || altBranches >= 8 || hasLargeFixed) && varQuants >= 1;
 }
 
 const DOT_RANGES = /*@__PURE__*/ new Uint16Array([0, 9, 11, 12, 14, 0x2027, 0x202a, 0xffff]);

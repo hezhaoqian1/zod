@@ -1483,3 +1483,51 @@ test("LL(1) fast path, rewritten-AST ReDoS guard, and strRing pendingCount clean
   expect(otherLa.safeParse("xxxxxx-x").success).toBe(false);
   expect(otherLa.safeParse("zzzzzz-x").success).toBe(true);
 });
+
+test("needsLinearMatcher routes multi-branch enums, large fixed repeats, and lookarounds to NFA", () => {
+  const alts = Array.from({ length: 26 }, (_, i) => `a{500}${String.fromCharCode(98 + i)}`).join("|");
+  const multiAlt = z.templateLiteral([z.string().regex(new RegExp(`^a*(?:${alts})$`))]);
+  expect(multiAlt._zod.matcher).not.toBe(multiAlt._zod.pattern);
+  expect(multiAlt.safeParse(`${"a".repeat(502)}b`).success).toBe(true);
+  const t0 = performance.now();
+  expect(multiAlt.safeParse(`${"a".repeat(20_000)}!`).success).toBe(false);
+  expect(performance.now() - t0).toBeLessThan(200);
+
+  const largeFixed = z.templateLiteral([z.string().regex(/^a*(?:a{10000}b|a{10000}c)$/)]);
+  expect(largeFixed._zod.matcher).not.toBe(largeFixed._zod.pattern);
+  expect(largeFixed.safeParse(`${"a".repeat(10_001)}b`).success).toBe(true);
+  const tFixed = performance.now();
+  expect(largeFixed.safeParse(`${"a".repeat(30_000)}!`).success).toBe(false);
+  expect(performance.now() - tFixed).toBeLessThan(100);
+
+  const lenFixed = z.templateLiteral([z.string(), z.string().length(10_000), "!"]);
+  expect(lenFixed._zod.matcher).not.toBe(lenFixed._zod.pattern);
+  expect(lenFixed.safeParse(`${"a".repeat(10_000)}!`).success).toBe(true);
+  const tLen = performance.now();
+  expect(lenFixed.safeParse(`${"a".repeat(30_000)}?`).success).toBe(false);
+  expect(performance.now() - tLen).toBeLessThan(100);
+
+  const laFixed = z.templateLiteral([z.string().regex(/^a*(?=[a-z]{10000})a$/)]);
+  expect(laFixed._zod.matcher).not.toBe(laFixed._zod.pattern);
+  expect(laFixed.safeParse("a".repeat(10_000)).success).toBe(false);
+  const t1 = performance.now();
+  expect(laFixed.safeParse(`${"a".repeat(20_000)}!`).success).toBe(false);
+  expect(performance.now() - t1).toBeLessThan(100);
+
+  const laMatch = z.templateLiteral([z.string().regex(/^a*(?=[a-z]{5})aaaaa$/)]);
+  expect(laMatch._zod.matcher).not.toBe(laMatch._zod.pattern);
+  expect(laMatch.safeParse("aaaaaa").success).toBe(true);
+  expect(laMatch.safeParse("aaaa").success).toBe(false);
+
+  const repeatedLa = z.templateLiteral([z.string().regex(/^(?:(?=[a-z]{1000})a){1000}[a-z]{999}!$/)]);
+  expect(repeatedLa._zod.matcher).not.toBe(repeatedLa._zod.pattern);
+  expect(repeatedLa.safeParse(`${"a".repeat(1_999)}!`).success).toBe(true);
+  const t2 = performance.now();
+  expect(repeatedLa.safeParse("a".repeat(2_000)).success).toBe(false);
+  expect(performance.now() - t2).toBeLessThan(100);
+
+  // small fixed repeats without lookarounds stay on native RegExp
+  const smallFixed = z.templateLiteral([z.string(), "-", z.string().regex(/^[0-9]{4}$/)]);
+  expect(smallFixed._zod.matcher).toBe(smallFixed._zod.pattern);
+  expect(smallFixed.safeParse("ok-2026").success).toBe(true);
+});
