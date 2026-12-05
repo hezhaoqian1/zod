@@ -71,11 +71,11 @@ const narrowBoth = (agg: CheckAggregate, value: number): void => {
   narrowMax(agg, "maximum", value);
 };
 const addDivisor = (agg: CheckAggregate, value: number): void => {
-  agg.multipleOf ??= [];
+  if (!agg.multipleOf) agg.multipleOf = [];
   if (!agg.multipleOf.includes(value)) agg.multipleOf.push(value);
 };
 const addPattern = (agg: CheckAggregate, pattern: RegExp): void => {
-  agg.patterns ??= new Set();
+  if (!agg.patterns) agg.patterns = new Set();
   agg.patterns.add(pattern);
 };
 const intersectMime = (agg: CheckAggregate, mime: string[]): void => {
@@ -152,7 +152,7 @@ function reconcileBag(
   if (bag.exclusiveMaximum !== undefined) narrowMax(agg, "exclusiveMaximum", bag.exclusiveMaximum);
   if (bag.multipleOf !== undefined) addDivisor(agg, bag.multipleOf);
   if (bag.format !== undefined) {
-    agg.format ??= bag.format;
+    if (agg.format === undefined) agg.format = bag.format;
     if (bag.format.includes("int")) agg.isInt = true;
   }
   if (bag.mime) intersectMime(agg, bag.mime);
@@ -210,7 +210,7 @@ export function aggregateChecks<N extends Bound = Bound>(
     for (let i = 0; i < active.length; i++) {
       const ch = active[i]!;
       if (!applyCheck(agg, ch._zod.def, ch) && ch._zod.onattach?.length) {
-        stub ??= { _zod: { def, traits: zod.traits, bag: {} } };
+        if (!stub) stub = { _zod: { def, traits: zod.traits, bag: {} } };
         for (const hook of ch._zod.onattach) hook(stub as any);
       }
     }
@@ -237,7 +237,7 @@ const formatMap: Partial<Record<checks.$ZodStringFormats, string | undefined>> =
 // ==================== SIMPLE TYPE PROCESSORS ====================
 
 // the runtime patterns are lax so parse paths never overflow the regex stack; the emitted schema swaps in the exact block forms, which zod itself never executes
-const exactPatterns: Map<RegExp, RegExp> = new Map([
+const exactPatterns: Map<RegExp, RegExp> = /*@__PURE__*/ new Map([
   [base64Charset, regexes.base64],
   [base64urlCharset, regexes.base64url],
 ]);

@@ -6133,4 +6133,33 @@ test("one-shot mutable path, skip-clone safety, primitive defaults, and fused ch
   }
   expect(frozenParams.path).toEqual([]);
   expect(sharedArr).toEqual([]);
+
+  // Object.prototype pollution on Seen/context optional fields does not corrupt one-shot or extracted output
+  (Object.prototype as any).def = { type: "number" };
+  (Object.prototype as any).defId = "PollutedDef";
+  (Object.prototype as any).ref = z.boolean();
+  (Object.prototype as any).id = "PollutedId";
+  (Object.prototype as any).extraDefs = new Map([["bad", { type: "null" }]]);
+  let shieldedOneShot: any;
+  let shieldedStd: any;
+  try {
+    shieldedOneShot = z.toJSONSchema(z.string().min(1));
+    shieldedStd = (z.string().min(2)["~standard"] as any).jsonSchema.input({ target: "draft-07" });
+  } finally {
+    delete (Object.prototype as any).def;
+    delete (Object.prototype as any).defId;
+    delete (Object.prototype as any).ref;
+    delete (Object.prototype as any).id;
+    delete (Object.prototype as any).extraDefs;
+  }
+  expect(shieldedOneShot).toEqual({
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    type: "string",
+    minLength: 1,
+  });
+  expect(shieldedStd).toEqual({
+    $schema: "http://json-schema.org/draft-07/schema#",
+    type: "string",
+    minLength: 2,
+  });
 });

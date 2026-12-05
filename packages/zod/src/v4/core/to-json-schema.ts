@@ -27,40 +27,42 @@ export const BUILTIN_PROC: unique symbol = /*@__PURE__*/ Symbol();
 const MUT_PATH: unique symbol = /*@__PURE__*/ Symbol();
 const REF_NODES: unique symbol = /*@__PURE__*/ Symbol();
 
+function cloneNonObj(val: unknown): unknown {
+  if (typeof val === "number") return Number.isFinite(val) ? val || 0 : null;
+  if (
+    typeof val === "bigint" ||
+    (typeof val === "function" && typeof (val as { toJSON?: unknown }).toJSON === "function")
+  ) {
+    throw CLONE_FALLBACK;
+  }
+  return undefined;
+}
+
 // direct JSON-equivalent clone for plain objects/arrays; bails to native JSON round-trip for toJSON/exotics/bigint
 function _cloneJSON(val: unknown, visiting?: Set<object>): unknown {
   if (val === null || typeof val === "string" || typeof val === "boolean") return val;
-  if (typeof val === "number") return Number.isFinite(val) ? val || 0 : null;
-  if (typeof val !== "object") {
-    if (
-      typeof val === "bigint" ||
-      (typeof val === "function" && typeof (val as { toJSON?: unknown }).toJSON === "function")
-    ) {
-      throw CLONE_FALLBACK;
-    }
-    return undefined;
-  }
+  if (typeof val !== "object") return cloneNonObj(val);
   if (visiting?.has(val)) throw new TypeError();
   if (typeof (val as { toJSON?: unknown }).toJSON === "function") throw CLONE_FALLBACK;
+  let added = false;
   if (Array.isArray(val)) {
     const len = val.length;
     const out = new Array(len);
-    let added = false;
     for (let i = 0; i < len; i++) {
       const item = val[i];
       if (item === null || typeof item === "string" || typeof item === "boolean") {
         out[i] = item;
-      } else if (typeof item === "number") {
-        out[i] = Number.isFinite(item) ? item || 0 : null;
-      } else if (item === undefined) {
-        out[i] = null;
+      } else if (typeof item !== "object") {
+        const v = cloneNonObj(item);
+        out[i] = v === undefined ? null : v;
       } else {
         if (!added) {
-          visiting ??= new Set();
+          if (!visiting) visiting = new Set();
           visiting.add(val);
           added = true;
         }
-        out[i] = _cloneJSON(item, visiting) ?? null;
+        const v = _cloneJSON(item, visiting);
+        out[i] = v === undefined ? null : v;
       }
     }
     if (added) visiting!.delete(val);
@@ -69,7 +71,6 @@ function _cloneJSON(val: unknown, visiting?: Set<object>): unknown {
   const proto = Object.getPrototypeOf(val);
   if (proto !== Object.prototype && proto !== null) throw CLONE_FALLBACK;
   const out: Record<string, unknown> = {};
-  let added = false;
   for (const k in val) {
     if (proto !== null && !hasOwn(val, k)) continue;
     const raw = (val as Record<string, unknown>)[k];
@@ -77,11 +78,12 @@ function _cloneJSON(val: unknown, visiting?: Set<object>): unknown {
     let v: unknown;
     if (raw === null || typeof raw === "string" || typeof raw === "boolean") {
       v = raw;
-    } else if (typeof raw === "number") {
-      v = Number.isFinite(raw) ? raw || 0 : null;
+    } else if (typeof raw !== "object") {
+      v = cloneNonObj(raw);
+      if (v === undefined) continue;
     } else {
       if (!added) {
-        visiting ??= new Set();
+        if (!visiting) visiting = new Set();
         visiting.add(val);
         added = true;
       }
@@ -275,6 +277,7 @@ export function initializeContext(params: JSONSchemaGeneratorParams): ToJSONSche
     reused: params?.reused ?? "inline",
     intersections: [],
     deferred: [],
+    extraDefs: undefined as any,
     external: params?.external ?? undefined,
   };
 }
@@ -429,11 +432,17 @@ export function processSchema<T extends schemas.$ZodType>(
     return seen.schema;
   }
 
-  // initialize
+  // initialize all Seen fields as own properties for one monomorphic shape and Object.prototype pollution resistance
   const result: Seen = {
     schema: {},
+    def: undefined as any,
+    defId: undefined,
     count: 1,
     cycle: undefined,
+    isParent: undefined,
+    isOverride: undefined,
+    ref: undefined as any,
+    inherit: undefined,
     path:
       !ictx._oneShot || ctx.override !== NOOP_OVERRIDE
         ? params[MUT_PATH]
@@ -527,7 +536,7 @@ export function processSchema<T extends schemas.$ZodType>(
 
   // set prefault as default
   if (hasOwn(result.schema, "_prefault")) {
-    if (ctx.io === "input") result.schema.default ??= result.schema._prefault;
+    if (ctx.io === "input" && result.schema.default === undefined) result.schema.default = result.schema._prefault;
     delete result.schema._prefault;
   }
 
@@ -574,21 +583,22 @@ export function extractDefs<T extends schemas.$ZodType>(
       }
 
       // otherwise, add to __shared
-      const id: string = seen.defId ?? (seen.schema.id as string) ?? `schema${ctx.counter++}`;
+      const id: string = seen.defId ?? (own(seen.schema, "id") as string) ?? `schema${ctx.counter++}`;
       seen.defId = id; // set defId so it will be reused if needed
       return { defId: id, ref: `${uriGenerator("__shared")}#/${defsSegment}/${encodeJSONPointerSegment(id)}` };
     }
 
     const uriPrefix = `#`;
     const defUriPrefix = `${uriPrefix}/${defsSegment}/`;
+    const schemaId = own(seen.schema, "id") as string | undefined;
 
     // an id-less root has nowhere to be extracted to, so it stays inline and self-references as `#`
-    if (seen === root && !seen.schema.id) {
+    if (seen === root && !schemaId) {
       return { ref: uriPrefix };
     }
 
     // self-contained schema
-    const defId = seen.schema.id ?? `__schema${ctx.counter++}`;
+    const defId = schemaId ?? `__schema${ctx.counter++}`;
     return { defId, ref: defUriPrefix + encodeJSONPointerSegment(defId) };
   };
 
@@ -741,7 +751,7 @@ function flattenAllAnyOf(ctx: ToJSONSchemaContext, compact?: boolean): void {
     if (hasOwn(target, "anyOf")) {
       flattenAnyOf(target);
       if (compact && !isOA30) {
-        targets ??= [];
+        if (!targets) targets = [];
         targets.push(target);
       }
     }
@@ -794,8 +804,16 @@ function compactTypeUnion(schema: JSONSchema.BaseSchema, visiting?: Set<JSONSche
 /** Keywords `foldIntersection` knows how to combine. Anything else — `$ref`, `patternProperties`,
  * an annotation like `description` — makes a member unfoldable, so a constraint this does not
  * understand leaves the `allOf` alone instead of being silently dropped or misattributed. */
-const FOLDABLE_KEYS = new Set(["type", "properties", "required", "additionalProperties"]);
+const FOLDABLE_KEYS = /*@__PURE__*/ new Set(["type", "properties", "required", "additionalProperties"]);
 const UNION_KEYS = ["oneOf", "anyOf"] as const;
+
+function pushUniqueJson<T>(list: T[], item: T): void {
+  const s = JSON.stringify(item);
+  for (let i = 0; i < list.length; i++) {
+    if (JSON.stringify(list[i]) === s) return;
+  }
+  list.push(item);
+}
 
 /** A member's constraint on a key it does not declare itself. A `catchall` states one; `false`, an absent `additionalProperties`, and the empty schema a loose object emits state nothing. */
 function undeclaredConstraint(member: JSONSchema.ObjectSchema): JSONSchema.BaseSchema | null {
@@ -833,7 +851,7 @@ function foldObjects(members: JSONSchema._JSONSchema[], declined: DeclinedEntry[
           const otherProps = own(other, "properties");
           const part = (otherProps && own(otherProps, key)) ?? undeclaredConstraint(other);
           if (part === null || part === undefined) continue;
-          if (!parts.some((seen) => JSON.stringify(seen) === JSON.stringify(part))) parts.push(part);
+          pushUniqueJson(parts, part);
         }
         let merged: JSONSchema._JSONSchema;
         if (parts.length === 1) {
@@ -863,8 +881,7 @@ function foldObjects(members: JSONSchema._JSONSchema[], declined: DeclinedEntry[
     const constraints: JSONSchema.BaseSchema[] = [];
     for (const object of objects) {
       const constraint = undeclaredConstraint(object);
-      if (constraint && !constraints.some((seen) => JSON.stringify(seen) === JSON.stringify(constraint)))
-        constraints.push(constraint);
+      if (constraint) pushUniqueJson(constraints, constraint);
     }
     if (constraints.length === 1) folded.additionalProperties = constraints[0]!;
     else if (constraints.length > 1) {
@@ -988,11 +1005,12 @@ function openDeclinedIntersections(ctx: ToJSONSchemaContext, root: Seen, decline
     const typeVal = own(node, "type");
     const constVal = own(node, "const");
     const enumVal = own(node, "enum");
+    const isObjVal = (v: unknown) => !!v && typeof v === "object" && !Array.isArray(v);
     if (
       (notVal && typeof notVal === "object" && !Object.keys(notVal).length) ||
       (typeVal !== undefined && !(Array.isArray(typeVal) ? typeVal.includes("object") : typeVal === "object")) ||
-      (constVal !== undefined && !(typeof constVal === "object" && constVal !== null && !Array.isArray(constVal))) ||
-      (Array.isArray(enumVal) && !enumVal.some((v) => v && typeof v === "object" && !Array.isArray(v)))
+      (constVal !== undefined && !isObjVal(constVal)) ||
+      (Array.isArray(enumVal) && !enumVal.some(isObjVal))
     ) {
       classifyCache.set(node, -1);
       return -1;
@@ -1067,7 +1085,7 @@ function openDeclinedIntersections(ctx: ToJSONSchemaContext, root: Seen, decline
     seenOpen.add(node);
     let copy: JSONSchema.BaseSchema | undefined;
     const clone = () => {
-      copy ??= { ...node };
+      if (!copy) copy = { ...node };
       return copy;
     };
     if (own(node, "additionalProperties") === false) delete clone().additionalProperties;
@@ -1102,7 +1120,7 @@ function openDeclinedIntersections(ctx: ToJSONSchemaContext, root: Seen, decline
               openRef = makeDefRef(defId);
               partialOpenDefs.set(target, openRef);
               const openDef: JSONSchema.BaseSchema = {};
-              ctx.extraDefs ??= new Map();
+              if (!ctx.extraDefs) ctx.extraDefs = new Map();
               ctx.extraDefs.set(defId, openDef);
               const opened = openMember(target.def) as JSONSchema.BaseSchema;
               assignProps(openDef, opened);
@@ -1188,6 +1206,15 @@ export function finalize<T extends schemas.$ZodType>(
   const root = ctx.seen.get(schema);
   if (!root) throw new Error("Unprocessed schema. This is a bug in Zod.");
 
+  const dedupAgainstDef = (target: JSONSchema.BaseSchema, def: JSONSchema.BaseSchema) => {
+    for (const key of Object.keys(target)) {
+      if (key === "$ref" || key === "allOf") continue;
+      if (hasOwn(def, key) && JSON.stringify(target[key]) === JSON.stringify(def[key])) {
+        delete target[key];
+      }
+    }
+  };
+
   // flatten refs - inherit properties from parent schemas
   const hasOverride = ctx.override !== NOOP_OVERRIDE;
   const legacyRef = ctx.target === "draft-07" || ctx.target === "draft-04" || ctx.target === "openapi-3.0";
@@ -1226,14 +1253,7 @@ export function finalize<T extends schemas.$ZodType>(
       }
 
       // When ref was extracted to $defs, remove properties that match the definition
-      if (own(refSchema, "$ref") && refSeen.def) {
-        for (const key of Object.keys(schema)) {
-          if (key === "$ref" || key === "allOf") continue;
-          if (hasOwn(refSeen.def, key) && JSON.stringify(schema[key]) === JSON.stringify(refSeen.def[key])) {
-            delete schema[key];
-          }
-        }
-      }
+      if (own(refSchema, "$ref") && refSeen.def) dedupAgainstDef(schema, refSeen.def);
     }
 
     // If parent was extracted (has $ref), propagate $ref to this schema. This handles cases like: readonly().meta({id}).describe() where processor sets ref to innerType but parent should be referenced
@@ -1246,14 +1266,7 @@ export function finalize<T extends schemas.$ZodType>(
       if (parentRef) {
         schema.$ref = parentRef;
         // De-duplicate with parent's definition
-        if (parentSeen.def) {
-          for (const key of Object.keys(schema)) {
-            if (key === "$ref" || key === "allOf") continue;
-            if (hasOwn(parentSeen.def, key) && JSON.stringify(schema[key]) === JSON.stringify(parentSeen.def[key])) {
-              delete schema[key];
-            }
-          }
-        }
+        if (parentSeen.def) dedupAgainstDef(schema, parentSeen.def);
       }
     }
 
@@ -1357,7 +1370,7 @@ export function finalize<T extends schemas.$ZodType>(
   let defs: JSONSchema.BaseSchema["$defs"] | undefined = ctx.external?.defs;
   let hasDefs = false;
   if ((!ctx.external || ctx.sharedEmitDoneFor !== ctx.external) && (!ictx._oneShot || ictx._hasDefs || ctx.extraDefs)) {
-    defs ??= {};
+    if (!defs) defs = {};
     for (const seen of ctx.seen.values()) {
       if (seen.def && seen.defId) {
         if (seen.def.id === seen.defId) delete seen.def.id;
@@ -1406,71 +1419,64 @@ export function finalize<T extends schemas.$ZodType>(
   }
 }
 
-function isTransforming(
-  _schema: schemas.$ZodType,
-  _ctx?: {
-    seen: Set<schemas.$ZodType>;
-  }
-): boolean {
-  const ctx = _ctx ?? { seen: new Set() };
-
-  if (ctx.seen.has(_schema)) return false;
-  ctx.seen.add(_schema);
+function isTransforming(_schema: schemas.$ZodType, seen: Set<schemas.$ZodType> = new Set()): boolean {
+  if (seen.has(_schema)) return false;
+  seen.add(_schema);
 
   const def = (_schema as schemas.$ZodTypes)._zod.def;
-
-  if (def.type === "transform") return true;
-
-  if (def.type === "array") return isTransforming(def.element, ctx);
-  if (def.type === "set") return isTransforming(def.valueType, ctx);
-  if (def.type === "lazy") return isTransforming(def.getter(), ctx);
-
-  if (
-    def.type === "promise" ||
-    def.type === "optional" ||
-    def.type === "nonoptional" ||
-    def.type === "nullable" ||
-    def.type === "readonly" ||
-    def.type === "default" ||
-    def.type === "prefault" ||
-    def.type === "catch"
-  ) {
-    return isTransforming(def.innerType, ctx);
-  }
-
-  if (def.type === "intersection") {
-    return isTransforming(def.left, ctx) || isTransforming(def.right, ctx);
-  }
-  if (def.type === "record" || def.type === "map") {
-    return isTransforming(def.keyType, ctx) || isTransforming(def.valueType, ctx);
-  }
-  if (def.type === "pipe") {
-    if (_schema._zod.traits.has("$ZodCodec")) return true;
-    return isTransforming(def.in, ctx) || isTransforming(def.out, ctx);
-  }
-
-  if (def.type === "object") {
-    for (const key of Object.keys(def.shape)) {
-      if (isTransforming(def.shape[key]!, ctx)) return true;
+  switch (def.type) {
+    case "transform":
+      return true;
+    case "array":
+      return isTransforming(def.element, seen);
+    case "set":
+      return isTransforming(def.valueType, seen);
+    case "lazy":
+      return isTransforming(def.getter(), seen);
+    case "promise":
+    case "optional":
+    case "nonoptional":
+    case "nullable":
+    case "readonly":
+    case "default":
+    case "prefault":
+    case "catch":
+      return isTransforming(def.innerType, seen);
+    case "intersection":
+      return isTransforming(def.left, seen) || isTransforming(def.right, seen);
+    case "record":
+    case "map":
+      return isTransforming(def.keyType, seen) || isTransforming(def.valueType, seen);
+    case "pipe":
+      return _schema._zod.traits.has("$ZodCodec") || isTransforming(def.in, seen) || isTransforming(def.out, seen);
+    case "object": {
+      for (const key of Object.keys(def.shape)) {
+        if (isTransforming(def.shape[key]!, seen)) return true;
+      }
+      return Boolean(def.catchall && isTransforming(def.catchall, seen));
     }
-    if (def.catchall && isTransforming(def.catchall, ctx)) return true;
-    return false;
-  }
-  if (def.type === "union") {
-    for (const option of def.options) {
-      if (isTransforming(option, ctx)) return true;
+    case "union": {
+      for (const option of def.options) {
+        if (isTransforming(option, seen)) return true;
+      }
+      return false;
     }
-    return false;
-  }
-  if (def.type === "tuple") {
-    for (const item of def.items) {
-      if (isTransforming(item, ctx)) return true;
+    case "tuple": {
+      for (const item of def.items) {
+        if (isTransforming(item, seen)) return true;
+      }
+      return Boolean(def.rest && isTransforming(def.rest, seen));
     }
-    if (def.rest && isTransforming(def.rest, ctx)) return true;
-    return false;
+    default:
+      return false;
   }
+}
 
-  return false;
+function execOneShot<T extends schemas.$ZodType>(schema: T, ctx: ToJSONSchemaContext): ZodStandardJSONSchemaPayload<T> {
+  (ctx as InternalContext)._oneShot = true;
+  processSchema(schema, ctx);
+  extractDefs(ctx, schema);
+  return finalize(ctx, schema);
 }
 
 export type ZodStandardSchemaWithJSON<T> = StandardSchemaWithJSONProps<core.input<T>, core.output<T>>;
@@ -1484,13 +1490,8 @@ export interface ZodStandardJSONSchemaPayload<T> extends JSONSchema.BaseSchema {
  */
 export const createToJSONSchemaMethod =
   <T extends schemas.$ZodType>(schema: T, processors: Record<string, Processor> = {}) =>
-  (params?: ToJSONSchemaParams): ZodStandardJSONSchemaPayload<T> => {
-    const ctx = initializeContext({ ...params, processors });
-    (ctx as InternalContext)._oneShot = true;
-    processSchema(schema, ctx);
-    extractDefs(ctx, schema);
-    return finalize(ctx, schema);
-  };
+  (params?: ToJSONSchemaParams): ZodStandardJSONSchemaPayload<T> =>
+    execOneShot(schema, initializeContext({ ...params, processors }));
 
 /**
  * Creates a toJSONSchema method for a schema instance.
@@ -1501,14 +1502,9 @@ export const createStandardJSONSchemaMethod =
   <T extends schemas.$ZodType>(schema: T, io: "input" | "output", processors: Record<string, Processor> = {}) =>
   (params?: StandardJSONSchemaMethodParams): JSONSchema.BaseSchema => {
     const { libraryOptions, target } = params ?? {};
-    const resolved =
-      target === undefined
-        ? "draft-2020-12"
-        : target === "draft-4"
-          ? "draft-04"
-          : target === "draft-7"
-            ? "draft-07"
-            : target;
+    if (target === null) throw new Error("Unsupported target: null");
+    const ctx = initializeContext({ ...(libraryOptions ?? {}), target, io, processors });
+    const resolved = ctx.target;
     if (
       resolved !== "draft-2020-12" &&
       resolved !== "draft-07" &&
@@ -1517,9 +1513,5 @@ export const createStandardJSONSchemaMethod =
     ) {
       throw new Error(`Unsupported target: ${String(resolved)}`);
     }
-    const ctx = initializeContext({ ...(libraryOptions ?? {}), target: resolved, io, processors });
-    (ctx as InternalContext)._oneShot = true;
-    processSchema(schema, ctx);
-    extractDefs(ctx, schema);
-    return finalize(ctx, schema);
+    return execOneShot(schema, ctx);
   };
