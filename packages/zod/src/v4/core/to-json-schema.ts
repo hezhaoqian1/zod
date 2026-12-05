@@ -9,8 +9,12 @@ function hasOwn(obj: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(obj, key);
 }
 
-function own(obj: object, key: PropertyKey): any {
-  return hasOwn(obj, key) ? (obj as Record<PropertyKey, any>)[key] : undefined;
+function own(obj: object | undefined, key: PropertyKey): any {
+  return obj && hasOwn(obj, key) ? (obj as Record<PropertyKey, any>)[key] : undefined;
+}
+
+function regId(reg: $ZodRegistry<any, any>, s: schemas.$ZodType): string | undefined {
+  return own(reg.get(s), "id");
 }
 
 function assignProps<T extends object>(target: T, source: object): T {
@@ -258,27 +262,27 @@ export interface ToJSONSchemaContext {
 
 export function initializeContext(params: JSONSchemaGeneratorParams): ToJSONSchemaContext {
   // Normalize target: convert old non-hyphenated versions to hyphenated versions
-  let target: ToJSONSchemaContext["target"] = params?.target ?? "draft-2020-12";
+  let target: ToJSONSchemaContext["target"] = params.target ?? "draft-2020-12";
   if (target === "draft-4") target = "draft-04";
   if (target === "draft-7") target = "draft-07";
 
   return {
     processors: params.processors ?? {},
-    metadataRegistry: params?.metadata ?? globalRegistry,
+    metadataRegistry: params.metadata ?? globalRegistry,
     target,
-    unrepresentable: (params?.unrepresentable as ToJSONSchemaContext["unrepresentable"]) ?? "throw",
-    override: (params?.override as any) ?? NOOP_OVERRIDE,
-    io: params?.io ?? "output",
+    unrepresentable: (params.unrepresentable as ToJSONSchemaContext["unrepresentable"]) ?? "throw",
+    override: (params.override as any) ?? NOOP_OVERRIDE,
+    io: params.io ?? "output",
     counter: 0,
     seen: new Map(),
     sharedDefsExtractedFor: undefined,
     sharedEmitDoneFor: undefined,
-    cycles: params?.cycles ?? "ref",
-    reused: params?.reused ?? "inline",
+    cycles: params.cycles ?? "ref",
+    reused: params.reused ?? "inline",
     intersections: [],
     deferred: [],
     extraDefs: undefined as any,
-    external: params?.external ?? undefined,
+    external: params.external,
   };
 }
 
@@ -520,7 +524,7 @@ export function processSchema<T extends schemas.$ZodType>(
   const meta = ctx.metadataRegistry.get(schema);
   if (meta) {
     ictx._needsClone = true;
-    if (meta.id !== undefined) ictx._hasMetaId = true;
+    if (own(meta, "id") !== undefined) ictx._hasMetaId = true;
     assignProps(result.schema, meta);
   }
 
@@ -536,7 +540,8 @@ export function processSchema<T extends schemas.$ZodType>(
 
   // set prefault as default
   if (hasOwn(result.schema, "_prefault")) {
-    if (ctx.io === "input" && result.schema.default === undefined) result.schema.default = result.schema._prefault;
+    if (ctx.io === "input" && own(result.schema, "default") === undefined)
+      assignProp(result.schema, "default", result.schema._prefault);
     delete result.schema._prefault;
   }
 
@@ -574,7 +579,7 @@ export function extractDefs<T extends schemas.$ZodType>(
 
     // external is configured
     if (ctx.external) {
-      const externalId = ctx.external.registry.get(s)?.id; // ?? "__shared";// `__schema${ctx.counter++}`;
+      const externalId = regId(ctx.external.registry, s); // ?? "__shared";// `__schema${ctx.counter++}`;
 
       // check if schema is in the external registry
       const uriGenerator = ctx.external.uri ?? ((id: string) => id);
@@ -588,18 +593,16 @@ export function extractDefs<T extends schemas.$ZodType>(
       return { defId: id, ref: `${uriGenerator("__shared")}#/${defsSegment}/${encodeJSONPointerSegment(id)}` };
     }
 
-    const uriPrefix = `#`;
-    const defUriPrefix = `${uriPrefix}/${defsSegment}/`;
     const schemaId = own(seen.schema, "id") as string | undefined;
 
     // an id-less root has nowhere to be extracted to, so it stays inline and self-references as `#`
     if (seen === root && !schemaId) {
-      return { ref: uriPrefix };
+      return { ref: "#" };
     }
 
     // self-contained schema
     const defId = schemaId ?? `__schema${ctx.counter++}`;
-    return { defId, ref: defUriPrefix + encodeJSONPointerSegment(defId) };
+    return { defId, ref: `#/${defsSegment}/${encodeJSONPointerSegment(defId)}` };
   };
 
   // stored cached version in `def` property remove all properties, set $ref
@@ -641,7 +644,7 @@ export function extractDefs<T extends schemas.$ZodType>(
   let idSchemas: Set<schemas.$ZodType> | undefined;
   if (!ictx._oneShot || ictx._hasMetaId) {
     for (const s of ctx.seen.keys()) {
-      const id = ctx.metadataRegistry.get(s)?.id;
+      const id = regId(ctx.metadataRegistry, s);
       if (id) {
         if (!idToSchema) {
           idToSchema = new Map();
@@ -684,7 +687,7 @@ export function extractDefs<T extends schemas.$ZodType>(
 
     // extract schemas that are in the external registry
     if (ctx.external) {
-      const ext = ctx.external.registry.get(s)?.id;
+      const ext = regId(ctx.external.registry, s);
       if (ext) {
         extractToDef(s, seen);
         return;
@@ -715,14 +718,14 @@ export function extractDefs<T extends schemas.$ZodType>(
 
 // splices bare nested `anyOf` branches into the parent `anyOf` (#6673)
 function flattenAnyOf(schema: JSONSchema.BaseSchema, visiting?: Set<JSONSchema.BaseSchema>): void {
-  const options = hasOwn(schema, "anyOf") ? schema.anyOf : undefined;
+  const options = own(schema, "anyOf");
   if (!Array.isArray(options) || !options.length) return;
 
   let seen = visiting;
   let flat: JSONSchema.JSONSchema[] | undefined;
   for (let i = 0; i < options.length; i++) {
     const opt = options[i]!;
-    if (opt && typeof opt === "object" && hasOwn(opt, "anyOf") && Array.isArray((opt as JSONSchema.BaseSchema).anyOf)) {
+    if (opt && typeof opt === "object" && Array.isArray(own(opt, "anyOf"))) {
       const inner = opt as JSONSchema.BaseSchema;
       if (!seen) seen = new Set([schema]);
       if (!seen.has(inner)) {
@@ -755,15 +758,8 @@ function flattenAllAnyOf(ctx: ToJSONSchemaContext, compact?: boolean): void {
         targets.push(target);
       }
     }
-    if (
-      isOA30 &&
-      hasOwn(target, "items") &&
-      target.items &&
-      typeof target.items === "object" &&
-      !Array.isArray(target.items)
-    ) {
-      flattenAnyOf(target.items as JSONSchema.BaseSchema);
-    }
+    const items = isOA30 ? own(target, "items") : undefined;
+    if (items && typeof items === "object" && !Array.isArray(items)) flattenAnyOf(items);
   }
   if (targets) {
     for (let i = 0; i < targets.length; i++) compactTypeUnion(targets[i]!);
@@ -772,8 +768,8 @@ function flattenAllAnyOf(ctx: ToJSONSchemaContext, compact?: boolean): void {
 
 /** Rewrites `anyOf: [{type: "a"}, {type: "b"}]` to `type: ["a", "b"]`, which every JSON Schema draft treats as equivalent and most consumers render far better for the nullable case. Only branches that are a bare type assertion qualify — anything carrying a constraint, `$ref`, `const` or metadata is left alone. Runs after `flattenRef`, so a branch an override decorated or `$defs` extraction turned into a `$ref` is no longer bare and correctly stays in `anyOf`. `oneOf` is excluded: `integer` and `number` overlap, so "exactly one" and "at least one" are not the same there. OpenAPI 3.0 is excluded: its `type` must be a single string. */
 function compactTypeUnion(schema: JSONSchema.BaseSchema, visiting?: Set<JSONSchema.BaseSchema>): void {
-  const options = hasOwn(schema, "anyOf") ? schema.anyOf : undefined;
-  if (!Array.isArray(options) || options.length === 0 || (hasOwn(schema, "type") && schema.type !== undefined)) return;
+  const options = own(schema, "anyOf");
+  if (!Array.isArray(options) || !options.length || own(schema, "type") !== undefined) return;
 
   let seen = visiting;
   const types: JSONSchema.SchemaType[] = [];
@@ -983,7 +979,7 @@ function openDeclinedIntersections(ctx: ToJSONSchemaContext, root: Seen, decline
     byRef.delete("#");
     byRef.set(newRef, root);
     const rewrite = (obj: JSONSchema.BaseSchema | undefined) => {
-      if (obj && own(obj, "$ref") === "#") obj.$ref = newRef;
+      if (own(obj, "$ref") === "#") obj!.$ref = newRef;
     };
     for (const s of ctx.seen.values()) {
       rewrite(s.schema);
@@ -1179,16 +1175,15 @@ function openDeclinedIntersections(ctx: ToJSONSchemaContext, root: Seen, decline
     }
     if (closedRefs.size) {
       const closeRef = (node: JSONSchema.BaseSchema | undefined) => {
-        const ref = node && own(node, "$ref");
+        const ref = own(node, "$ref");
         if (
-          node &&
           typeof ref === "string" &&
           closedRefs.has(ref) &&
-          !intersectionRefs.has(node) &&
+          !intersectionRefs.has(node!) &&
           own(node, "unevaluatedProperties") === undefined &&
           own(node, "additionalProperties") === undefined
         ) {
-          node.unevaluatedProperties = false;
+          node!.unevaluatedProperties = false;
         }
       };
       for (const seen of ctx.seen.values()) {
@@ -1262,11 +1257,11 @@ export function finalize<T extends schemas.$ZodType>(
       // Ensure parent is processed first so its def has inherited properties
       flattenRef(parent);
       const parentSeen = ctx.seen.get(parent);
-      const parentRef = parentSeen && own(parentSeen.schema, "$ref");
+      const parentRef = own(parentSeen?.schema, "$ref");
       if (parentRef) {
         schema.$ref = parentRef;
         // De-duplicate with parent's definition
-        if (parentSeen.def) dedupAgainstDef(schema, parentSeen.def);
+        if (parentSeen!.def) dedupAgainstDef(schema, parentSeen!.def);
       }
     }
 
@@ -1314,7 +1309,7 @@ export function finalize<T extends schemas.$ZodType>(
       const carriers = new Map<JSONSchema.BaseSchema[], JSONSchema.BaseSchema[]>();
       for (const seen of ctx.seen.values()) {
         for (const json of [seen.schema, seen.def]) {
-          const allOf = json?.allOf as JSONSchema.BaseSchema[] | undefined;
+          const allOf = own(json, "allOf") as JSONSchema.BaseSchema[] | undefined;
           if (!Array.isArray(allOf)) continue;
           const existing = carriers.get(allOf);
           if (existing) existing.push(json!);
@@ -1352,7 +1347,7 @@ export function finalize<T extends schemas.$ZodType>(
   }
 
   if (ctx.external?.uri) {
-    const id = ctx.external.registry.get(schema)?.id;
+    const id = regId(ctx.external.registry, schema);
     if (!id) throw new Error("Schema is missing an `id` property");
     result.$id = ctx.external.uri(id);
   }
@@ -1362,8 +1357,8 @@ export function finalize<T extends schemas.$ZodType>(
 
   // The `id` in `.meta()` is a Zod-specific registration tag used to extract schemas into $defs — it is not user-facing JSON Schema metadata. Strip it from the output body where it would otherwise leak. The id is preserved implicitly via the $defs key (and via $ref paths).
   if (!ictx._oneShot || ictx._hasMetaId) {
-    const rootMetaId = ctx.metadataRegistry.get(schema)?.id;
-    if (rootMetaId !== undefined && result.id === rootMetaId) delete result.id;
+    const rootMetaId = regId(ctx.metadataRegistry, schema);
+    if (rootMetaId !== undefined && own(result, "id") === rootMetaId) delete result.id;
   }
 
   // build defs object. With `external`, `defs` is the shared object every schema writes into, so the same entries are reassigned on every call. Without it, `defs` is fresh per call and must be rebuilt.
@@ -1373,7 +1368,7 @@ export function finalize<T extends schemas.$ZodType>(
     if (!defs) defs = {};
     for (const seen of ctx.seen.values()) {
       if (seen.def && seen.defId) {
-        if (seen.def.id === seen.defId) delete seen.def.id;
+        if (own(seen.def, "id") === seen.defId) delete seen.def.id;
         assignProp(defs, seen.defId, seen.def);
         hasDefs = true;
       }

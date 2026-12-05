@@ -804,7 +804,7 @@ function stringifyKeyNames(
 }
 
 /** Every record of one conversion, so the carriers are found in a single pass rather than once per record. */
-const pendingRecords = new WeakMap<ToJSONSchemaContext, schemas.$ZodType[]>();
+const pendingRecords = /*@__PURE__*/ new WeakMap<ToJSONSchemaContext, schemas.$ZodType[]>();
 
 function rewriteKeyNames(ctx: ToJSONSchemaContext): void {
   // an extracted key is resolved by the object `extractToDef` left in its place, so the map is built once rather than searched per reference. `_zod.toJSONSchema` can hand the same object to two schemas, so the first entry carrying a body wins, as a search would have found it.
@@ -927,7 +927,7 @@ export const nonoptionalProcessor: Processor<schemas.$ZodNonOptional> = /*@__PUR
 /** Round-trips a default value through JSON so the emitted schema is guaranteed to be valid JSON.
  * A BigInt has no reliable encoding, so it goes through `unrepresentable` like any other
  * unrepresentable value. Returns a sentinel when the caller must not write a default of its own. */
-const UNREPRESENTABLE_DEFAULT = Symbol();
+const UNREPRESENTABLE_DEFAULT = /*@__PURE__*/ Symbol();
 function serializeDefaultValue(
   value: unknown,
   schema: schemas.$ZodType,

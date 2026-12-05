@@ -1,5 +1,6 @@
 import type * as core from "./core.js";
 import type { $ZodType } from "./schemas.js";
+import { assignProp } from "./util.js";
 
 export const $output: unique symbol = /*@__PURE__*/ Symbol("ZodOutput");
 export type $output = typeof $output;
@@ -22,21 +23,11 @@ export type $replace<Meta, S extends $ZodType> = Meta extends object | $output |
           : { [K in keyof Meta]: $replace<Meta[K], S> }
   : Meta;
 
-function setMetaProp(target: any, key: PropertyKey, value: unknown): void {
-  if (key in target) {
-    Object.defineProperty(target, key, {
-      __proto__: null,
-      value,
-      writable: true,
-      enumerable: true,
-      configurable: true,
-    } as any);
-  } else {
-    target[key] = value;
-  }
+type MetadataType = object | undefined;
+function ownId(m: any): string | undefined {
+  return m != null && Object.prototype.hasOwnProperty.call(m, "id") ? m.id : undefined;
 }
 
-type MetadataType = object | undefined;
 export class $ZodRegistry<Meta extends MetadataType = MetadataType, Schema extends $ZodType = $ZodType> {
   _meta!: Meta;
   _schema!: Schema;
@@ -48,8 +39,8 @@ export class $ZodRegistry<Meta extends MetadataType = MetadataType, Schema exten
     ..._meta: undefined extends Meta ? [$replace<Meta, S>?] : [$replace<Meta, S>]
   ): this {
     const meta: any = _meta[0];
-    const nextId = meta?.id;
-    const prevId = (this._map.get(schema) as any)?.id;
+    const nextId = ownId(meta);
+    const prevId = ownId(this._map.get(schema));
     if (prevId !== undefined && prevId !== nextId && this._idmap.get(prevId) === schema) {
       this._idmap.delete(prevId);
     }
@@ -67,7 +58,7 @@ export class $ZodRegistry<Meta extends MetadataType = MetadataType, Schema exten
   }
 
   remove(schema: Schema): this {
-    const id = (this._map.get(schema) as any)?.id;
+    const id = ownId(this._map.get(schema));
     if (id !== undefined && this._idmap.get(id) === schema) {
       this._idmap.delete(id);
     }
@@ -94,9 +85,9 @@ export class $ZodRegistry<Meta extends MetadataType = MetadataType, Schema exten
       // copy own enumerable keys except `id` into a fast-mode object without `delete`
       const f: any = {};
       let hasKey = false;
-      for (const k in parentMeta) {
-        if (k !== "id" && Object.prototype.hasOwnProperty.call(parentMeta, k)) {
-          setMetaProp(f, k, parentMeta[k]);
+      for (const k of Object.keys(parentMeta)) {
+        if (k !== "id") {
+          assignProp(f, k, parentMeta[k]);
           hasKey = true;
         }
       }
@@ -104,7 +95,7 @@ export class $ZodRegistry<Meta extends MetadataType = MetadataType, Schema exten
       for (let i = 0; i < syms.length; i++) {
         const sym = syms[i]!;
         if (Object.prototype.propertyIsEnumerable.call(parentMeta, sym)) {
-          setMetaProp(f, sym, parentMeta[sym]);
+          assignProp(f, sym, parentMeta[sym]);
           hasKey = true;
         }
       }
@@ -149,5 +140,7 @@ interface GlobalThisWithRegistry {
   __zod_globalRegistry?: $ZodRegistry<GlobalMeta>;
 }
 
-(globalThis as GlobalThisWithRegistry).__zod_globalRegistry ??= registry<GlobalMeta>();
+if (!(globalThis as GlobalThisWithRegistry).__zod_globalRegistry) {
+  (globalThis as GlobalThisWithRegistry).__zod_globalRegistry = registry<GlobalMeta>();
+}
 export const globalRegistry: $ZodRegistry<GlobalMeta> = (globalThis as GlobalThisWithRegistry).__zod_globalRegistry!;

@@ -6162,4 +6162,30 @@ test("one-shot mutable path, skip-clone safety, primitive defaults, and fused ch
     type: "string",
     minLength: 2,
   });
+
+  // Object.prototype.id, .default, and .allOf pollution do not crash metadata extraction, poison registry _idmap, or drop prefault defaults
+  const described = z.object({ a: z.string().describe("A"), b: z.number().meta({ title: "B" }) });
+  const prefaulted = z.string().prefault("real");
+  const pollReg = z.registry<{ title?: string; id?: string }>();
+  const regSchema = z.string();
+  (Object.prototype as any).id = "PollutedId";
+  (Object.prototype as any).default = "polluted";
+  (Object.prototype as any).allOf = [{ type: "boolean" }];
+  let describedJs: any;
+  let prefaultJs: any;
+  try {
+    pollReg.add(regSchema, { title: "OnlyTitle" });
+    describedJs = z.toJSONSchema(described);
+    prefaultJs = z.toJSONSchema(prefaulted, { io: "input" });
+  } finally {
+    delete (Object.prototype as any).id;
+    delete (Object.prototype as any).default;
+    delete (Object.prototype as any).allOf;
+  }
+  expect(pollReg._idmap.has("PollutedId")).toBe(false);
+  expect(describedJs.$defs).toBeUndefined();
+  expect(describedJs.properties.a.description).toBe("A");
+  expect(describedJs.properties.b.title).toBe("B");
+  expect(Object.prototype.hasOwnProperty.call(prefaultJs, "default")).toBe(true);
+  expect(prefaultJs.default).toBe("real");
 });
