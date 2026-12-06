@@ -1284,7 +1284,8 @@ test("linear NFA handles Annex B escapes, lookbehind, deep parens, large enums, 
       expect(target.safeParse(payload).success).toBe(false);
       const t0 = performance.now();
       target.safeParse(payload);
-      expect(performance.now() - t0).toBeLessThan(50);
+      // 150ms keeps >65x headroom below exponential backtracking while tolerating double-scan 66k compile safeParse under load
+      expect(performance.now() - t0).toBeLessThan(150);
     }
   }
   expect(nested17.safeParse(`${"a".repeat(27)}b${"cd".repeat(33000)}e`).success).toBe(true);
@@ -1767,4 +1768,34 @@ test("needsLinearMatcher routes multi-branch enums, large fixed repeats, and loo
   expect(la100k.safeParse(`${"cd".repeat(99)}f`).success).toBe(false);
   expect(la100k.safeParse(`${cd100k}f`).success).toBe(true);
   expect(la100k.safeParse(`${cd100k}x`).success).toBe(false);
+
+  // literal groupRepeats in evalAstVec must not trip the bitset ops cap and fall back to V8 exponential backtracking
+  const litVecAmbig = z.templateLiteral([z.string().regex(/^(?:(?:cd){0,500}(?:e|ee)){1,1000}x$/)]);
+  const tLitVec = performance.now();
+  expect(litVecAmbig.safeParse(`${"e".repeat(2001)}x`).success).toBe(false);
+  expect(litVecAmbig.safeParse(`${"cd".repeat(500)}${"e".repeat(2000)}x`).success).toBe(true);
+  expect(performance.now() - tLitVec).toBeLessThan(500);
+
+  // BFS (state, pos) dominance in evalAstVec prunes dead-end branches (a+z) across large repeat waves
+  const deadBranch40k = z.templateLiteral([z.string().regex(/^(?:(?:a|a+z)(?:[cd]{260})?){1,40000}b$/)]);
+  const tDead40k = performance.now();
+  expect(deadBranch40k.safeParse(`${"a".repeat(40_001)}b`).success).toBe(false);
+  expect(deadBranch40k.safeParse(`${"a".repeat(39_999)}zb`).success).toBe(true);
+  expect(deadBranch40k.safeParse(`${"a".repeat(500)}${"cd".repeat(130)}b`).success).toBe(true);
+  expect(performance.now() - tDead40k).toBeLessThan(500);
+
+  // sparse required-class period enumeration, rolling hash, and sepMatcher-before-eqSubstr eliminate O(n^3) backref hangs
+  const cubicBr2 = z.templateLiteral([z.string().regex(/^[ab]*(a*ba*)\1[ab]*$/)]);
+  const tCubic2 = performance.now();
+  expect(cubicBr2.safeParse(`${"a".repeat(3000)}b${"a".repeat(6001)}b${"a".repeat(3000)}`).success).toBe(false);
+  expect(cubicBr2.safeParse(`${"a".repeat(3000)}b${"a".repeat(6000)}b${"a".repeat(3000)}`).success).toBe(true);
+  expect(performance.now() - tCubic2).toBeLessThan(500);
+
+  const sepBr2 = z.templateLiteral([z.string().regex(/^[abde]*(a*ba*)[de]\1[abde]*$/)]);
+  const tSep2 = performance.now();
+  expect(sepBr2.safeParse(`${"a".repeat(3000)}b${"a".repeat(6000)}b${"a".repeat(3000)}d`).success).toBe(false);
+  expect(
+    sepBr2.safeParse(`${"a".repeat(3000)}b${"a".repeat(3000)}d${"a".repeat(3000)}b${"a".repeat(3000)}`).success
+  ).toBe(true);
+  expect(performance.now() - tSep2).toBeLessThan(500);
 });

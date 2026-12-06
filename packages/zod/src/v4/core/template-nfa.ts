@@ -2595,6 +2595,36 @@ function runNfaProbe(
   return false;
 }
 
+let lastTableSteps = 0;
+
+function filterSeenStates(
+  buf: Int32Array,
+  count: number,
+  pos: number,
+  ops: Int8Array,
+  seen: Uint32Array,
+  words: number
+): number {
+  const base = pos * words;
+  let write = 0;
+  for (let i = 0; i < count; i++) {
+    const s = buf[i]!;
+    // keep counter/queue-bearing states intact; pure states at pos are strictly dominated by earlier BFS waves
+    const op = ops[s]!;
+    if (op === NFA_REPEAT_ATOM || op === NFA_REPEAT_GROUP) {
+      buf[write++] = s;
+      continue;
+    }
+    const wi = base + (s >>> 5);
+    const bit = 1 << (s & 31);
+    if ((seen[wi]! & bit) === 0) {
+      seen[wi] = seen[wi]! | bit;
+      buf[write++] = s;
+    }
+  }
+  return write;
+}
+
 function runNfaTable(
   nfa: TemplateNFA,
   input: string,
@@ -2605,7 +2635,9 @@ function runNfaTable(
   anchored = false,
   startMask?: Uint8Array,
   outBuf?: Uint8Array,
-  span?: [number, number]
+  span?: [number, number],
+  seenStates?: Uint32Array,
+  seenWords = 0
 ): Uint8Array {
   const repCount = nfa.repeats.length;
   const hasRepeats = repCount > 0;
@@ -2639,6 +2671,7 @@ function runNfaTable(
         span[0] = len + 1;
         span[1] = -1;
       }
+      lastTableSteps = 0;
       return table;
     }
   }
@@ -2675,9 +2708,13 @@ function runNfaTable(
     outFirst = initPos;
     outLast = initPos;
   }
+  if (seenStates && currLen > 0) {
+    currLen = filterSeenStates(frame.next, currLen, initPos, nfa.op, seenStates, seenWords);
+  }
   swapNfaFrame(frame, hasRepeats, grpStates);
 
-  for (let step = initStep; step < len; step++) {
+  let step = initStep;
+  for (; step < len; step++) {
     if ((startMask ? forward && step >= lastStart : anchored) && currLen === 0 && frame.pendingCount === 0) break;
     const pos = forward ? step : len - step;
     const c = input.charCodeAt(forward ? pos : pos - 1);
@@ -2744,10 +2781,14 @@ function runNfaTable(
       if (nextPos < outFirst) outFirst = nextPos;
       if (nextPos > outLast) outLast = nextPos;
     }
+    if (seenStates && nextLen > 0) {
+      nextLen = filterSeenStates(frame.next, nextLen, nextPos, nfa.op, seenStates, seenWords);
+    }
     swapNfaFrame(frame, hasRepeats, grpStates);
     currLen = nextLen;
     currGen = nextGen;
   }
+  lastTableSteps = step - initStep;
   if (span) {
     span[0] = outFirst;
     span[1] = outLast;
@@ -3141,8 +3182,10 @@ function evalAstVec(
   let allOnes: Uint8Array | undefined;
   let ops = 0;
   let fastOps = 0;
+  let fastSteps = 0;
   const MAX_OPS = 4096;
   const MAX_FAST_OPS = 65_536;
+  const MAX_FAST_STEPS = 4_000_000;
 
   const getSubNfa = (node: NfaNode): TemplateNFA | null => {
     let cached = subNfas.get(node);
@@ -3404,6 +3447,7 @@ function evalAstVec(
     // any upper-triangular boolean transition graph on n vertices stabilizes by power n
     const effLo = Math.min(node.lo, n);
     const subX = node.x.k >= 4 ? getSubNfa(node.x) : null;
+    const subXHasBitset = Boolean(subX?.groupRepeats.some((g) => g.lit === undefined));
     const subLaCtx = subX && subX.lookaheads.length > 0 ? new Array<LaState | undefined>(subX.lookaheads.length) : null;
     const span: [number, number] = [0, -1];
     let useSubX = subX !== null;
@@ -3434,10 +3478,10 @@ function evalAstVec(
           if (curFirst < 0 || (minX > 0 && (effLo - k - 1) * minX > len - curFirst)) return empty;
           continue;
         }
-        if (subX!.groupRepeats.length > 0) {
+        if (subXHasBitset) {
           ops += Math.max(64, len >>> 4);
           if (ops > MAX_OPS) return null;
-        } else if (++fastOps > MAX_FAST_OPS) {
+        } else if (++fastOps > MAX_FAST_OPS || fastSteps > MAX_FAST_STEPS) {
           return null;
         }
         if (prevOutLast >= prevOutFirst) outBuf.fill(0, prevOutFirst, prevOutLast + 1);
@@ -3446,6 +3490,7 @@ function evalAstVec(
         grpWords = 0;
         try {
           runNfaTable(subX!, input, len, true, 0, subLaCtx, true, curBuf, outBuf, span);
+          fastSteps += lastTableSteps;
         } catch (e) {
           if (e !== NFA_GRP_OVERFLOW) throw e;
           useSubX = false;
@@ -3518,24 +3563,36 @@ function evalAstVec(
     if (fFirst < 0) return acc;
     let dFirst = 0;
     let dLast = -1;
+    let seenStates: Uint32Array | undefined;
+    let seenWords = 0;
+    let seenTried = false;
     if (useSubX && !outBuf) outBuf = new Uint8Array(n);
     for (let k = 0; k < maxOpt; k++) {
       let nxt: Uint8Array | null = null;
       let scanStart = fFirst;
       let scanEnd = n - 1;
       if (useSubX) {
-        if (subX!.groupRepeats.length > 0) {
+        if (subXHasBitset) {
           ops += Math.max(64, len >>> 4);
           if (ops > MAX_OPS) return null;
-        } else if (++fastOps > MAX_FAST_OPS) {
+        } else if (++fastOps > MAX_FAST_OPS || fastSteps > MAX_FAST_STEPS) {
           return null;
+        }
+        if (!seenStates && !seenTried && !subXHasBitset && fastSteps > 4096) {
+          seenTried = true;
+          const words = (subX!.count + 31) >>> 5;
+          if (n * words <= 4_194_304) {
+            seenWords = words;
+            seenStates = new Uint32Array(n * words);
+          }
         }
         if (prevOutLast >= prevOutFirst) outBuf!.fill(0, prevOutFirst, prevOutLast + 1);
         span[0] = fFirst;
         span[1] = fLast;
         grpWords = 0;
         try {
-          nxt = runNfaTable(subX!, input, len, true, 0, subLaCtx, true, frontier, outBuf!, span);
+          nxt = runNfaTable(subX!, input, len, true, 0, subLaCtx, true, frontier, outBuf!, span, seenStates, seenWords);
+          fastSteps += lastTableSteps;
           prevOutFirst = span[0];
           prevOutLast = span[1];
           if (prevOutLast < prevOutFirst) break;
@@ -4470,6 +4527,7 @@ function runBackrefSplit(split: BackrefSplit, input: string): boolean | null {
   const firstCls = split.midFirstClass;
   const lastCls = split.midLastClass;
   let reqSums: Int32Array[] | null = null;
+  let bestPos: number[] | null = null;
   let pReqMax = len - 1;
   let qReqMin = 1;
   if (dbl && dbl.reqClasses.length > 0) {
@@ -4477,6 +4535,7 @@ function runBackrefSplit(split: BackrefSplit, input: string): boolean | null {
     for (let ci = 0; ci < dbl.reqClasses.length; ci++) {
       const cls = dbl.reqClasses[ci]!;
       const sum = new Int32Array(len + 1);
+      let pos: number[] | null = [];
       let count = 0;
       let secondIdx = -1;
       let prevIdx = -1;
@@ -4484,6 +4543,10 @@ function runBackrefSplit(split: BackrefSplit, input: string): boolean | null {
       for (let i = 0; i < len; i++) {
         if (matchNfaClass(cls, input.charCodeAt(i))) {
           count++;
+          if (pos !== null) {
+            if (count <= 256) pos.push(i);
+            else pos = null;
+          }
           if (count === 2) secondIdx = i;
           prevIdx = lastIdx;
           lastIdx = i;
@@ -4491,26 +4554,62 @@ function runBackrefSplit(split: BackrefSplit, input: string): boolean | null {
         sum[i + 1] = count;
       }
       if (count < 2) return false;
+      if (pos !== null && (!bestPos || pos.length < bestPos.length)) bestPos = pos;
       if (prevIdx < pReqMax) pReqMax = prevIdx;
       if (secondIdx + 1 > qReqMin) qReqMin = secondIdx + 1;
       reqSums[ci] = sum;
     }
   }
+  let eqCalls = 0;
+  let h1: Uint32Array | null = null;
+  let h2: Uint32Array | null = null;
+  let p1: Uint32Array | null = null;
+  let p2: Uint32Array | null = null;
+  const ensureHash = (): void => {
+    h1 = new Uint32Array(len + 1);
+    h2 = new Uint32Array(len + 1);
+    p1 = new Uint32Array(len + 1);
+    p2 = new Uint32Array(len + 1);
+    p1[0] = 1;
+    p2[0] = 1;
+    for (let i = 0; i < len; i++) {
+      const c = input.charCodeAt(i) + 1;
+      h1[i + 1] = (Math.imul(h1[i]!, 1315423911) + c) >>> 0;
+      h2[i + 1] = (Math.imul(h2[i]!, 2654435761) + c) >>> 0;
+      p1[i + 1] = Math.imul(p1[i]!, 1315423911) >>> 0;
+      p2[i + 1] = Math.imul(p2[i]!, 2654435761) >>> 0;
+    }
+  };
   const testMid = (p: number, q: number): boolean => {
     if (dbl) {
       const sepLen = dbl.sepLen;
       const d = q - p - sepLen;
       if (d < 0 || (d & 1) !== 0) return false;
       const half = d >>> 1;
+      const r = p + half + sepLen;
       if (reqSums) {
         for (let ci = 0; ci < reqSums.length; ci++) {
           const sum = reqSums[ci]!;
-          if (sum[p + half]! === sum[p]! || sum[q]! === sum[p + half + sepLen]!) return false;
+          const lc = sum[p + half]! - sum[p]!;
+          if (lc === 0 || lc !== sum[q]! - sum[r]!) return false;
         }
       }
       if (dbl.sep !== null && sepLen > 0 && !input.startsWith(dbl.sep, p + half)) return false;
-      if (!eqSubstr(input, p, p + half + sepLen, half)) return false;
-      if (dbl.sepMatcher !== null && !dbl.sepMatcher.test(input.slice(p + half, p + half + sepLen))) return false;
+      if (dbl.sepMatcher !== null && !dbl.sepMatcher.test(input.slice(p + half, r))) return false;
+      if (half > 0) {
+        if (input.charCodeAt(p) !== input.charCodeAt(r)) return false;
+        if (half > 1 && input.charCodeAt(p + half - 1) !== input.charCodeAt(r + half - 1)) return false;
+        if (half >= 8 && ++eqCalls >= 64) {
+          if (!h1) ensureHash();
+          const a1 = (h1![p + half]! - Math.imul(h1![p]!, p1![half]!)) >>> 0;
+          const b1 = (h1![q]! - Math.imul(h1![r]!, p1![half]!)) >>> 0;
+          if (a1 !== b1) return false;
+          const a2 = (h2![p + half]! - Math.imul(h2![p]!, p2![half]!)) >>> 0;
+          const b2 = (h2![q]! - Math.imul(h2![r]!, p2![half]!)) >>> 0;
+          if (a2 !== b2) return false;
+        }
+        if (!eqSubstr(input, p, r, half)) return false;
+      }
       return dbl.matcher.test(input.slice(p, p + half));
     }
     return midRe!.test(input.slice(p, q));
@@ -4575,6 +4674,36 @@ function runBackrefSplit(split: BackrefSplit, input: string): boolean | null {
     }
     if (qs.length === 0) return false;
     const effMin = Math.max(1, minLen);
+    if (dbl && bestPos) {
+      // first required-class match inside left half fixes period = bestPos[b] - bestPos[a] = half + sepLen
+      const sepLen = dbl.sepLen;
+      let a = 0;
+      for (let pi = 0; pi < ps.length; pi++) {
+        const p = ps[pi]!;
+        const qLo = p + effMin;
+        if (qLo > len) break;
+        while (a < bestPos.length && bestPos[a]! < p) a++;
+        if (a + 1 >= bestPos.length) break;
+        const firstReq = bestPos[a]!;
+        const qHi = maxLen === Number.POSITIVE_INFINITY ? len : Math.min(len, p + maxLen);
+        for (let b = a + 1; b < bestPos.length; b++) {
+          const period = bestPos[b]! - firstReq;
+          const half = period - sepLen;
+          if (half < 1 || p + half <= firstReq) continue;
+          const q = p + 2 * period - sepLen;
+          if (q > qHi) break;
+          if (
+            q >= qLo &&
+            sTable[q] === 1 &&
+            (!lastCls || matchNfaClass(lastCls, input.charCodeAt(q - 1))) &&
+            testMid(p, q)
+          ) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
     let qStart = 0;
     for (let pi = 0; pi < ps.length; pi++) {
       const p = ps[pi]!;
