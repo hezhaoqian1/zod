@@ -1854,10 +1854,12 @@ export interface $ZodAny extends $ZodType {
   _zod: $ZodAnyInternals;
 }
 
+const identityParse = (payload: ParsePayload<any>) => payload;
+
 export const $ZodAny: core.$constructor<$ZodAny> = /*@__PURE__*/ core.$constructor("$ZodAny", (inst, def) => {
   $ZodType.init(inst, def);
 
-  inst._zod.parse = (payload) => payload;
+  inst._zod.parse = identityParse;
 });
 
 //////////////////////////////////////////
@@ -1886,7 +1888,7 @@ export const $ZodUnknown: core.$constructor<$ZodUnknown> = /*@__PURE__*/ core.$c
   (inst, def) => {
     $ZodType.init(inst, def);
 
-    inst._zod.parse = (payload) => payload;
+    inst._zod.parse = identityParse;
   }
 );
 
@@ -2613,6 +2615,24 @@ function finishFieldChecks(
   return cont();
 }
 
+// out of line so wide (> 8 key) loose objects stay straight-line under TurboFan's inlining cap while copying extra keys without per-key payload allocations
+function copyLooseExtra(
+  input: any,
+  payload: ParsePayload<any>,
+  value: ReturnType<typeof normalizeDef>,
+  catchall: $ZodType,
+  ctx: ParseContextInternal,
+  inst: $ZodObject
+) {
+  if (catchall._zod.run !== identityParse) return handleCatchall(undefined, input, payload, ctx, value, inst);
+  const out = payload.value;
+  const keySet = value.keySet;
+  for (const key in input) {
+    if (!keySet.has(key) && key !== "__proto__") out[key] = input[key];
+  }
+  return payload;
+}
+
 function generateObjectFastpass(
   inst: $ZodObject,
   value: ReturnType<typeof normalizeDef>,
@@ -2755,7 +2775,7 @@ function generateObjectFastpass(
   if (uMeta) {
     doc.content.splice(fwdSlot, 0, 'const _fwd=!!ctx&&!ctx.skipChecks&&ctx.direction!=="backward";');
   }
-  // inline <= 8 declared string keys on valid strict parses so inputs with no extra keys skip Set.has and handleCatchall; non-strict catchall delegates once without double-scanning
+  // inline <= 8 declared string keys on valid strict parses so inputs with no extra keys skip Set.has and handleCatchall; inline identity catchalls (looseObject / catchall(any|unknown)) so extra keys copy without per-key payload allocations
   const callCatchall = catchall ? "return catchallFn(undefined,input,payload,ctx,value,inst);" : "return payload;";
   let catchallTail = callCatchall;
   if (catchall && catchall._zod.def.type === "never") {
@@ -2763,6 +2783,16 @@ function generateObjectFastpass(
     if (strKeys.length <= 8) {
       const check = strKeys.length ? `if(${strKeys.map((k) => `_k!==${util.esc(k)}`).join("&&")})` : "";
       catchallTail = `for(const _k in input){${check}${callCatchall}}return payload;`;
+    }
+  } else if (catchall && catchall._zod.run === identityParse) {
+    const strKeys = keys.filter((k): k is string => typeof k === "string");
+    if (strKeys.length <= 8) {
+      scope.idParse = identityParse;
+      const skip = [...strKeys, "__proto__"].map((k) => `_k!==${util.esc(k)}`).join("&&");
+      catchallTail = `if(catchall._zod.run===idParse){const _o=payload.value;for(const _k in input){if(${skip})_o[_k]=input[_k];}return payload;}${callCatchall}`;
+    } else {
+      scope.copyLoose = copyLooseExtra;
+      catchallTail = "return copyLoose(input,payload,value,catchall,ctx,inst);";
     }
   }
 

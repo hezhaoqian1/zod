@@ -1301,3 +1301,75 @@ test("JIT unrolled checked fields match jitless parity across overwrite, multi-i
   expect(directSkip.issues.length).toBe(0);
   expect(directSkip.value).toEqual({ n: 99, s: "toolong" });
 });
+
+test("JIT identity catchall fastpath matches jitless across <=8, >8, empty, symbol, __proto__, encode, abortEarly, and run mutation", () => {
+  // <= 8 keys, > 8 keys, empty shape, and catchall(z.any())
+  const smallLoose = z.looseObject({ a: z.string(), b: z.number().optional() });
+  const anyCatch = z.object({ a: z.string() }).catchall(z.any());
+  const emptyLoose = z.looseObject({});
+  const wideShape: Record<string, z.ZodType> = {};
+  const wideIn: Record<string, unknown> = {};
+  for (let i = 0; i < 10; i++) {
+    wideShape[`k${i}`] = z.number();
+    wideIn[`k${i}`] = i;
+  }
+  const wideLoose = z.looseObject(wideShape);
+
+  const protoInput = JSON.parse('{"a":"ok","x":1,"__proto__":{"polluted":true}}');
+  for (const s of [smallLoose, anyCatch]) {
+    const rJit = s.parse(protoInput);
+    const rNoJit = s.parse(protoInput, { jitless: true });
+    expect(rJit).toEqual(rNoJit);
+    expect(Object.getPrototypeOf(rJit)).toBe(Object.prototype);
+    expect((rJit as any).polluted).toBeUndefined();
+    expect(z.encode(s, { a: "ok", extra: 42 } as any)).toEqual({ a: "ok", extra: 42 });
+  }
+  const emptyRes = emptyLoose.parse(JSON.parse('{"x":1,"__proto__":{"polluted":true}}'));
+  expect(emptyRes).toEqual({ x: 1 });
+  expect(Object.getPrototypeOf(emptyRes)).toBe(Object.prototype);
+
+  const wideProto = Object.assign(JSON.parse('{"extra1":"e1","__proto__":{"bad":1}}'), wideIn);
+  expect(wideLoose.parse(wideProto)).toEqual(wideLoose.parse(wideProto, { jitless: true }));
+  expect(Object.getPrototypeOf(wideLoose.parse(wideProto))).toBe(Object.prototype);
+
+  // declared symbol key + extra string keys
+  const sym = Symbol("s");
+  const symLoose = z.looseObject({ [sym]: z.number(), a: z.string() });
+  const symRes = symLoose.parse({ [sym]: 7, a: "hi", extra: true });
+  expect(symRes).toEqual({ [sym]: 7, a: "hi", extra: true });
+
+  // abortEarly with failing shape skips extra-key copy cleanly (falls back to handleCatchall)
+  const abortRes = smallLoose._zod.parse({ value: { a: 123, extra: "skip-me" }, issues: [] }, {
+    async: false,
+    abortEarly: true,
+  } as any) as any;
+  expect(abortRes.issues.length).toBeGreaterThan(0);
+  expect("extra" in abortRes.value).toBe(false);
+
+  // mutating catchall._zod.run after JIT compile bypasses both <=8 inline and >8 copyLooseExtra fastpaths
+  for (const s of [z.looseObject({ a: z.string() }), z.looseObject(wideShape)]) {
+    const input = s === wideLoose ? wideIn : Object.keys(s.shape).length > 1 ? { ...wideIn, x: 2 } : { a: "1", x: 2 };
+    expect((s._zod.parse({ value: input, issues: [] }, { async: false }) as any).value).toEqual(input);
+    let hits = 0;
+    const origCatchRun = s._zod.def.catchall!._zod.run;
+    s._zod.def.catchall!._zod.run = (p, c) => {
+      hits++;
+      return origCatchRun(p, c);
+    };
+    expect((s._zod.parse({ value: input, issues: [] }, { async: false }) as any).value).toEqual(input);
+    expect(hits).toBe(1);
+  }
+
+  // checked catchall(z.unknown().refine(...)) still invokes checks
+  let checkedExtra = 0;
+  const refLoose = z.object({ a: z.string() }).catchall(
+    z.unknown().refine((v) => {
+      checkedExtra++;
+      return v !== "bad";
+    })
+  );
+  expect(refLoose.parse({ a: "ok", x: "good" })).toEqual({ a: "ok", x: "good" });
+  expect(checkedExtra).toBe(1);
+  expect(refLoose.safeParse({ a: "ok", x: "bad" }).success).toBe(false);
+  expect(checkedExtra).toBeGreaterThanOrEqual(2);
+});
