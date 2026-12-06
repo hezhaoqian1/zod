@@ -85,6 +85,7 @@ const intersectMime = (agg: CheckAggregate, mime: string[]): void => {
 const setFormat = (agg: CheckAggregate, format: string, pattern?: RegExp): void => {
   agg.format = format;
   agg.formatPattern = pattern;
+  agg.laxFormat = false;
   if (format.includes("int")) agg.isInt = true;
 };
 

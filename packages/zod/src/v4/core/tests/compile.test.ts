@@ -3618,4 +3618,36 @@ test("compiled Date comparisons, array/tuple length checks, and non-global regex
     expect(() => s.safeParse(input)).toThrow("boom");
     expect(() => compile(s, { strict: true }).safeParse(input)).toThrow("boom");
   }
+
+  // frozen non-global stringFormat regex, array getters on discriminatedUnion, and mutating Set property getters match runtime
+  const frozenRe = Object.freeze(/^abc$/);
+  const sf = z.stringFormat("frozen", frozenRe);
+  expect(() => sf.safeParse("abc")).toThrow(TypeError);
+  expect(() => compile(sf, { strict: true }).safeParse("abc")).toThrow(TypeError);
+  const sfUnion = z.union([sf, z.string()]);
+  expect(() => sfUnion.safeParse("xyz")).toThrow(TypeError);
+  expect(() => compile(sfUnion, { strict: true }).safeParse("xyz")).toThrow(TypeError);
+
+  const du = z.discriminatedUnion("type", [z.object({ type: z.literal("a") }), z.object({ type: z.literal("b") })]);
+  const arr: unknown[] = [];
+  Object.defineProperty(arr, "type", { get: boom });
+  expect(du.safeParse(arr).success).toBe(false);
+  expect(compile(du, { strict: true }).safeParse(arr).success).toBe(false);
+
+  const setProp = z.set(z.any().check(z.property("x", z.number())));
+  const makeMutSet = () => {
+    const first = { x: 1 };
+    const s = new Set<any>([
+      first,
+      {
+        get x() {
+          s.delete(first);
+          return 2;
+        },
+      },
+    ]);
+    return s;
+  };
+  expect(setProp.parse(makeMutSet()).size).toBe(2);
+  expect(compile(setProp, { strict: true }).parse(makeMutSet()).size).toBe(2);
 });

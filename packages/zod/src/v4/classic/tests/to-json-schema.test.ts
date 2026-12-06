@@ -6221,4 +6221,14 @@ test("one-shot mutable path, skip-clone safety, primitive defaults, and fused ch
   );
   expect(z.toJSONSchema(z.bigint().catch(1n), { unrepresentable: "any" })).not.toHaveProperty("default");
   expect(() => z.toJSONSchema(z.any().catch(1n))).toThrow(/BigInt defaults/);
+
+  // chained strict format resets laxFormat from an earlier lax datetime check
+  expect(z.toJSONSchema(z.iso.datetime({ local: true }).check(z.iso.datetime()))).toMatchObject({
+    type: "string",
+    format: "date-time",
+  });
+  expect(z.toJSONSchema(z.iso.datetime({ local: true }).check(z.uuid()))).toMatchObject({
+    type: "string",
+    format: "uuid",
+  });
 });

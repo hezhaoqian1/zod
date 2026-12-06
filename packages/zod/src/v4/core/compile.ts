@@ -81,6 +81,8 @@ interface CompileContext {
   bails: boolean;
   /** Statement emitted on validation failure: `return INVALID;` at top level, or `break <label>;` inside an attempt block. */
   fail: string;
+  /** Set when validation can read object properties or call methods on the input, disabling two-pass Set cloning. */
+  readsObj?: boolean;
 }
 
 // Union of all check types we support in AOT compilation
@@ -598,6 +600,7 @@ function generateChecks(
 ): string {
   const schemaChecks = schema._zod.def.checks as SupportedCheck[] | undefined;
   if (!schemaChecks || schemaChecks.length === 0) return accessor;
+  if (!knownType || knownType === "date" || knownType === "array") ctx.readsObj = true;
 
   let currentAccessor = accessor;
   const emitGuarded = (guard: boolean, prop: "length" | "size", body: (d: Doc) => void) => {
@@ -726,12 +729,15 @@ function generateChecks(
         generateBigIntFormatCheck(doc, ctx, def, currentAccessor);
         break;
       case "mime_type":
+        ctx.readsObj = true;
         generateMimeTypeCheck(doc, ctx, def, currentAccessor);
         break;
       case "property":
+        ctx.readsObj = true;
         generatePropertyCheck(doc, ctx, def, currentAccessor);
         break;
       case "properties":
+        ctx.readsObj = true;
         generatePropertiesChecks(doc, ctx, def, currentAccessor);
         break;
       case "overwrite": {
@@ -1145,6 +1151,7 @@ function generateStringFormatCheck(
     const pat = def.pattern;
     if (
       isPlainRegExp(pat) &&
+      Object.getOwnPropertyDescriptor(pat, "lastIndex")?.writable &&
       hasOwn.call(customFn, util.REGEX_FORMAT) &&
       (customFn as { [util.REGEX_FORMAT]?: boolean })[util.REGEX_FORMAT]
     ) {
@@ -1374,6 +1381,7 @@ function generateCheck(
       knownType = "number";
       break;
     case "date":
+      ctx.readsObj = true;
       doc.write(`if (!(${accessor} instanceof Date) || Number.isNaN(${accessor}.getTime())) ${ctx.fail}`);
       typeAccessor = accessor;
       knownType = "date";
@@ -1413,6 +1421,7 @@ function generateCheck(
         break;
       }
       const innerOut = generateCheck(doc, ctx, inner, accessor, true);
+      if (!canSkipFreeze(inner)) ctx.readsObj = true;
       // Runtime freezes the parsed value (schemas.ts handleReadonlyResult).
       if (!buildsValue) {
         doc.write(`Object.freeze(${innerOut});`);
@@ -1462,6 +1471,7 @@ function generateCheck(
       hasSize = true;
       break;
     case "file":
+      ctx.readsObj = true;
       // match runtime $ZodFile without duck-typing or throwing ReferenceError when global File is absent
       doc.write(`if (typeof File === "undefined" || !(${accessor} instanceof File)) ${ctx.fail}`);
       typeAccessor = accessor;
@@ -2425,17 +2435,19 @@ function generateDiscriminatedUnionCheck(
     return buildsValue ? accessor : null;
   }
 
+  ctx.readsObj = true;
+  doc.write(`if (typeof ${accessor} !== "object" || ${accessor} === null || Array.isArray(${accessor})) ${ctx.fail}`);
   const discVar = newVar(ctx);
   const outputVar = buildsValue ? newVar(ctx) : null;
   const dk = util.esc(def.discriminator);
   if (hasOwn.call(Object.prototype, def.discriminator)) {
     const rawVar = newVar(ctx);
-    doc.write(`const ${rawVar} = ${accessor}?.[${dk}];`);
+    doc.write(`const ${rawVar} = ${accessor}[${dk}];`);
     doc.write(
       `const ${discVar} = ${rawVar} === undefined || (${rawVar} === Object.prototype[${dk}] && !Object.prototype.hasOwnProperty.call(${accessor}, ${dk})) ? undefined : ${rawVar};`
     );
   } else {
-    doc.write(`const ${discVar} = ${accessor}?.[${dk}];`);
+    doc.write(`const ${discVar} = ${accessor}[${dk}];`);
   }
   if (outputVar) doc.write(`let ${outputVar};`);
 
@@ -2908,17 +2920,22 @@ function generateSetCheck(
   const valVar = newVar(ctx);
   const bodyDoc = new Doc();
   const prevDefinite = ctx.definite;
+  const prevReadsObj = ctx.readsObj;
   ctx.definite = true;
+  ctx.readsObj = false;
   let valOutput: string | null;
   let innerDefinite = false;
+  let innerReadsObj = true;
   try {
     valOutput = generateCheck(bodyDoc, ctx, def.valueType, valVar, buildsValue);
     innerDefinite = ctx.definite;
+    innerReadsObj = !!ctx.readsObj;
   } finally {
     ctx.definite = prevDefinite && innerDefinite;
+    ctx.readsObj = prevReadsObj || innerReadsObj;
   }
 
-  if (outputVar && innerDefinite && valOutput === valVar) {
+  if (outputVar && innerDefinite && !innerReadsObj && valOutput === valVar) {
     // pure pass-through elements on a genuine Set can validate first and clone via V8's fast Set constructor
     const fastVar = newVar(ctx);
     const hasOwnConst = addConstant(ctx, hasOwn);
