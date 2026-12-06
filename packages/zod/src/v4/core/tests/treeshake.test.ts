@@ -52,6 +52,11 @@ test("a minimal classic schema drops the registry symbols", async () => {
     out,
     "json-schema-processors `aggregateBounds` pulled NUMBER_FORMAT_RANGES into minimal classic"
   ).not.toContain("MAX_SAFE_INTEGER");
+
+  const strOut = await bundle(CLASSIC, `import * as z from "%ENTRY%";\nconsole.log(z.string().parse("x"));`);
+  expect(strOut, "classic `z.string()` pulled NUMBER_FORMAT_RANGES via full aggregateChecks").not.toContain(
+    "MAX_SAFE_INTEGER"
+  );
 }, 30000);
 
 test("pure module objects in json-schema-processors and compile drop when unused", async () => {

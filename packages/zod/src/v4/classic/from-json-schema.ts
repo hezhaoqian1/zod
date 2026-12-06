@@ -345,10 +345,18 @@ function canonicalId(
   value: unknown,
   seen: Set<object>,
   intern: Map<string, number>,
-  memo: Map<object, number | null>
+  memo: Map<unknown, number | null>
 ): number | null {
   if (value === null) return internKey(intern, "z");
   const type = typeof value;
+  if (type === "symbol" || type === "function") {
+    let id = memo.get(value);
+    if (id === undefined) {
+      id = internKey(intern, `y${memo.size}`);
+      memo.set(value, id);
+    }
+    return id;
+  }
   if (type !== "object") {
     if (type === "number" && Number.isNaN(value)) return null;
     const raw = String(value);
@@ -466,7 +474,7 @@ function checkArrayGuards(
       if (guards.uniqueItems === true) {
         const firstSeen = new Map<number, number>();
         const intern = new Map<string, number>();
-        const memo = new Map<object, number | null>();
+        const memo = new Map<unknown, number | null>();
         const seen = new Set<object>();
         for (let i = 0; i < items.length; i++) {
           const id = canonicalId(items[i], seen, intern, memo);

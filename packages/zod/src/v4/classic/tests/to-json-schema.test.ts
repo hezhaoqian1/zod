@@ -6205,4 +6205,20 @@ test("one-shot mutable path, skip-clone safety, primitive defaults, and fused ch
   expect(z.toJSONSchema(arrOver, { io: "output" })).toMatchObject({ type: "array", minItems: 4, maxItems: 8 });
   const tupLen = z.tuple([z.string()]).rest(z.number()).check(z.minLength(2), z.maxLength(5));
   expect(z.toJSONSchema(tupLen)).toMatchObject({ type: "array", minItems: 2, maxItems: 5 });
+
+  // non-JSON default/prefault/catch values omit default instead of throwing SyntaxError
+  expect(z.toJSONSchema(z.unknown().default(undefined))).not.toHaveProperty("default");
+  expect(z.toJSONSchema(z.string().optional().prefault(undefined), { io: "input" })).not.toHaveProperty("default");
+  expect(z.toJSONSchema(z.symbol().default(Symbol("x")), { unrepresentable: "any" })).not.toHaveProperty("default");
+  expect(
+    z.toJSONSchema(
+      z.any().default(() => () => 1),
+      { unrepresentable: "any" }
+    )
+  ).not.toHaveProperty("default");
+  expect(z.toJSONSchema(z.any().default({ toJSON: () => undefined }), { unrepresentable: "any" })).not.toHaveProperty(
+    "default"
+  );
+  expect(z.toJSONSchema(z.bigint().catch(1n), { unrepresentable: "any" })).not.toHaveProperty("default");
+  expect(() => z.toJSONSchema(z.any().catch(1n))).toThrow(/BigInt defaults/);
 });

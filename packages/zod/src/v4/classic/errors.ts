@@ -25,7 +25,7 @@ export interface ZodError<T = unknown> extends $ZodError<T> {
 /* Prototypes that already carry the lazy helper methods. Seeded with the
  * intrinsics so that `init` on a foreign object — it accepts any object —
  * can never install an accessor onto a prototype we do not own. */
-const _installedErrorProtos = /* @__PURE__ */ new WeakSet<object>([Object.prototype, Error.prototype]);
+const _installedErrorProtos = /*@__PURE__*/ (() => new WeakSet<object>([Object.prototype, Error.prototype]))();
 let _lastErrorProto: object | undefined;
 const OP = Object.prototype;
 
@@ -42,7 +42,6 @@ const _messageDesc: PropertyDescriptor = {
   enumerable: true,
   configurable: true,
 };
-const _nullMessageDesc: PropertyDescriptor = { __proto__: null, ..._messageDesc } as PropertyDescriptor;
 
 /* Helper methods live as non-enumerable lazy getters on the shared
  * prototype instead of own properties on every instance. On first
@@ -74,7 +73,11 @@ const initializer = (inst: ZodError, issues: core.$ZodIssue[]) => {
         ? ({ __proto__: null, value: issues } as PropertyDescriptor)
         : { value: issues, writable: false, enumerable: false, configurable: false }
     );
-    Object.defineProperty(inst, "message", "value" in OP || "writable" in OP ? _nullMessageDesc : _messageDesc);
+    Object.defineProperty(
+      inst,
+      "message",
+      "value" in OP || "writable" in OP ? ({ __proto__: null, ..._messageDesc } as PropertyDescriptor) : _messageDesc
+    );
   }
 
   const proto = Object.getPrototypeOf(inst);

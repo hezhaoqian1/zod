@@ -109,6 +109,18 @@ function applyLengthCheck(agg: CheckAggregate, chDef: any): boolean {
   }
 }
 
+function applyStringCheck(agg: CheckAggregate, chDef: any, ch: checks.$ZodCheck): boolean {
+  if (chDef.check === "string_format") {
+    // includes/starts_with/ends_with carry only a pattern
+    if ((ch._zod as any).traits.has("$ZodCheckStringFormat")) setFormat(agg, chDef.format, chDef.pattern);
+    if (chDef.pattern) addPattern(agg, chDef.pattern);
+    if (chDef.format === "base64" || chDef.format === "base64url") agg.contentEncoding = chDef.format;
+    if (chDef.local || chDef.precision === -1) agg.laxFormat = true;
+    return true;
+  }
+  return applyLengthCheck(agg, chDef);
+}
+
 function applyCheck(agg: CheckAggregate, chDef: any, ch: checks.$ZodCheck): boolean {
   switch (chDef.check) {
     case "greater_than":
@@ -130,18 +142,11 @@ function applyCheck(agg: CheckAggregate, chDef: any, ch: checks.$ZodCheck): bool
       narrowMax(agg, "maximum", maximum);
       break;
     }
-    case "string_format":
-      // includes/starts_with/ends_with carry only a pattern
-      if ((ch._zod as any).traits.has("$ZodCheckStringFormat")) setFormat(agg, chDef.format, chDef.pattern);
-      if (chDef.pattern) addPattern(agg, chDef.pattern);
-      if (chDef.format === "base64" || chDef.format === "base64url") agg.contentEncoding = chDef.format;
-      if (chDef.local || chDef.precision === -1) agg.laxFormat = true;
-      break;
     case "mime_type":
       intersectMime(agg, chDef.mime);
       break;
     default:
-      return applyLengthCheck(agg, chDef);
+      return applyStringCheck(agg, chDef, ch);
   }
   return true;
 }
@@ -156,20 +161,25 @@ function reconcileBounds(agg: CheckAggregate, bag: BagInput): void {
   if (bag.maximum !== undefined) narrowMax(agg, "maximum", bag.maximum);
 }
 
-function reconcileBag(agg: CheckAggregate, bag: BagInput): void {
+function reconcileStringBag(agg: CheckAggregate, bag: BagInput): void {
   if (!bag) return;
   reconcileBounds(agg, bag);
-  if (bag.exclusiveMinimum !== undefined) narrowMin(agg, "exclusiveMinimum", bag.exclusiveMinimum);
-  if (bag.exclusiveMaximum !== undefined) narrowMax(agg, "exclusiveMaximum", bag.exclusiveMaximum);
-  if (bag.multipleOf !== undefined) addDivisor(agg, bag.multipleOf);
   if (bag.format !== undefined) {
     if (agg.format === undefined) agg.format = bag.format;
     if (bag.format.includes("int")) agg.isInt = true;
   }
-  if (bag.mime) intersectMime(agg, bag.mime);
   if (bag.patterns) {
     for (const pattern of bag.patterns) addPattern(agg, pattern);
   }
+}
+
+function reconcileBag(agg: CheckAggregate, bag: BagInput): void {
+  if (!bag) return;
+  reconcileStringBag(agg, bag);
+  if (bag.exclusiveMinimum !== undefined) narrowMin(agg, "exclusiveMinimum", bag.exclusiveMinimum);
+  if (bag.exclusiveMaximum !== undefined) narrowMax(agg, "exclusiveMaximum", bag.exclusiveMaximum);
+  if (bag.multipleOf !== undefined) addDivisor(agg, bag.multipleOf);
+  if (bag.mime) intersectMime(agg, bag.mime);
 }
 
 function foldChecks<N extends Bound>(
@@ -241,6 +251,11 @@ function aggregateBounds(schema: schemas.$ZodType, io?: "input" | "output"): Che
   return foldChecks(schema, io, applyLengthCheck, reconcileBounds);
 }
 
+// string-only fold keeps number/bigint/mime aggregation tree-shakable from minimal classic string bundles
+export function aggregateStringChecks(schema: schemas.$ZodType, io?: "input" | "output"): CheckAggregate<number> {
+  return foldChecks(schema, io, applyStringCheck, reconcileStringBag);
+}
+
 export function aggregateChecks<N extends Bound = Bound>(
   schema: schemas.$ZodType,
   io?: "input" | "output"
@@ -262,16 +277,17 @@ const formatMap: Partial<Record<checks.$ZodStringFormats, string | undefined>> =
 // ==================== SIMPLE TYPE PROCESSORS ====================
 
 // the runtime patterns are lax so parse paths never overflow the regex stack; the emitted schema swaps in the exact block forms, which zod itself never executes
-const exactPatterns: Map<RegExp, RegExp> = /*@__PURE__*/ new Map([
-  [base64Charset, regexes.base64],
-  [base64urlCharset, regexes.base64url],
-]);
+const exactPatterns: Map<RegExp, RegExp> = /*@__PURE__*/ (() =>
+  new Map([
+    [base64Charset, regexes.base64],
+    [base64urlCharset, regexes.base64url],
+  ]))();
 const exactPattern = (p: RegExp): RegExp => exactPatterns.get(p) ?? p;
 
 export const stringProcessor: Processor<schemas.$ZodString> = /*@__PURE__*/ builtin((schema, ctx, _json, _params) => {
   const json = _json as JSONSchema.StringSchema;
   json.type = "string";
-  const agg = aggregateChecks(schema, ctx.io);
+  const agg = aggregateStringChecks(schema, ctx.io);
   if (agg === EMPTY_AGG) return;
   const { minimum, maximum, format, formatPattern, patterns, contentEncoding, laxFormat } = agg;
   if (typeof minimum === "number") {
@@ -962,15 +978,18 @@ function serializeDefaultValue(
 ): any {
   if (value === null || typeof value === "string" || typeof value === "boolean") return value;
   if (typeof value === "number") return Number.isFinite(value) ? value || 0 : null;
+  if (value === undefined || typeof value === "symbol" || typeof value === "function") return UNREPRESENTABLE_DEFAULT;
   let unrepresentable = false;
   const serialized = JSON.stringify(value, (_, val) => {
     if (typeof val !== "bigint") return val;
     unrepresentable = true;
     return null;
   });
-  if (!unrepresentable) return JSON.parse(serialized);
-  handleUnrepresentable(schema, ctx, json, params, "BigInt defaults cannot be represented in JSON Schema");
-  return UNREPRESENTABLE_DEFAULT;
+  if (unrepresentable) {
+    handleUnrepresentable(schema, ctx, json, params, "BigInt defaults cannot be represented in JSON Schema");
+    return UNREPRESENTABLE_DEFAULT;
+  }
+  return serialized === undefined ? UNREPRESENTABLE_DEFAULT : JSON.parse(serialized);
 }
 
 export const defaultProcessor: Processor<schemas.$ZodDefault> = /*@__PURE__*/ builtin((schema, ctx, json, params) => {
@@ -997,7 +1016,6 @@ export const catchProcessor: Processor<schemas.$ZodCatch> = /*@__PURE__*/ builti
   processSchema(def.innerType, ctx as any, params);
   const seen = ctx.seen.get(schema)!;
   seen.ref = def.innerType;
-  (ctx as ProcessorCtx)._needsClone = true;
   let catchValue: any;
   try {
     catchValue = def.catchValue(undefined as any);
@@ -1005,7 +1023,8 @@ export const catchProcessor: Processor<schemas.$ZodCatch> = /*@__PURE__*/ builti
     handleUnrepresentable(schema, ctx, json, params, "Dynamic catch values are not supported in JSON Schema");
     return;
   }
-  json.default = catchValue;
+  const value = serializeDefaultValue(catchValue, schema, ctx as ToJSONSchemaContext, json, params);
+  if (value !== UNREPRESENTABLE_DEFAULT) json.default = value;
 });
 
 export const pipeProcessor: Processor<schemas.$ZodPipe> = /*@__PURE__*/ builtin((schema, ctx, _json, params) => {

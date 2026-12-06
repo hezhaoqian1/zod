@@ -566,9 +566,9 @@ export const _ZodString: core.$constructor<_ZodString> = /*@__PURE__*/ core.$con
   },
   /*@__PURE__*/ _classicDerived<_ZodString>(
     {
-      format: (inst) => processors.aggregateChecks(inst).format ?? null,
-      minLength: (inst) => processors.aggregateChecks<number>(inst).minimum ?? null,
-      maxLength: (inst) => processors.aggregateChecks<number>(inst).maximum ?? null,
+      format: (inst) => processors.aggregateStringChecks(inst).format ?? null,
+      minLength: (inst) => processors.aggregateStringChecks(inst).minimum ?? null,
+      maxLength: (inst) => processors.aggregateStringChecks(inst).maximum ?? null,
     },
     {
       regex(regex, params) {
@@ -1665,11 +1665,11 @@ export const ZodDate: core.$constructor<ZodDate> = /*@__PURE__*/ core.$construct
     {
       minDate: (inst) => {
         const { minimum } = processors.aggregateChecks<Date>(inst);
-        return minimum ? new Date(minimum) : null;
+        return minimum !== undefined ? new Date(minimum) : null;
       },
       maxDate: (inst) => {
         const { maximum } = processors.aggregateChecks<Date>(inst);
-        return maximum ? new Date(maximum) : null;
+        return maximum !== undefined ? new Date(maximum) : null;
       },
     },
     {

@@ -255,7 +255,7 @@ const _messageDesc: PropertyDescriptor = {
 /* Prototypes that already carry the lazy `toString`. Seeded with the
  * intrinsics so that `init` on a foreign object — it accepts any object —
  * can never install an accessor onto a prototype we do not own. */
-const _installedToString = /* @__PURE__ */ new WeakSet<object>([Object.prototype, Error.prototype]);
+const _installedToString = /*@__PURE__*/ (() => new WeakSet<object>([Object.prototype, Error.prototype]))();
 
 const initializer = (inst: $ZodError, def: $ZodIssue[]): void => {
   inst.name = "$ZodError";

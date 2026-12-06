@@ -2653,4 +2653,14 @@ test("fromJSONSchema clean-proto fast path falls back on enumerable built-ins, n
   }
   expect(setterHits).toBe(0);
   expect(carriedMetaRes).toEqual({ title: "T", const: { a: 1 } });
+
+  // uniqueItems distinguishes strings from symbols and distinct symbol/function identities
+  const uniq = fromJSONSchema({ type: "array", uniqueItems: true });
+  const sym = Symbol("x");
+  const fn = () => 1;
+  expect(uniq.safeParse(["Symbol(x)", sym]).success).toBe(true);
+  expect(uniq.safeParse([Symbol("x"), Symbol("x")]).success).toBe(true);
+  expect(uniq.safeParse([sym, sym]).success).toBe(false);
+  expect(uniq.safeParse([() => 1, () => 1]).success).toBe(true);
+  expect(uniq.safeParse([fn, fn]).success).toBe(false);
 });

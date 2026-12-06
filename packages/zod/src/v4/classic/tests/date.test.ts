@@ -89,6 +89,11 @@ test("min max getters", () => {
 
   expect(maxCheck.maxDate).toEqual(benchmarkDate);
   expect(maxCheck.max(beforeBenchmarkDate).maxDate).toEqual(beforeBenchmarkDate);
+
+  // numeric Unix epoch 0 is preserved by minDate/maxDate
+  expect(z.date().min(0).minDate).toEqual(new Date(0));
+  expect(z.date().max(0).maxDate).toEqual(new Date(0));
+  expect(z.date().min(new Date(-1000)).min(0).minDate).toEqual(new Date(0));
 });
 
 test("date bounds stay live across bound Date mutation and reject invalid Dates", () => {
