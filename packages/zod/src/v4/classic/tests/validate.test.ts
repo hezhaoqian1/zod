@@ -677,6 +677,7 @@ test("definite is preserved for regex string formats and pure overwrites, cleare
   expect(definite(throwingFmt)).toBe(false);
   expect(definite(throwingOv)).toBe(false);
   expect(definite(z.string().normalize("NFC"))).toBe(false);
+  expect(definite(z.any().check(z.trim()))).toBe(false);
 
   const compiledFmt = z.compile(throwingFmt, { strict: true });
   const compiledOv = z.compile(throwingOv, { strict: true });

@@ -692,11 +692,14 @@ function generateChecks(
       }
       case "overwrite": {
         const newAccessor = newVar(ctx);
-        generateOverwriteCheck(doc, ctx, check as checks.$ZodCheckOverwrite, currentAccessor, newAccessor);
+        const keepString =
+          generateOverwriteCheck(doc, ctx, check as checks.$ZodCheckOverwrite, currentAccessor, newAccessor) &&
+          knownType === "string";
         currentAccessor = newAccessor;
-        hasLength = false;
+        hasLength = keepString;
         hasSize = false;
-        knownType = undefined;
+        knownType = keepString ? "string" : undefined;
+        if (!keepString) ctx.definite = false;
         break;
       }
       default: {
@@ -893,7 +896,7 @@ function generateOverwriteCheck(
   check: checks.$ZodCheckOverwrite,
   currentAccessor: string,
   newAccessor: string
-): void {
+): boolean {
   const tx = check._zod.def.tx;
   if (!tx) {
     throw new ZodCompileUnsupportedError("overwrite check without a transform function");
@@ -905,11 +908,12 @@ function generateOverwriteCheck(
   }
 
   // pure built-ins never throw; user callbacks clear `definite`
-  const txConst =
+  const pure = !!(
     hasOwn.call(tx, util.PURE_OVERWRITE) && (tx as { [util.PURE_OVERWRITE]?: boolean })[util.PURE_OVERWRITE]
-      ? addConstant(ctx, tx)
-      : addUserConstant(ctx, tx);
+  );
+  const txConst = pure ? addConstant(ctx, tx) : addUserConstant(ctx, tx);
   doc.write(`const ${newAccessor} = ${txConst}(${currentAccessor});`);
+  return pure;
 }
 
 type CustomCheck = {
@@ -970,11 +974,29 @@ type SupportedStringFormat = "regex" | "lowercase" | "uppercase" | "includes" | 
  * validation over a shape-only pattern (`credit_card`, `base64`, `ipv6`, …) are
  * handled above by hoisting the runtime validator itself.
  */
-const PATTERN_IS_COMPLETE: Set<string> = /*@__PURE__*/ new Set(
-  "cidrv4 cuid cuid2 date datetime duration e164 email emoji guid ipv4 ksuid lowercase mac nanoid regex time ulid uppercase uuid xid".split(
-    " "
-  )
-);
+const PATTERN_IS_COMPLETE: Set<string> = /*@__PURE__*/ new Set([
+  "cidrv4",
+  "cuid",
+  "cuid2",
+  "date",
+  "datetime",
+  "duration",
+  "e164",
+  "email",
+  "emoji",
+  "guid",
+  "ipv4",
+  "ksuid",
+  "lowercase",
+  "mac",
+  "nanoid",
+  "regex",
+  "time",
+  "ulid",
+  "uppercase",
+  "uuid",
+  "xid",
+]);
 
 const FORMAT_VALIDATORS: Record<string, (val: string) => boolean> = {
   base64: isValidBase64,
