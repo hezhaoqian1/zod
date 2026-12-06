@@ -610,11 +610,13 @@ function generateChecks(
     }
     switch (def.check) {
       case "greater_than":
-        generateGreaterThanCheck(doc, ctx, def, currentAccessor, knownType);
+      case "less_than": {
+        const op = def.check === "greater_than" ? (def.inclusive ? ">=" : ">") : def.inclusive ? "<=" : "<";
+        doc.write(
+          `if (!(${comparisonAccessor(currentAccessor, def.value, knownType)} ${op} ${comparisonOperand(ctx, def.value)})) ${ctx.fail}`
+        );
         break;
-      case "less_than":
-        generateLessThanCheck(doc, ctx, def, currentAccessor, knownType);
-        break;
+      }
       case "multiple_of":
         generateMultipleOfCheck(doc, ctx, def, currentAccessor, knownType);
         break;
@@ -790,32 +792,6 @@ function comparisonAccessor(accessor: string, value: number | bigint | Date, kno
   if (knownType === "date") return `${accessor}.getTime()`;
   if (!knownType) return `(${accessor} instanceof Date ? ${accessor}.getTime() : ${accessor})`;
   return accessor;
-}
-
-function generateGreaterThanCheck(
-  doc: Doc,
-  ctx: CompileContext,
-  def: checks.$ZodCheckGreaterThanDef,
-  accessor: string,
-  knownType?: KnownValueType
-): void {
-  const op = def.inclusive ? ">=" : ">";
-  doc.write(
-    `if (!(${comparisonAccessor(accessor, def.value, knownType)} ${op} ${comparisonOperand(ctx, def.value)})) ${ctx.fail}`
-  );
-}
-
-function generateLessThanCheck(
-  doc: Doc,
-  ctx: CompileContext,
-  def: checks.$ZodCheckLessThanDef,
-  accessor: string,
-  knownType?: KnownValueType
-): void {
-  const op = def.inclusive ? "<=" : "<";
-  doc.write(
-    `if (!(${comparisonAccessor(accessor, def.value, knownType)} ${op} ${comparisonOperand(ctx, def.value)})) ${ctx.fail}`
-  );
 }
 
 function generateMultipleOfCheck(
@@ -1092,15 +1068,27 @@ const FORMAT_VALIDATORS: Record<string, (val: string) => boolean> = {
   iban: isValidIBAN,
 };
 
+const reGlobalGet = /*@__PURE__*/ (() => Object.getOwnPropertyDescriptor(RegExp.prototype, "global")!.get!)();
+
 // genuine RegExps have immutable global/sticky flags and ignore lastIndex in RegExp.prototype.test when both are false
 function isPlainRegExp(pat: unknown): pat is RegExp {
-  return (
-    pat instanceof RegExp &&
-    Object.getPrototypeOf(pat) === RegExp.prototype &&
-    !hasOwn.call(pat, "test") &&
-    !hasOwn.call(pat, "global") &&
-    !hasOwn.call(pat, "sticky")
-  );
+  if (
+    !(pat instanceof RegExp) ||
+    Object.getPrototypeOf(pat) !== RegExp.prototype ||
+    hasOwn.call(pat, "test") ||
+    hasOwn.call(pat, "exec") ||
+    hasOwn.call(pat, "global") ||
+    hasOwn.call(pat, "sticky")
+  ) {
+    return false;
+  }
+  try {
+    // invokes native [[RegExpMatcher]] check, rejecting Object.create(RegExp.prototype) and Proxy wrappers
+    reGlobalGet.call(pat);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // Returns the accessor holding the (possibly normalized) value after the check — url/normalize formats produce a new value like overwrite does. Never assigns to the incoming accessor: it may be a `const` or a property expression on user input.
@@ -1130,8 +1118,9 @@ function generateStringFormatCheck(
 ): string | null {
   const fmt = def.format;
   const emitRe = (pat: RegExp): string => {
-    const patternConst = addConstant(ctx, pat);
-    if (!isPlainRegExp(pat)) {
+    const plain = isPlainRegExp(pat);
+    const patternConst = plain ? addConstant(ctx, pat) : addUserConstant(ctx, pat);
+    if (!plain) {
       doc.write(`if (${patternConst}.global || ${patternConst}.sticky) ${patternConst}.lastIndex = 0;`);
     } else if (pat.global || pat.sticky) {
       doc.write(`${patternConst}.lastIndex = 0;`);
@@ -1196,23 +1185,26 @@ function generateStringFormatCheck(
     }
     const parseConst = addConstant(ctx, validateURL);
     const defConst = addConstant(ctx, def);
+    const hostnameConst = addConstant(ctx, urlHostnameOk);
+    const protocolConst = addConstant(ctx, urlProtocolOk);
     const trimVar = newVar(ctx);
     const urlVar = newVar(ctx);
+    const outputVar = needsValue ? newVar(ctx) : null;
+    if (outputVar) doc.write(`let ${outputVar};`);
+    doc.write("try {");
     doc.write(`const ${trimVar} = ${accessor}.trim();`);
     doc.write(`const ${urlVar} = ${parseConst}(${trimVar}, ${defConst});`);
     doc.write(`if (typeof ${urlVar} === "number") ${ctx.fail}`);
-    if (formatDef.hostname !== undefined) {
-      const hostnameConst = addConstant(ctx, urlHostnameOk);
-      doc.write(`if (!${hostnameConst}(${urlVar}, ${defConst}.hostname)) ${ctx.fail}`);
+    doc.write(`if (${urlVar} !== true) {`);
+    doc.write(`if (${defConst}.hostname && !${hostnameConst}(${urlVar}, ${defConst}.hostname)) ${ctx.fail}`);
+    doc.write(`if (${defConst}.protocol && !${protocolConst}(${urlVar}, ${defConst}.protocol)) ${ctx.fail}`);
+    doc.write("}");
+    if (outputVar) {
+      doc.write(
+        `${outputVar} = ${defConst}.normalize && ${urlVar} !== true ? ${urlVar}.href : ${addConstant(ctx, stripTabAndNewline)}(${trimVar});`
+      );
     }
-    if (formatDef.protocol !== undefined) {
-      const protocolConst = addConstant(ctx, urlProtocolOk);
-      doc.write(`if (!${protocolConst}(${urlVar}, ${defConst}.protocol)) ${ctx.fail}`);
-    }
-    if (!needsValue) return null;
-    const outputVar = newVar(ctx);
-    const outputExpr = formatDef.normalize ? `${urlVar}.href` : `${addConstant(ctx, stripTabAndNewline)}(${trimVar})`;
-    doc.write(`const ${outputVar} = ${outputExpr};`);
+    doc.write(`} catch { ${ctx.fail} }`);
     return outputVar;
   }
 
@@ -1336,20 +1328,25 @@ function generateCheck(
       knownType = "number";
       break;
     case "boolean":
-      typeAccessor = generateBooleanCheck(doc, ctx, accessor);
+      doc.write(`if (typeof ${accessor} !== "boolean") ${ctx.fail}`);
+      typeAccessor = accessor;
       break;
     case "bigint":
       typeAccessor = generateBigIntCheck(doc, ctx, schema, accessor);
       knownType = "bigint";
       break;
     case "symbol":
-      typeAccessor = generateSymbolCheck(doc, ctx, accessor);
+      doc.write(`if (typeof ${accessor} !== "symbol") ${ctx.fail}`);
+      typeAccessor = accessor;
       break;
     case "undefined":
-      typeAccessor = generateUndefinedCheck(doc, ctx, accessor);
+    case "void":
+      doc.write(`if (${accessor} !== undefined) ${ctx.fail}`);
+      typeAccessor = accessor;
       break;
     case "null":
-      typeAccessor = generateNullCheck(doc, ctx, accessor);
+      doc.write(`if (${accessor} !== null) ${ctx.fail}`);
+      typeAccessor = accessor;
       break;
     case "any":
     case "unknown":
@@ -1360,15 +1357,14 @@ function generateCheck(
       doc.write(ctx.fail);
       typeAccessor = accessor;
       break;
-    case "void":
-      typeAccessor = generateVoidCheck(doc, ctx, accessor);
-      break;
     case "nan":
-      typeAccessor = generateNaNCheck(doc, ctx, accessor);
+      doc.write(`if (typeof ${accessor} !== "number" || !Number.isNaN(${accessor})) ${ctx.fail}`);
+      typeAccessor = accessor;
       knownType = "number";
       break;
     case "date":
-      typeAccessor = generateDateCheck(doc, ctx, accessor);
+      doc.write(`if (!(${accessor} instanceof Date) || Number.isNaN(${accessor}.getTime())) ${ctx.fail}`);
+      typeAccessor = accessor;
       knownType = "date";
       break;
     case "object":
@@ -1378,7 +1374,14 @@ function generateCheck(
       typeAccessor = generateOptionalCheck(doc, ctx, schema, accessor, buildsValue);
       break;
     case "nullable":
-      typeAccessor = generateNullableCheck(doc, ctx, schema, accessor, buildsValue);
+      typeAccessor = emitGuardedInner(
+        doc,
+        ctx,
+        (def as unknown as { innerType: SomeType }).innerType,
+        accessor,
+        "null",
+        buildsValue
+      );
       break;
     case "array":
       typeAccessor = generateArrayCheck(doc, ctx, schema, accessor, buildsValue);
@@ -1415,7 +1418,7 @@ function generateCheck(
       // here when the inner check passed (failure returns INVALID and the
       // runtime fallback reproduces the inner issues), so the output is
       // always `true`.
-      generateWrapperCheck(doc, ctx, schema, accessor, false);
+      generateCheck(doc, ctx, (def as unknown as { innerType: SomeType }).innerType, accessor, false);
       typeAccessor = buildsValue ? "true" : null;
       break;
     case "default":
@@ -1448,7 +1451,9 @@ function generateCheck(
       hasSize = true;
       break;
     case "file":
-      typeAccessor = generateFileCheck(doc, ctx, accessor);
+      // match runtime $ZodFile without duck-typing or throwing ReferenceError when global File is absent
+      doc.write(`if (typeof File === "undefined" || !(${accessor} instanceof File)) ${ctx.fail}`);
+      typeAccessor = accessor;
       break;
     case "template_literal":
       typeAccessor = generateTemplateLiteralCheck(doc, ctx, schema, accessor);
@@ -1456,7 +1461,15 @@ function generateCheck(
       knownType = "string";
       break;
     case "lazy":
-      typeAccessor = generateLazyCheck(doc, ctx, schema, accessor, buildsValue);
+      // lazy runs a user getter (non-definite); reuse cached _zod.innerType so getter runs once and inner refusals propagate
+      ctx.definite = false;
+      typeAccessor = compileChild(
+        doc,
+        ctx,
+        (schema._zod as unknown as { innerType: SomeType }).innerType,
+        accessor,
+        buildsValue
+      );
       break;
     case "pipe":
       typeAccessor = generatePipeCheck(doc, ctx, schema, accessor);
@@ -1516,11 +1529,6 @@ function generateNumberCheck(doc: Doc, ctx: CompileContext, schema: SomeType, ac
   return accessor;
 }
 
-function generateBooleanCheck(doc: Doc, ctx: CompileContext, accessor: string): string {
-  doc.write(`if (typeof ${accessor} !== "boolean") ${ctx.fail}`);
-  return accessor;
-}
-
 function generateBigIntCheck(doc: Doc, ctx: CompileContext, schema: SomeType, accessor: string): string {
   doc.write(`if (typeof ${accessor} !== "bigint") ${ctx.fail}`);
 
@@ -1536,36 +1544,6 @@ function generateBigIntCheck(doc: Doc, ctx: CompileContext, schema: SomeType, ac
         break;
     }
   }
-  return accessor;
-}
-
-function generateSymbolCheck(doc: Doc, ctx: CompileContext, accessor: string): string {
-  doc.write(`if (typeof ${accessor} !== "symbol") ${ctx.fail}`);
-  return accessor;
-}
-
-function generateUndefinedCheck(doc: Doc, ctx: CompileContext, accessor: string): string {
-  doc.write(`if (${accessor} !== undefined) ${ctx.fail}`);
-  return accessor;
-}
-
-function generateNullCheck(doc: Doc, ctx: CompileContext, accessor: string): string {
-  doc.write(`if (${accessor} !== null) ${ctx.fail}`);
-  return accessor;
-}
-
-function generateVoidCheck(doc: Doc, ctx: CompileContext, accessor: string): string {
-  doc.write(`if (${accessor} !== undefined) ${ctx.fail}`);
-  return accessor;
-}
-
-function generateNaNCheck(doc: Doc, ctx: CompileContext, accessor: string): string {
-  doc.write(`if (typeof ${accessor} !== "number" || !Number.isNaN(${accessor})) ${ctx.fail}`);
-  return accessor;
-}
-
-function generateDateCheck(doc: Doc, ctx: CompileContext, accessor: string): string {
-  doc.write(`if (!(${accessor} instanceof Date) || Number.isNaN(${accessor}.getTime())) ${ctx.fail}`);
   return accessor;
 }
 
@@ -2046,17 +2024,6 @@ function mayOutputUndefined(schema: SomeType): boolean {
   }
 }
 
-function generateNullableCheck(
-  doc: Doc,
-  ctx: CompileContext,
-  schema: SomeType,
-  accessor: string,
-  buildsValue = true
-): string | null {
-  const def = schema._zod.def as unknown as { innerType: SomeType };
-  return emitGuardedInner(doc, ctx, def.innerType, accessor, "null", buildsValue);
-}
-
 function generateSizeGate(
   doc: Doc,
   ctx: CompileContext,
@@ -2155,17 +2122,6 @@ function generateEnumCheck(doc: Doc, ctx: CompileContext, schema: SomeType, acce
   }
   emitValueSetCheck(doc, ctx, values, accessor, values);
   return accessor;
-}
-
-function generateWrapperCheck(
-  doc: Doc,
-  ctx: CompileContext,
-  schema: SomeType,
-  accessor: string,
-  buildsValue = true
-): string | null {
-  const def = schema._zod.def as unknown as { innerType: SomeType };
-  return generateCheck(doc, ctx, def.innerType, accessor, buildsValue);
 }
 
 function primitiveExpr(val: unknown): string | null {
@@ -2981,12 +2937,6 @@ function generateSetCheck(
   return outputVar;
 }
 
-function generateFileCheck(doc: Doc, ctx: CompileContext, accessor: string): string {
-  // match runtime $ZodFile without duck-typing or throwing ReferenceError when global File is absent
-  doc.write(`if (typeof File === "undefined" || !(${accessor} instanceof File)) ${ctx.fail}`);
-  return accessor;
-}
-
 function generateTemplateLiteralCheck(doc: Doc, ctx: CompileContext, schema: SomeType, accessor: string): string {
   doc.write(`if (typeof ${accessor} !== "string") ${ctx.fail}`);
 
@@ -2996,18 +2946,6 @@ function generateTemplateLiteralCheck(doc: Doc, ctx: CompileContext, schema: Som
     doc.write(`if (!${matcherConst}.test(${accessor})) ${ctx.fail}`);
   }
   return accessor;
-}
-
-function generateLazyCheck(
-  doc: Doc,
-  ctx: CompileContext,
-  schema: SomeType,
-  accessor: string,
-  buildsValue = true
-): string | null {
-  // lazy runs a user getter (non-definite); reuse cached _zod.innerType so getter runs once and inner refusals propagate
-  ctx.definite = false;
-  return compileChild(doc, ctx, (schema._zod as unknown as { innerType: SomeType }).innerType, accessor, buildsValue);
 }
 
 function generatePipeCheck(doc: Doc, ctx: CompileContext, schema: SomeType, accessor: string): string {
@@ -3076,15 +3014,8 @@ function generateCustomCheck(doc: Doc, ctx: CompileContext, schema: SomeType, ac
 
 // runtime helper for compiled catch, throwing $ZodAsyncError on sync async results
 function runtimeCatch(innerSchema: SomeType, catchValue: () => unknown, value: unknown): unknown {
-  const result = (innerSchema._zod.run as (p: ParsePayload, c: ParseContextInternal) => any)({ value, issues: [] }, {
-    async: false,
-    [FALLBACK_FLAG]: true,
-  } as ParseContextInternal);
-  if (result instanceof Promise) core.throwAsync(result);
-  const r = result as { value: unknown; issues: any[] };
-  if (r.issues.length === 0) return r.value;
-  // Only reached for a catch value that ignores the parse context — codegen refuses the rest — so there are no issues to finalize and nothing here needs the caller's error map.
-  return catchValue();
+  const r = runtimeRun(innerSchema, value);
+  return r === INVALID ? catchValue() : r;
 }
 
 function generateCatchCheck(doc: Doc, ctx: CompileContext, schema: SomeType, accessor: string): string {

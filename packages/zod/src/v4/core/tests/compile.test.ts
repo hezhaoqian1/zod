@@ -3541,4 +3541,56 @@ test("compiled Date comparisons, array/tuple length checks, and non-global regex
   expect(() => cAsyncFmt.parse("bad")).toThrow(z.core.$ZodAsyncError);
   expect(compileFn(z.hostname(), { debug: true }).code!).not.toContain("lastIndex");
   expect(compileFn(z.stringFormat("plain_g", /^a$/g), { debug: true }).code!).toContain("lastIndex = 0");
+
+  // own exec override and Object.create(RegExp.prototype) must bypass plain-RegExp fast path
+  const execRe = /^[a-z]+$/;
+  execRe.exec = function (s: string) {
+    return this.lastIndex === 0 ? RegExp.prototype.exec.call(this, s) : null;
+  };
+  const execFmt = z.stringFormat("custom_exec", execRe);
+  const cExecFmt = compile(execFmt, { strict: true });
+  execRe.lastIndex = 5;
+  expect(z.validate(execFmt, "abc")).toBe(true);
+  execRe.lastIndex = 5;
+  expect(z.validate(cExecFmt, "abc")).toBe(true);
+  const execUnion = z.union([execFmt.transform(() => 1), z.string().transform(() => 2)]);
+  const cExecUnion = compile(execUnion, { strict: true });
+  execRe.lastIndex = 5;
+  expect(execUnion.parse("abc")).toBe(1);
+  execRe.lastIndex = 5;
+  expect(cExecUnion.parse("abc")).toBe(1);
+  const fakeRe = Object.create(RegExp.prototype);
+  fakeRe.test = () => true;
+  expect(() => compile(z.string().regex(fakeRe), { strict: true })).not.toThrow();
+
+  // Proxy-wrapped RegExp must not bypass live global/sticky guard
+  let proxyGlobal = false;
+  const proxyRe = new Proxy(/^[a-z]+$/, {
+    get(t, k) {
+      if (k === "global") return proxyGlobal;
+      if (k === "test") return (s: string) => t.lastIndex === 0 && t.test(s);
+      return Reflect.get(t, k, t);
+    },
+  });
+  const cProxy = compile(z.string().regex(proxyRe), { strict: true });
+  proxyRe.lastIndex = 5;
+  expect(z.validate(cProxy, "abc")).toBe(false);
+  proxyGlobal = true;
+  proxyRe.lastIndex = 5;
+  expect(z.validate(cProxy, "abc")).toBe(true);
+
+  // compiled URL catches throwing hostname/protocol RegExp and reads live def options
+  class ThrowingRe extends RegExp {
+    override test(): boolean {
+      throw new Error("boom");
+    }
+  }
+  const badUrl = z.url({ hostname: new ThrowingRe("example\\.com") });
+  const cBadUrl = compile(badUrl, { strict: true });
+  expect(badUrl.safeParse("https://example.com").success).toBe(false);
+  expect(cBadUrl.safeParse("https://example.com").success).toBe(false);
+  const liveUrl = z.url({ hostname: /example\.com/ });
+  const cLiveUrl = compile(liveUrl, { strict: true });
+  liveUrl._zod.def.hostname = undefined;
+  expect(cLiveUrl.safeParse("https://other.com")).toEqual({ success: true, data: "https://other.com" });
 });
