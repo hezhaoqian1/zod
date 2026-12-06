@@ -1738,4 +1738,33 @@ test("needsLinearMatcher routes multi-branch enums, large fixed repeats, and loo
   const tClassSep = performance.now();
   expect(classSepBr.safeParse(`a${"b".repeat(30)}dc`).success).toBe(false);
   expect(performance.now() - tClassSep).toBeLessThan(100);
+
+  // 100k literal repeats stay strictly O(n) across overlapping groupRepeat queues, nested evalAstVec prefix-sum DP, unbounded lowers, and reverse lookaheads
+  const cd100k = "cd".repeat(100_000);
+  const overlap100k = z.templateLiteral([z.string().regex(/(?:cd)*(?:cd){100,100000}f/)]);
+  expect(overlap100k.safeParse(`${"cd".repeat(99)}f`).success).toBe(false);
+  expect(overlap100k.safeParse(`${"cd".repeat(100)}f`).success).toBe(true);
+  const tOverlap100k = performance.now();
+  expect(overlap100k.safeParse(`${cd100k}x`).success).toBe(false);
+  expect(overlap100k.safeParse(`${cd100k}f`).success).toBe(true);
+  expect(performance.now() - tOverlap100k).toBeLessThan(500);
+
+  const unbounded100k = z.templateLiteral([z.string().regex(/(?:cd){100000,}f/)]);
+  expect(unbounded100k.safeParse(`${"cd".repeat(99_999)}f`).success).toBe(false);
+  expect(unbounded100k.safeParse(`${cd100k}f`).success).toBe(true);
+  expect(unbounded100k.safeParse(`${cd100k}${"cd".repeat(5)}f`).success).toBe(true);
+
+  const nested100k = z.templateLiteral([
+    z.string().regex(/(a+)+b/),
+    z.string().regex(/(?:(?:cd){0,100000}e){1,100000}/),
+  ]);
+  const tNested100k = performance.now();
+  expect(nested100k.safeParse(`${"a".repeat(27)}b${cd100k}e`).success).toBe(true);
+  expect(nested100k.safeParse(`${"a".repeat(27)}b${cd100k}cde`).success).toBe(false);
+  expect(performance.now() - tNested100k).toBeLessThan(500);
+
+  const la100k = z.templateLiteral([z.string().regex(/(?=(?:cd){100,100000}f)/), z.string()]);
+  expect(la100k.safeParse(`${"cd".repeat(99)}f`).success).toBe(false);
+  expect(la100k.safeParse(`${cd100k}f`).success).toBe(true);
+  expect(la100k.safeParse(`${cd100k}x`).success).toBe(false);
 });

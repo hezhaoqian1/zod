@@ -44,6 +44,7 @@ interface NfaGroupRepeat {
   lo: number;
   hi: number;
   minLen: number;
+  lit?: Uint16Array | undefined;
 }
 
 interface NfaLookahead {
@@ -113,6 +114,12 @@ interface GrpState {
   unbounded: boolean;
   dead: boolean;
   words: number;
+  lit: Uint16Array | undefined;
+  litHeads: Int32Array | undefined;
+  litTails: Int32Array | undefined;
+  litBufs: (Int32Array | undefined)[] | undefined;
+  litQueued: number;
+  litEnterStep: number;
   currBits: (Uint32Array | undefined)[] | undefined;
   nextBits: (Uint32Array | undefined)[] | undefined;
   currActive: Int32Array | undefined;
@@ -132,6 +139,12 @@ interface GrpState {
   tmpBits: Uint32Array | undefined;
   matchBits: Uint32Array | undefined;
   pushedGen: number;
+}
+
+interface GrpBag {
+  list: GrpState[];
+  dirtyLit: GrpState[];
+  bitGrps: GrpState[];
 }
 
 interface LaState {
@@ -751,6 +764,22 @@ function reverseNfaNode(node: NfaNode, depth = 0): NfaNode | null {
   return node;
 }
 
+// returns the fixed forward-order UTF-16 code units of a char or pure char-seq AST node, or null
+function extractNodeLiteral(node: NfaNode, forward = true): Uint16Array | null {
+  if (node.k === 0) return new Uint16Array([node.c]);
+  if (node.k !== 4) return null;
+  const a = node.a;
+  const alen = a.length;
+  if (alen === 0 || alen > 256) return null;
+  const codes = new Uint16Array(alen);
+  for (let k = 0; k < alen; k++) {
+    const e = a[forward ? k : alen - 1 - k]!;
+    if (e.k !== 0) return null;
+    codes[k] = e.c;
+  }
+  return codes;
+}
+
 function minNodeLen(node: NfaNode, depth = 0): number {
   if (depth > NFA_MAX_DEPTH) return 0;
   if (node.k === 0 || node.k === 1) return 1;
@@ -1044,7 +1073,10 @@ function compileNfaNode(
       if (sub && sub.count <= 256) {
         budget.used = subBudget.used;
         const gIdx = groupRepeats.length;
-        groupRepeats.push({ sub, lo, hi, minLen: minNodeLen(x) });
+        const lit = extractNodeLiteral(x, forward);
+        groupRepeats.push(
+          lit !== null ? { sub, lo, hi, minLen: lit.length, lit } : { sub, lo, hi, minLen: minNodeLen(x) }
+        );
         const s = add(NFA_REPEAT_GROUP, gIdx);
         return s < 0 ? null : { s, o: [s << 1] };
       }
@@ -1614,8 +1646,8 @@ function evalAssert(
   return evalLookahead(a, pos, len, input, lookaheads, laCtx!, depth) === (o === NFA_LOOKAHEAD || o === NFA_LOOKBEHIND);
 }
 
-function initGrpStates(specs: NfaGroupRepeat[], len: number): GrpState[] {
-  const out: GrpState[] = new Array(specs.length);
+function initGrpStates(specs: NfaGroupRepeat[], len: number): GrpBag {
+  const list: GrpState[] = new Array(specs.length);
   for (let i = 0; i < specs.length; i++) {
     const spec = specs[i]!;
     const unbounded = spec.hi === -1;
@@ -1636,13 +1668,19 @@ function initGrpStates(specs: NfaGroupRepeat[], len: number): GrpState[] {
       effLo = Math.min(spec.lo, cap);
       effHi = unbounded ? effLo : Math.min(spec.hi, cap);
     }
-    out[i] = {
+    list[i] = {
       sub: spec.sub,
       effLo,
       effHi,
       unbounded,
       dead,
-      words: dead ? 0 : (effHi >>> 5) + 1,
+      words: dead || spec.lit !== undefined ? 0 : (effHi >>> 5) + 1,
+      lit: spec.lit,
+      litHeads: undefined,
+      litTails: undefined,
+      litBufs: undefined,
+      litQueued: 0,
+      litEnterStep: -1,
       currBits: undefined,
       nextBits: undefined,
       currActive: undefined,
@@ -1664,7 +1702,7 @@ function initGrpStates(specs: NfaGroupRepeat[], len: number): GrpState[] {
       pushedGen: 0,
     };
   }
-  return out;
+  return { list, dirtyLit: [], bitGrps: [] };
 }
 
 function ensureGrpBuffers(gs: GrpState): void {
@@ -1844,6 +1882,57 @@ function injectGroupBits(
   return canExit;
 }
 
+function stepLitGroupRepeat(
+  gs: GrpState,
+  nextStep: number,
+  nextPos: number,
+  len: number,
+  input: string,
+  forward: boolean
+): boolean {
+  if (gs.litQueued === 0) return false;
+  const lit = gs.lit!;
+  const m = lit.length;
+  const r = nextStep % m;
+  const heads = gs.litHeads!;
+  const tails = gs.litTails!;
+  let head = heads[r]!;
+  let tail = tails[r]!;
+  if (head >= tail) return false;
+  const matchPos = forward ? nextPos - m : nextPos;
+  if (matchPos < 0 || matchPos + m > len) {
+    gs.litQueued -= tail - head;
+    heads[r] = 0;
+    tails[r] = 0;
+    return false;
+  }
+  for (let k = 0; k < m; k++) {
+    if (input.charCodeAt(matchPos + k) !== lit[k]) {
+      gs.litQueued -= tail - head;
+      heads[r] = 0;
+      tails[r] = 0;
+      return false;
+    }
+  }
+  const t = (nextStep - r) / m;
+  const buf = gs.litBufs![r]!;
+  const mask = buf.length - 1;
+  const canExit = t - buf[head & mask]! >= gs.effLo;
+  if (!gs.unbounded) {
+    while (head < tail && t - buf[head & mask]! >= gs.effHi) {
+      head++;
+      gs.litQueued--;
+    }
+    if (head === tail) {
+      head = 0;
+      tail = 0;
+    }
+    heads[r] = head;
+    tails[r] = tail;
+  }
+  return canExit;
+}
+
 function stepGroupRepeat(
   gs: GrpState,
   c: number,
@@ -1926,10 +2015,45 @@ function stepGroupRepeat(
   return injectGroupBits(gs, matchBits, matchMinW, matchMaxW, nextPos, len, input, lookaheads, laCtx, depth);
 }
 
-function swapGrpStates(grpStates: GrpState[]): void {
-  for (let i = 0; i < grpStates.length; i++) {
-    const gs = grpStates[i]!;
-    if (!gs.currBits) continue;
+function swapGrpStates(grpStates: GrpBag): void {
+  const dirtyLit = grpStates.dirtyLit;
+  for (let i = 0; i < dirtyLit.length; i++) {
+    const gs = dirtyLit[i]!;
+    const ent = gs.litEnterStep;
+    gs.litEnterStep = -1;
+    const m = gs.lit!.length;
+    const r = ent % m;
+    const q = (ent - r) / m;
+    if (!gs.litHeads) {
+      gs.litHeads = new Int32Array(m);
+      gs.litTails = new Int32Array(m);
+      gs.litBufs = new Array(m);
+    }
+    let head = gs.litHeads[r]!;
+    let tail = gs.litTails![r]!;
+    let buf = gs.litBufs![r];
+    if (!buf) buf = gs.litBufs![r] = new Int32Array(8);
+    if ((!gs.unbounded || head === tail) && (tail === head || buf[(tail - 1) & (buf.length - 1)] !== q)) {
+      if (tail - head === buf.length) {
+        const cap = buf.length;
+        const mask = cap - 1;
+        const grown = new Int32Array(cap * 2);
+        for (let k = 0; k < cap; k++) grown[k] = buf[(head + k) & mask]!;
+        buf = grown;
+        gs.litBufs![r] = grown;
+        head = 0;
+        tail = cap;
+        gs.litHeads[r] = 0;
+      }
+      buf[tail & (buf.length - 1)] = q;
+      gs.litTails![r] = tail + 1;
+      gs.litQueued++;
+    }
+  }
+  dirtyLit.length = 0;
+  const bitGrps = grpStates.bitGrps;
+  for (let i = 0; i < bitGrps.length; i++) {
+    const gs = bitGrps[i]!;
     const tmpBits = gs.currBits;
     gs.currBits = gs.nextBits;
     gs.nextBits = tmpBits;
@@ -2034,7 +2158,7 @@ function addNfaState(
   forward: boolean,
   depth: number,
   laCtx: (LaState | undefined)[] | null,
-  grpStates: GrpState[] | null
+  grpStates: GrpBag | null
 ): number {
   const vis = frame.vis;
   if (initial < 0 || vis[initial] === gen) return dstLen;
@@ -2076,12 +2200,27 @@ function addNfaState(
         }
       }
     } else if (o === NFA_REPEAT_GROUP) {
-      const gs = grpStates![arg[s]!]!;
+      const gs = grpStates!.list[arg[s]!]!;
       if (!gs.dead) {
-        if (!gs.currBits) ensureGrpBuffers(gs);
-        gs.tmpBits![0] = 1;
-        const canExit = injectGroupBits(gs, gs.tmpBits!, 0, 0, pos, len, input, nfa.lookaheads, laCtx, depth);
-        if (gs.nextActiveLen > 0 && gs.pushedGen !== gen) {
+        let canExit: boolean;
+        let active: boolean;
+        if (gs.lit !== undefined) {
+          canExit = gs.effLo === 0;
+          active = gs.unbounded || gs.effHi > 0;
+          if (active) {
+            if (gs.litEnterStep < 0) grpStates!.dirtyLit.push(gs);
+            gs.litEnterStep = frame.curStep;
+          }
+        } else {
+          if (!gs.currBits) {
+            ensureGrpBuffers(gs);
+            grpStates!.bitGrps.push(gs);
+          }
+          gs.tmpBits![0] = 1;
+          canExit = injectGroupBits(gs, gs.tmpBits!, 0, 0, pos, len, input, nfa.lookaheads, laCtx, depth);
+          active = gs.nextActiveLen > 0;
+        }
+        if (active && gs.pushedGen !== gen) {
           gs.pushedGen = gen;
           dst[n++] = s;
         }
@@ -2130,7 +2269,7 @@ function drainStrRing(
   forward: boolean,
   depth: number,
   laCtx: (LaState | undefined)[] | null,
-  grpStates: GrpState[] | null
+  grpStates: GrpBag | null
 ): number {
   const bucket = frame.strRing![nextStep & 127]!;
   const bLen = bucket.length;
@@ -2178,7 +2317,7 @@ function stepNfa(
   forward: boolean,
   depth: number,
   laCtx: (LaState | undefined)[] | null,
-  grpStates: GrpState[] | null
+  grpStates: GrpBag | null
 ): number {
   const { op, arg, out1, classes, repeats } = nfa;
   const curr = frame.curr;
@@ -2255,30 +2394,42 @@ function stepNfa(
       continue;
     }
     if (o === NFA_REPEAT_GROUP) {
-      const gs = grpStates![arg[s]!]!;
-      const canExit = stepGroupRepeat(gs, c, nextPos, len, input, nfa.lookaheads, laCtx, depth);
-      if (gs.nextActiveLen > 0 && gs.pushedGen !== nextGen) {
+      const gs = grpStates!.list[arg[s]!]!;
+      const canExit =
+        gs.lit !== undefined
+          ? stepLitGroupRepeat(gs, step + 1, nextPos, len, input, forward)
+          : stepGroupRepeat(gs, c, nextPos, len, input, nfa.lookaheads, laCtx, depth);
+      if ((gs.lit !== undefined ? gs.litQueued > 0 : gs.nextActiveLen > 0) && gs.pushedGen !== nextGen) {
         gs.pushedGen = nextGen;
         next[nextLen++] = s;
       }
       if (canExit) {
-        nextLen = addNfaState(
-          next,
-          nextLen,
-          out1[s]!,
-          nextPos,
-          len,
-          input,
-          nfa,
-          frame,
-          nextGen,
-          stopOnMatch,
-          forward,
-          depth,
-          laCtx,
-          grpStates
-        );
-        if (nextLen < 0) return -1;
+        const a = out1[s]!;
+        const oa = a >= 0 ? op[a]! : -1;
+        if (oa >= NFA_CHAR && oa <= NFA_CLASS) {
+          if (frame.vis[a] !== nextGen) {
+            frame.vis[a] = nextGen;
+            next[nextLen++] = a;
+          }
+        } else {
+          nextLen = addNfaState(
+            next,
+            nextLen,
+            a,
+            nextPos,
+            len,
+            input,
+            nfa,
+            frame,
+            nextGen,
+            stopOnMatch,
+            forward,
+            depth,
+            laCtx,
+            grpStates
+          );
+          if (nextLen < 0) return -1;
+        }
       }
       continue;
     }
@@ -2305,7 +2456,7 @@ function stepNfa(
   return nextLen;
 }
 
-function swapNfaFrame(frame: NfaFrame, hasRepeats: boolean, grpStates: GrpState[] | null): void {
+function swapNfaFrame(frame: NfaFrame, hasRepeats: boolean, grpStates: GrpBag | null): void {
   const tmp = frame.curr;
   frame.curr = frame.next;
   frame.next = tmp;
@@ -3027,6 +3178,58 @@ function evalAstVec(
       }
     }
     if (first < 0) return empty;
+
+    // O(n) prefix-sum DP for fixed literal repeats independent of lo/hi, ahead of sub-NFA dispatch
+    if (node.k === 6) {
+      const lit = extractNodeLiteral(node.x, true);
+      if (lit !== null) {
+        if (node.lo > Number.MAX_SAFE_INTEGER || node.hi > Number.MAX_SAFE_INTEGER) return null;
+        if (node.lo === 0 && node.hi === 0) return inMask;
+        const m = lit.length;
+        const hiEff = node.hi === -1 ? n : Math.min(node.hi, n);
+        if (node.lo > hiEff) return empty;
+        const out = new Uint8Array(n);
+        const pref = new Int32Array(Math.floor(n / m) + 2);
+        let any = false;
+        for (let r = 0; r < m; r++) {
+          let t = 0;
+          let sum = 0;
+          let hasIn = false;
+          for (let p = r; p <= len; p += m) {
+            if (inMask[p] === 1) {
+              sum++;
+              hasIn = true;
+            }
+            if (!hasIn) continue;
+            pref[t] = sum;
+            if (t >= node.lo) {
+              const left = t - hiEff - 1;
+              if (pref[t - node.lo]! - (left >= 0 ? pref[left]! : 0) > 0) {
+                out[p] = 1;
+                any = true;
+              }
+            }
+            let litOk = p + m <= len;
+            if (litOk) {
+              for (let k = 0; k < m; k++) {
+                if (input.charCodeAt(p + k) !== lit[k]) {
+                  litOk = false;
+                  break;
+                }
+              }
+            }
+            if (litOk) {
+              t++;
+            } else {
+              t = 0;
+              sum = 0;
+              hasIn = false;
+            }
+          }
+        }
+        return any ? out : empty;
+      }
+    }
 
     if (node !== ast && node.k >= 4) {
       const sub = getSubNfa(node);
