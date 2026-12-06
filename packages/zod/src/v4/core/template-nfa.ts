@@ -431,6 +431,8 @@ function needsLinearMatcher(src: string): boolean {
   const len = src.length;
   const grpQuant: boolean[] = [];
   const grpAlt: boolean[] = [];
+  const grpLen: number[] = [0];
+  const grpMax: number[] = [0];
   let varQuants = 0;
   let altGroups = 0;
   let branches = 0;
@@ -440,12 +442,18 @@ function needsLinearMatcher(src: string): boolean {
   let lastWasGroup = false;
   let lastGrpQuant = false;
   let lastGrpAlt = false;
+  let lastAtomLen = 0;
   let i = 0;
 
   while (i < len) {
     const c = src.charCodeAt(i);
     if (c === 92) {
+      const n = i + 1 < len ? src.charCodeAt(i + 1) : 0;
+      if ((n >= 49 && n <= 57) || (n === 107 && i + 2 < len && src.charCodeAt(i + 2) === 60)) return true;
       i += 2;
+      const d = grpLen.length - 1;
+      if (++grpLen[d]! > 64) hasLargeFixed = true;
+      lastAtomLen = 1;
       lastWasGroup = false;
       continue;
     }
@@ -456,12 +464,17 @@ function needsLinearMatcher(src: string): boolean {
         else i++;
       }
       i++;
+      const d = grpLen.length - 1;
+      if (++grpLen[d]! > 64) hasLargeFixed = true;
+      lastAtomLen = 1;
       lastWasGroup = false;
       continue;
     }
     if (c === 40) {
       grpQuant.push(false);
       grpAlt.push(false);
+      grpLen.push(0);
+      grpMax.push(0);
       i++;
       if (i < len && src.charCodeAt(i) === 63) {
         i++;
@@ -479,6 +492,7 @@ function needsLinearMatcher(src: string): boolean {
           }
         }
       }
+      lastAtomLen = 0;
       lastWasGroup = false;
       continue;
     }
@@ -489,6 +503,10 @@ function needsLinearMatcher(src: string): boolean {
         grpAlt[grpAlt.length - 1] = true;
         if (++altGroups >= 2 || ++branches >= 8) return true;
       }
+      const d = grpLen.length - 1;
+      if (grpLen[d]! > grpMax[d]!) grpMax[d] = grpLen[d]!;
+      grpLen[d] = 0;
+      lastAtomLen = 0;
       i++;
       lastWasGroup = false;
       continue;
@@ -498,6 +516,13 @@ function needsLinearMatcher(src: string): boolean {
       lastGrpAlt = grpAlt.pop() ?? false;
       if (lastGrpQuant && grpQuant.length > 0) grpQuant[grpQuant.length - 1] = true;
       if (lastGrpAlt && grpAlt.length > 0) grpAlt[grpAlt.length - 1] = true;
+      const cur = grpLen.length > 1 ? grpLen.pop()! : 0;
+      const mx = grpMax.length > 1 ? grpMax.pop()! : 0;
+      const mLen = cur > mx ? cur : mx;
+      const d = grpLen.length - 1;
+      grpLen[d] = Math.min(65, grpLen[d]! + mLen);
+      if (grpLen[d]! > 64) hasLargeFixed = true;
+      lastAtomLen = mLen;
       lastWasGroup = true;
       i++;
       continue;
@@ -539,9 +564,24 @@ function needsLinearMatcher(src: string): boolean {
         }
       } else if (lo > 16) {
         hasLargeFixed = true;
+      } else if (lastAtomLen > 0) {
+        const d = grpLen.length - 1;
+        if (lo === 0) grpLen[d] = Math.max(0, grpLen[d]! - lastAtomLen);
+        else if (lo > 1) {
+          grpLen[d] = Math.min(65, grpLen[d]! + lastAtomLen * (lo - 1));
+          if (grpLen[d]! > 64) hasLargeFixed = true;
+        }
       }
+      lastAtomLen = 0;
       lastWasGroup = false;
       continue;
+    }
+    if (c !== 94 && c !== 36) {
+      const d = grpLen.length - 1;
+      if (++grpLen[d]! > 64) hasLargeFixed = true;
+      lastAtomLen = 1;
+    } else {
+      lastAtomLen = 0;
     }
     i++;
     lastWasGroup = false;
@@ -1272,13 +1312,43 @@ function parseTemplateNFA(src: string, relaxBackrefs = false, meta?: { rewritten
     return q === 42 || q === 43 || q === 63 || (q === 123 && tryParseBraceQuant(src, pos) !== null);
   }
 
+  function sameSingleAtom(a: NfaNode, b: NfaNode): boolean {
+    if (a.k !== b.k) return false;
+    if (a.k === 0) return a.c === (b as { k: 0; c: number }).c;
+    if (a.k === 1) return true;
+    if (a.k === 2) {
+      const ar = a.r;
+      const br = (b as { k: 2; r: Uint16Array }).r;
+      if (ar.length !== br.length) return false;
+      for (let j = 0; j < ar.length; j++) if (ar[j] !== br[j]) return false;
+      return true;
+    }
+    return false;
+  }
+
   function popSeq(items: NfaNode[], start: number): NfaNode {
     const count = items.length - start;
     if (count === 0) return { k: 4, a: [] };
     if (count === 1) return items.pop()!;
-    const out = items.slice(start);
+    const out: NfaNode[] = [];
+    for (let j = start; j < items.length; j++) {
+      const node = items[j]!;
+      if (node.k === 6 && out.length > 0) {
+        const prev = out[out.length - 1]!;
+        if (prev.k === 6 && sameSingleAtom(prev.x, node.x)) {
+          const newLo = prev.lo + node.lo;
+          const newHi = prev.hi === -1 || node.hi === -1 ? -1 : prev.hi + node.hi;
+          if (newLo <= Number.MAX_SAFE_INTEGER && newHi <= Number.MAX_SAFE_INTEGER) {
+            if (meta) meta.rewritten = true;
+            out[out.length - 1] = { k: 6, x: prev.x, lo: newLo, hi: newHi };
+            continue;
+          }
+        }
+      }
+      out.push(node);
+    }
     items.length = start;
-    return { k: 4, a: out };
+    return out.length === 1 ? out[0]! : { k: 4, a: out };
   }
 
   // single flat items array + itemStart avoids O(D^2) copying on deeply nested unquantified groups

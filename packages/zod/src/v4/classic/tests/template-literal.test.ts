@@ -1526,6 +1526,47 @@ test("needsLinearMatcher routes multi-branch enums, large fixed repeats, and loo
   expect(repeatedLa.safeParse("a".repeat(2_000)).success).toBe(false);
   expect(performance.now() - t2).toBeLessThan(100);
 
+  // nested/concatenated small fixed repeats and long literals after a variable quantifier route to NFA
+  const nestedFixed = z.templateLiteral([z.string().regex(/^a*(?:(?:(?:a{16}){16}){16})b$/)]);
+  expect(nestedFixed._zod.matcher).not.toBe(nestedFixed._zod.pattern);
+  expect(nestedFixed.safeParse(`${"a".repeat(4096)}b`).success).toBe(true);
+  const tNested = performance.now();
+  expect(nestedFixed.safeParse(`${"a".repeat(30_000)}!`).success).toBe(false);
+  expect(performance.now() - tNested).toBeLessThan(100);
+
+  const concatFixed = z.templateLiteral([z.string(), ...Array(500).fill(z.string().length(16)), "!"]);
+  expect(concatFixed._zod.matcher).not.toBe(concatFixed._zod.pattern);
+  expect(concatFixed.safeParse(`${"a".repeat(8_000)}!`).success).toBe(true);
+  const tConcat = performance.now();
+  expect(concatFixed.safeParse(`${"a".repeat(20_000)}?`).success).toBe(false);
+  expect(performance.now() - tConcat).toBeLessThan(200);
+
+  const longLit = z.templateLiteral([z.string(), "a".repeat(10_000), "!"]);
+  expect(longLit._zod.matcher).not.toBe(longLit._zod.pattern);
+  expect(longLit.safeParse(`${"a".repeat(10_000)}!`).success).toBe(true);
+
+  // {0} cannot wipe an already-exceeded fixed span, and numeric/named backrefs route to NFA/backref splitter
+  const zeroWipe = z.templateLiteral([z.string().regex(/^a*(?:(?:(?:a{16}){16}){16})(?:b{16}b{16}b{16}b{16}b){0}x$/)]);
+  expect(zeroWipe._zod.matcher).not.toBe(zeroWipe._zod.pattern);
+  expect(zeroWipe.safeParse(`${"a".repeat(4096)}x`).success).toBe(true);
+  const tZero = performance.now();
+  expect(zeroWipe.safeParse(`${"a".repeat(30_000)}!`).success).toBe(false);
+  expect(performance.now() - tZero).toBeLessThan(100);
+
+  const numBackref = z.templateLiteral([z.string().regex(/(\w+)\1x/)]);
+  expect(numBackref._zod.matcher).not.toBe(numBackref._zod.pattern);
+  expect(numBackref.safeParse("ababx").success).toBe(true);
+  const tBr1 = performance.now();
+  expect(numBackref.safeParse("a".repeat(100_000)).success).toBe(false);
+  expect(performance.now() - tBr1).toBeLessThan(100);
+
+  const namedBackref = z.templateLiteral([z.string().regex(/(?<g>\w+)\k<g>x/)]);
+  expect(namedBackref._zod.matcher).not.toBe(namedBackref._zod.pattern);
+  expect(namedBackref.safeParse("ababx").success).toBe(true);
+  const tBr2 = performance.now();
+  expect(namedBackref.safeParse("a".repeat(100_000)).success).toBe(false);
+  expect(performance.now() - tBr2).toBeLessThan(100);
+
   // small fixed repeats without lookarounds stay on native RegExp
   const smallFixed = z.templateLiteral([z.string(), "-", z.string().regex(/^[0-9]{4}$/)]);
   expect(smallFixed._zod.matcher).toBe(smallFixed._zod.pattern);
