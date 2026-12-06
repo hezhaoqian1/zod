@@ -2,19 +2,15 @@ import type { $ZodStringFormats } from "../core/checks.js";
 import type * as errors from "../core/errors.js";
 import * as util from "../core/util.js";
 
-const error: () => errors.$ZodErrorMap = () => {
-  const Sizable: Record<string, { unit: string; verb: string }> = {
-    string: { unit: "characters", verb: "to have" },
-    file: { unit: "bytes", verb: "to have" },
-    array: { unit: "items", verb: "to have" },
-    set: { unit: "items", verb: "to have" },
-    map: { unit: "entries", verb: "to have" },
+const errorMap: errors.$ZodErrorMap = /*@__PURE__*/ (() => {
+  const Sizable: Record<string, string> = {
+    string: "characters",
+    file: "bytes",
+    array: "items",
+    set: "items",
+    map: "entries",
   };
-  const sizable: Record<string, { unit: string; verb: string }> = Object.assign(Object.create(null), Sizable);
-
-  function getSizing(origin: string): { unit: string; verb: string } | null {
-    return sizable[origin] ?? null;
-  }
+  const sizable: Record<string, string | undefined> = Object.assign(Object.create(null), Sizable);
 
   const FormatDictionary: {
     [k in $ZodStringFormats | (string & {})]?: string;
@@ -58,9 +54,8 @@ const error: () => errors.$ZodErrorMap = () => {
     switch (issue.code) {
       case "invalid_type": {
         const expected = issue.expected === "nan" ? "NaN" : issue.expected;
-        const receivedType = util.parsedTypeForMessage(issue.input);
-        const received = receivedType === "nan" ? "NaN" : receivedType;
-        return `Invalid input: expected ${expected}, received ${received}`;
+        const received = util.parsedTypeForMessage(issue.input);
+        return `Invalid input: expected ${expected}, received ${received === "nan" ? "NaN" : received}`;
       }
 
       case "invalid_value":
@@ -68,25 +63,19 @@ const error: () => errors.$ZodErrorMap = () => {
         return `Invalid option: expected one of ${util.joinValues(issue.values, "|")}`;
       case "too_big": {
         const adj = issue.exact ? "exactly " : issue.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue.origin);
-        if (sizing)
-          return `Too big: expected ${issue.origin ?? "value"} to have ${adj}${issue.maximum.toString()} ${sizing.unit ?? "elements"}`;
-        return `Too big: expected ${issue.origin ?? "value"} to be ${adj}${issue.maximum.toString()}`;
+        const unit = sizable[issue.origin];
+        if (unit) return `Too big: expected ${issue.origin} to have ${adj}${issue.maximum} ${unit}`;
+        return `Too big: expected ${issue.origin ?? "value"} to be ${adj}${issue.maximum}`;
       }
       case "too_small": {
         const adj = issue.exact ? "exactly " : issue.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue.origin);
-        if (sizing) {
-          return `Too small: expected ${issue.origin} to have ${adj}${issue.minimum.toString()} ${sizing.unit}`;
-        }
-
-        return `Too small: expected ${issue.origin} to be ${adj}${issue.minimum.toString()}`;
+        const unit = sizable[issue.origin];
+        if (unit) return `Too small: expected ${issue.origin} to have ${adj}${issue.minimum} ${unit}`;
+        return `Too small: expected ${issue.origin} to be ${adj}${issue.minimum}`;
       }
       case "invalid_format": {
         const _issue = issue as errors.$ZodStringFormatIssues;
-        if (_issue.format === "starts_with") {
-          return `Invalid string: must start with "${_issue.prefix}"`;
-        }
+        if (_issue.format === "starts_with") return `Invalid string: must start with "${_issue.prefix}"`;
         if (_issue.format === "ends_with") return `Invalid string: must end with "${_issue.suffix}"`;
         if (_issue.format === "includes") return `Invalid string: must include "${_issue.includes}"`;
         if (_issue.format === "regex") return `Invalid string: must match pattern ${_issue.pattern}`;
@@ -99,9 +88,8 @@ const error: () => errors.$ZodErrorMap = () => {
       case "invalid_key":
         return `Invalid key in ${issue.origin}`;
       case "invalid_union":
-        if (issue.options && Array.isArray(issue.options) && issue.options.length > 0) {
-          const opts = issue.options.map((o) => `'${o}'`).join(" | ");
-          return `Invalid discriminator value. Expected ${opts}`;
+        if (Array.isArray(issue.options) && issue.options.length > 0) {
+          return `Invalid discriminator value. Expected ${issue.options.map((o) => `'${o}'`).join(" | ")}`;
         }
         if (issue.inclusive === false) {
           return "Invalid input: more than one option matched";
@@ -113,10 +101,10 @@ const error: () => errors.$ZodErrorMap = () => {
         return `Invalid input`;
     }
   };
-};
+})();
 
 export default function (): { localeError: errors.$ZodErrorMap } {
   return {
-    localeError: error(),
+    localeError: errorMap,
   };
 }

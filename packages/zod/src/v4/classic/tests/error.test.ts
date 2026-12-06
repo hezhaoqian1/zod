@@ -1124,6 +1124,21 @@ test("en locale ignores prototype keys and parsedType guards non-string construc
   expect(map({ code: "invalid_type", expected: "string", input: Number.NaN } as any)).toBe(
     "Invalid input: expected string, received NaN"
   );
+  // en() returns fresh config objects sharing the stateless errorMap
+  const cfg1 = z.locales.en();
+  const cfg2 = z.locales.en();
+  expect(cfg1).not.toBe(cfg2);
+  expect(cfg1.localeError).toBe(cfg2.localeError);
+  expect(map({ code: "too_big", origin: undefined, maximum: 5, inclusive: false, input: 9 } as any)).toBe(
+    "Too big: expected value to be <5"
+  );
+  expect(map({ code: "too_big", origin: "map", maximum: 2n, exact: true, input: new Map() } as any)).toBe(
+    "Too big: expected map to have exactly 2 entries"
+  );
+  expect(map({ code: "too_small", origin: "file", minimum: 4, inclusive: false, input: "x" } as any)).toBe(
+    "Too small: expected file to have >4 bytes"
+  );
+  expect(map({ code: "invalid_union", options: "not-an-array", input: "x" } as any)).toBe("Invalid input");
 
   const symCtor = Object.assign(Object.create(null), { constructor: { name: Symbol("x") } });
   expect(z.core.util.parsedType(symCtor)).toBe("object");
