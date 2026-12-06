@@ -3528,4 +3528,17 @@ test("compiled Date comparisons, array/tuple length checks, and non-global regex
   expect(z.validate(flipRegex, "abc")).toBe(true);
   flipRe.lastIndex = 5;
   expect(z.validate(cFlipRegex, "abc")).toBe(true);
+
+  // stringFormat with async RegExp subclass must throw $ZodAsyncError on sync parse, and plain non-g/y stringFormat omits lastIndex = 0
+  class AsyncRe extends RegExp {
+    override test(): any {
+      return Promise.resolve(false);
+    }
+  }
+  const asyncFmt = z.stringFormat("async_re", new AsyncRe("^a$"));
+  const cAsyncFmt = compile(asyncFmt, { strict: true });
+  expect(() => asyncFmt.parse("bad")).toThrow(z.core.$ZodAsyncError);
+  expect(() => cAsyncFmt.parse("bad")).toThrow(z.core.$ZodAsyncError);
+  expect(compileFn(z.hostname(), { debug: true }).code!).not.toContain("lastIndex");
+  expect(compileFn(z.stringFormat("plain_g", /^a$/g), { debug: true }).code!).toContain("lastIndex = 0");
 });

@@ -49,3 +49,21 @@ test("a minimal classic schema drops the registry symbols", async () => {
   expect(out, "registries.ts `$output` lost its @__PURE__ annotation").not.toContain("ZodOutput");
   expect(out, "registries.ts `$input` lost its @__PURE__ annotation").not.toContain("ZodInput");
 }, 30000);
+
+test("pure module objects in json-schema-processors and compile drop when unused", async () => {
+  const procOut = await bundle(
+    path.resolve(here, "../json-schema-processors.ts"),
+    `import { booleanProcessor } from "%ENTRY%";\nconsole.log(booleanProcessor);`
+  );
+  expect(procOut).toContain("boolean");
+  expect(procOut, "json-schema-processors `pendingRecords` lost @__PURE__").not.toContain("WeakMap");
+  expect(procOut.match(/Symbol\(\)/g)?.length ?? 0).toBe(1);
+
+  const compOut = await bundle(
+    path.resolve(here, "../compile.ts"),
+    `import { INVALID } from "%ENTRY%";\nconsole.log(INVALID);`
+  );
+  expect(compOut).toContain("zod.compile.invalid");
+  expect(compOut, "compile.ts `FALLBACK_FLAG` lost @__PURE__").not.toContain("zod.compile.fallback");
+  expect(compOut, "compile.ts `PATTERN_IS_COMPLETE` lost @__PURE__").not.toContain("cidrv4");
+}, 30000);

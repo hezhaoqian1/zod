@@ -23,12 +23,12 @@ import type { ParseContextInternal, ParsePayload, SomeType } from "./schemas.js"
 import * as util from "./util.js";
 
 /** @internal Sentinel the compiled fast path returns when validation fails. */
-export const INVALID: unique symbol = Symbol.for("zod.compile.invalid");
+export const INVALID: unique symbol = /*@__PURE__*/ Symbol.for("zod.compile.invalid");
 /** @internal */
 export type INVALID = typeof INVALID;
 
 // Set on the parse ctx when a compiled wrapper falls back to the runtime, so nested compiled wrappers skip their fast paths for the rest of that parse.
-const FALLBACK_FLAG: unique symbol = Symbol.for("zod.compile.fallback");
+const FALLBACK_FLAG: unique symbol = /*@__PURE__*/ Symbol.for("zod.compile.fallback");
 const hasOwn = Object.prototype.hasOwnProperty;
 
 interface CompileFnOptions {
@@ -1009,10 +1009,9 @@ function generateCustomRefineCheck(doc: Doc, ctx: CompileContext, check: CustomC
     const throwAsyncConst = addConstant(ctx, core.throwAsync);
     const resVar = newVar(ctx);
     doc.write(`const ${resVar} = ${fnConst}(${accessor});`);
-    // A thenable is truthy, so it would otherwise read as a pass. It is not a rejection either: the interpreter throws, and INVALID inside a union would just hand the parse to the next branch.
+    // a thenable is truthy so it would otherwise read as a pass; throw rather than INVALID so unions don't swallow async rejections
     doc.write(`if (${resVar} instanceof Promise) ${throwAsyncConst}(${resVar});`);
     doc.write(`if (!${resVar}) ${ctx.fail}`);
-    // A `.refine()` predicate only answers yes or no; it cannot rewrite the value.
     return accessor;
   }
   if (check._zod.check) {
@@ -1060,7 +1059,7 @@ type SupportedStringFormat = "regex" | "lowercase" | "uppercase" | "includes" | 
  * validation over a shape-only pattern (`credit_card`, `base64`, `ipv6`, …) are
  * handled above by hoisting the runtime validator itself.
  */
-const PATTERN_IS_COMPLETE: Set<string> = new Set([
+const PATTERN_IS_COMPLETE: Set<string> = /*@__PURE__*/ new Set([
   "cidrv4",
   "cuid",
   "cuid2",
@@ -1130,19 +1129,26 @@ function generateStringFormatCheck(
   knownString = false
 ): string | null {
   const fmt = def.format;
+  const emitRe = (pat: RegExp): string => {
+    const patternConst = addConstant(ctx, pat);
+    if (!isPlainRegExp(pat)) {
+      doc.write(`if (${patternConst}.global || ${patternConst}.sticky) ${patternConst}.lastIndex = 0;`);
+    } else if (pat.global || pat.sticky) {
+      doc.write(`${patternConst}.lastIndex = 0;`);
+    }
+    doc.write(`if (!${patternConst}.test(${accessor})) ${ctx.fail}`);
+    return accessor;
+  };
   // custom formats run their own predicate ahead of built-in format names
   const customFn = (def as unknown as { fn?: unknown }).fn;
   if (typeof customFn === "function") {
     const pat = def.pattern;
     if (
-      pat instanceof RegExp &&
+      isPlainRegExp(pat) &&
       hasOwn.call(customFn, util.REGEX_FORMAT) &&
       (customFn as { [util.REGEX_FORMAT]?: boolean })[util.REGEX_FORMAT]
     ) {
-      const patternConst = addConstant(ctx, pat);
-      doc.write(`${patternConst}.lastIndex = 0;`);
-      doc.write(`if (!${patternConst}.test(${accessor})) ${ctx.fail}`);
-      return accessor;
+      return emitRe(pat);
     }
     if (isAsyncFunction(customFn)) {
       throw new ZodCompileAsyncError(`z.compile: async string format "${fmt}" is not supported`);
@@ -1212,16 +1218,7 @@ function generateStringFormatCheck(
 
   // Formats whose `pattern` IS the whole check. An allowlist rather than `if (def.pattern)`, because credit_card, base64 and ipv6 carry a shape-only pattern and validate the rest separately.
   const pat = PATTERN_IS_COMPLETE.has(fmt) ? def.pattern : undefined;
-  if (pat) {
-    const patternConst = addConstant(ctx, pat);
-    if (!isPlainRegExp(pat)) {
-      doc.write(`if (${patternConst}.global || ${patternConst}.sticky) ${patternConst}.lastIndex = 0;`);
-    } else if (pat.global || pat.sticky) {
-      doc.write(`${patternConst}.lastIndex = 0;`);
-    }
-    doc.write(`if (!${patternConst}.test(${accessor})) ${ctx.fail}`);
-    return accessor;
-  }
+  if (pat) return emitRe(pat);
 
   const format = def.format as SupportedStringFormat;
   switch (format) {
