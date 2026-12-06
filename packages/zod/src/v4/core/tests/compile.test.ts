@@ -3614,11 +3614,66 @@ test("compiled Date comparisons, array/tuple length checks, and non-global regex
     [z.union([z.string().min(5).refine(boom), z.string()]), "hi"],
     [z.union([z.email().refine(boom), z.string()]), "bad"],
     [z.looseRecord(z.string().min(5).refine(boom), z.number()), { hi: "x" }],
+    // multi-step containers and combinators bail when a later/presence-gated child can throw
+    [z.object({ a: z.number(), b: z.string().refine(boom) }).catch({ a: 0, b: "" }), { a: "bad", b: "ok" }],
+    [z.object({ a: z.any().refine(boom) }).catch({ a: 1 }), {}],
+    [
+      z
+        .object({ a: z.number() })
+        .catchall(z.string().refine(boom))
+        .catch({ a: 0 } as any),
+      { a: "bad", extra: "ok" },
+    ],
+    [z.array(z.number().refine((n) => (n === 2 ? boom() : true))).catch([]), ["bad", 2]],
+    [z.tuple([z.string().refine(boom)]).catch([""]), ["ok", "extra"]],
+    [z.map(z.number(), z.string().refine(boom)).catch(new Map()), new Map<unknown, unknown>([["bad", "ok"]])],
+    [z.set(z.number().refine((n) => (n === 2 ? boom() : true))).catch(new Set()), new Set<unknown>(["bad", 2])],
+    [
+      z
+        .record(
+          z.string(),
+          z.number().refine((n) => (n === 2 ? boom() : true))
+        )
+        .catch({}),
+      { a: "bad", b: 2 },
+    ],
+    [
+      z
+        .strictObject({ a: z.number() })
+        .transform(boom)
+        .catch({ a: 0 } as never),
+      { a: 1, extra: 2 },
+    ],
+    [
+      z
+        .string()
+        .check(z.properties({ length: z.literal(999), toString: z.any().refine(boom) }))
+        .catch("fb"),
+      "hi",
+    ],
+    [
+      z
+        .string()
+        .transform(() => undefined as any)
+        .pipe(z.string())
+        .default(boom)
+        .catch("fb"),
+      "hi",
+    ],
   ];
   for (const [s, input] of cases) {
     expect(() => s.safeParse(input)).toThrow("boom");
     expect(() => compile(s, { strict: true }).safeParse(input)).toThrow("boom");
   }
+  // frozen /g and /y regex checks mark definite=false so prior continuable failures still throw TypeError
+  const frozenG = Object.freeze(/a/g);
+  const minFrozenG = z.string().min(5).regex(frozenG);
+  expect(() => z.validate(minFrozenG, "a")).toThrow(TypeError);
+  expect(() => z.validate(compile(minFrozenG, { strict: true }), "a")).toThrow(TypeError);
+  expect(() => minFrozenG.catch("fb").safeParse("a")).toThrow(TypeError);
+  expect(() => compile(minFrozenG.catch("fb"), { strict: true }).safeParse("a")).toThrow(TypeError);
+  expect(() => z.union([minFrozenG, z.string()]).safeParse("a")).toThrow(TypeError);
+  expect(() => compile(z.union([minFrozenG, z.string()]), { strict: true }).safeParse("a")).toThrow(TypeError);
 
   // frozen non-global stringFormat regex, array getters on discriminatedUnion, and mutating Set property getters match runtime
   const frozenRe = Object.freeze(/^abc$/);
