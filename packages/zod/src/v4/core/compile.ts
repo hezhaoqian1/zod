@@ -407,7 +407,7 @@ function trackBails(ctx: CompileContext, gen: () => void): boolean {
   return bails;
 }
 
-/** Emits a labeled attempt block without allocating an IIFE closure, redirecting failure jumps to `break <label>;`. */
+/** Emits a labeled attempt block without allocating an IIFE closure, redirecting failure jumps to `break <label>;`; returns true when `INVALID` cannot prove a non-throwing runtime rejection. */
 function emitAttempt(
   doc: Doc,
   ctx: CompileContext,
@@ -418,9 +418,12 @@ function emitAttempt(
 ): boolean {
   const label = newVar(ctx);
   const prevFail = ctx.fail;
+  const prevDefinite = ctx.definite;
   ctx.fail = `break ${label};`;
+  ctx.definite = true;
   doc.write(`${prefix}${label}: {`);
   let bails = false;
+  let innerDefinite = false;
   try {
     bails = trackBails(ctx, () =>
       doc.indented((d) => {
@@ -428,11 +431,13 @@ function emitAttempt(
         d.write(buildsValue ? `${outputVar} = ${res};` : `${outputVar} = true;`);
       })
     );
+    innerDefinite = ctx.definite;
   } finally {
     ctx.fail = prevFail;
+    ctx.definite = prevDefinite && innerDefinite;
   }
   doc.write(`}`);
-  return bails;
+  return bails || !innerDefinite;
 }
 
 // runs a child schema synchronously as a black box, throwing $ZodAsyncError on async results
@@ -500,6 +505,19 @@ function compileChild(
   }
 }
 
+const ASYNC_CHILD_KEYS = [
+  "innerType",
+  "element",
+  "rest",
+  "keyType",
+  "valueType",
+  "left",
+  "right",
+  "in",
+  "out",
+  "catchall",
+] as const;
+
 function hasAsyncInSubtree(schema: SomeType, visited: Set<object> = new Set()): boolean {
   if (!schema || typeof schema !== "object" || visited.has(schema)) return false;
   visited.add(schema);
@@ -534,16 +552,9 @@ function hasAsyncInSubtree(schema: SomeType, visited: Set<object> = new Set()): 
     const inner = def._cachedInner ?? zod.innerType;
     if (inner && hasAsyncInSubtree(inner, visited)) return true;
   }
-  if (def.innerType && hasAsyncInSubtree(def.innerType, visited)) return true;
-  if (def.element && hasAsyncInSubtree(def.element, visited)) return true;
-  if (def.rest && hasAsyncInSubtree(def.rest, visited)) return true;
-  if (def.keyType && hasAsyncInSubtree(def.keyType, visited)) return true;
-  if (def.valueType && hasAsyncInSubtree(def.valueType, visited)) return true;
-  if (def.left && hasAsyncInSubtree(def.left, visited)) return true;
-  if (def.right && hasAsyncInSubtree(def.right, visited)) return true;
-  if (def.in && hasAsyncInSubtree(def.in, visited)) return true;
-  if (def.out && hasAsyncInSubtree(def.out, visited)) return true;
-  if (def.catchall && hasAsyncInSubtree(def.catchall, visited)) return true;
+  for (const k of ASYNC_CHILD_KEYS) {
+    if (def[k] && hasAsyncInSubtree(def[k], visited)) return true;
+  }
   if (def.items) {
     for (const el of def.items) if (hasAsyncInSubtree(el, visited)) return true;
   }
@@ -1176,7 +1187,7 @@ function generateStringFormatCheck(
     formatDef.hostname !== undefined ||
     formatDef.protocol !== undefined
   ) {
-    // Same three predicates the runtime calls, in the same order, so there is no second URL implementation to drift. Which options exist is known now, so the calls the runtime makes conditionally are emitted conditionally instead.
+    // same three predicates the runtime calls, reading live def options so mutations stay in sync
     if (!knownString) {
       // runtime $ZodURL catches non-string errors and runs custom .trim() objects; bail to runtime when value type is unguarded
       ctx.definite = false;
@@ -2771,12 +2782,13 @@ function generateRecordCheck(
 
   // key compiles in its own context so propagate definite/bails flags to parent
   const keyFn = compileFn(def.keyType);
+  const keyDefinite = !keyFn.bails && keyFn.definite !== false;
   if (keyFn.definite === false) ctx.definite = false;
   if (keyFn.bails) ctx.bails = true;
   const keyFast = addConstant(ctx, keyFn);
   const keyIsLooseString = isLoose && keyDef.type === "string" && !keyDef.coerce;
   const keyIsLooseNumber = isLoose && keyDef.type === "number" && !keyDef.coerce;
-  const numericConst = !keyIsLooseString && !keyFn.bails ? addConstant(ctx, regexes.number) : "";
+  const numericConst = !keyIsLooseString && keyDefinite ? addConstant(ctx, regexes.number) : "";
   const outKeyVar = newVar(ctx);
 
   // body runs for string keys (and symbol keys unless string/number shortcut handles symbols directly)
@@ -2786,20 +2798,20 @@ function generateRecordCheck(
     accessor,
     kVar,
     (d) => {
-      if (keyIsLooseNumber && !keyFn.bails) {
+      if (keyIsLooseNumber && keyDefinite) {
         emitLooseSkip(d, `!${numericConst}.test(${kVar})`);
         d.write(`let ${outKeyVar} = ${keyFast}(Number(${kVar}));`);
       } else {
         d.write(`let ${outKeyVar} = ${keyFast}(${kVar});`);
-        // numeric retry and loose pass-through read INVALID as a miss, which a bail-out is not
-        if (!keyIsLooseString && !keyFn.bails) {
+        // numeric retry and loose pass-through read INVALID as a miss, which a bail-out or non-definite rejection is not
+        if (!keyIsLooseString && keyDefinite) {
           // retry numeric strings as numbers to mirror runtime numeric key support
           d.write(
             `if (${outKeyVar} === INVALID && typeof ${kVar} === "string" && ${numericConst}.test(${kVar})) ${outKeyVar} = ${keyFast}(Number(${kVar}));`
           );
         }
       }
-      if (isLoose && !keyFn.bails) {
+      if (isLoose && keyDefinite) {
         // loose record keeps non-matching keys unchanged except __proto__
         emitLooseSkip(d, `${outKeyVar} === INVALID`);
       } else {
@@ -2808,7 +2820,7 @@ function generateRecordCheck(
       emitNormalizeKey(d, outKeyVar);
       emitStore(d, outKeyVar);
     },
-    (keyIsLooseString || keyIsLooseNumber) && !keyFn.bails ? loosePassThrough : undefined
+    (keyIsLooseString || keyIsLooseNumber) && keyDefinite ? loosePassThrough : undefined
   );
 
   return outputVar;
@@ -2948,6 +2960,28 @@ function generateTemplateLiteralCheck(doc: Doc, ctx: CompileContext, schema: Som
   return accessor;
 }
 
+function emitTransform(
+  doc: Doc,
+  ctx: CompileContext,
+  transformFn: (value: unknown, payload: unknown) => unknown,
+  accessor: string,
+  asyncMsg: string
+): string {
+  if (isAsyncFunction(transformFn)) throw new ZodCompileAsyncError(asyncMsg);
+  // spoofed payload preserves addIssue reporting while letting throws propagate like the interpreter
+  const helperFn = (value: unknown): unknown => {
+    const fakePayload = { value, issues: [] as unknown[], addIssue: pushIssue };
+    const result = transformFn(value, fakePayload);
+    if (result instanceof Promise) core.throwAsync(result);
+    return fakePayload.issues.length === 0 ? result : INVALID;
+  };
+  const helperConst = addUserConstant(ctx, helperFn);
+  const outputVar = newVar(ctx);
+  doc.write(`const ${outputVar} = ${helperConst}(${accessor});`);
+  doc.write(`if (${outputVar} === INVALID) ${ctx.fail}`);
+  return outputVar;
+}
+
 function generatePipeCheck(doc: Doc, ctx: CompileContext, schema: SomeType, accessor: string): string {
   const def = schema._zod.def as unknown as {
     in: SomeType;
@@ -2955,32 +2989,11 @@ function generatePipeCheck(doc: Doc, ctx: CompileContext, schema: SomeType, acce
     transform?: (value: unknown, payload: unknown) => unknown;
   };
 
-  // Validate input type first
   const inputOutput = generateCheck(doc, ctx, def.in, accessor);
-
-  if (def.transform) {
-    // apply transform with spoofed payload and throw $ZodAsyncError if a plain function returns a promise
-    if (isAsyncFunction(def.transform)) {
-      throw new ZodCompileAsyncError("z.compile: async transforms in pipes are not supported");
-    }
-    const transformFn = def.transform;
-    const helperFn = (value: unknown): unknown => {
-      // `addIssue` has to be here: a transform reporting through it is reporting, not failing. Without it the call threw a TypeError that the old catch swallowed into a fallback, so every ctx.addIssue transform quietly lost its fast path and the real error was never visible.
-      const fakePayload = { value, issues: [] as unknown[], addIssue: pushIssue };
-      // A throw is deliberately not caught. The interpreter lets one propagate out of the whole parse; swallowing it into INVALID turned a thrown error into a merely-rejected union branch, so a later branch answered instead.
-      const result = transformFn(value, fakePayload as any);
-      if (result instanceof Promise) core.throwAsync(result);
-      return fakePayload.issues.length === 0 ? result : INVALID;
-    };
-    const helperConst = addUserConstant(ctx, helperFn);
-    const transformedVar = newVar(ctx);
-    doc.write(`const ${transformedVar} = ${helperConst}(${inputOutput});`);
-    doc.write(`if (${transformedVar} === INVALID) ${ctx.fail}`);
-    return generateCheck(doc, ctx, def.out, transformedVar);
-  } else {
-    // No transform - validate output type on same value
-    return generateCheck(doc, ctx, def.out, inputOutput);
-  }
+  const nextInput = def.transform
+    ? emitTransform(doc, ctx, def.transform, inputOutput, "z.compile: async transforms in pipes are not supported")
+    : inputOutput;
+  return generateCheck(doc, ctx, def.out, nextInput);
 }
 
 function isAsyncFunction(fn: unknown): boolean {
@@ -3036,15 +3049,11 @@ function generateCatchCheck(doc: Doc, ctx: CompileContext, schema: SomeType, acc
   doc.write(`let ${outputVar} = INVALID;`);
   // runtimeCatch re-runs a rejected inner on the interpreter, so a bail-out never escapes it
   const outerBails = ctx.bails;
-  const prevDefinite = ctx.definite;
-  ctx.definite = true;
-  const innerBails = emitAttempt(doc, ctx, outputVar, (d) => compileChild(d, ctx, def.innerType, accessor));
-  const innerDefinite = ctx.definite;
-  ctx.definite = prevDefinite && innerDefinite;
+  const innerUncertain = emitAttempt(doc, ctx, outputVar, (d) => compileChild(d, ctx, def.innerType, accessor));
   ctx.bails = outerBails;
 
   const catchConst = addUserConstant(ctx, def.catchValue);
-  if (innerDefinite && !innerBails) {
+  if (!innerUncertain) {
     // inner is definite and non-bailing, so INVALID proves runtime rejection without re-running the interpreter
     doc.write(`if (${outputVar} === INVALID) ${outputVar} = ${catchConst}();`);
   } else {
@@ -3062,30 +3071,9 @@ function generateCatchCheck(doc: Doc, ctx: CompileContext, schema: SomeType, acc
 
 function generateTransformCheck(doc: Doc, ctx: CompileContext, schema: SomeType, accessor: string): string {
   const def = schema._zod.def as unknown as {
-    transform: (value: unknown, payload: unknown) => unknown;
+    transform?: (value: unknown, payload: unknown) => unknown;
   };
-
-  if (def.transform) {
-    // Check for async transform
-    if (isAsyncFunction(def.transform)) {
-      throw new ZodCompileAsyncError("z.compile: async transforms are not supported");
-    }
-
-    // Create a helper that runs the transform and returns the result or INVALID on error
-    const transformFn = def.transform;
-    const helperFn = (value: unknown): unknown => {
-      const fakePayload = { value, issues: [] as unknown[], addIssue: pushIssue };
-      // As in the pipe helper: a throw propagates, because the interpreter lets it out of the whole parse rather than treating it as a failed branch.
-      const result = transformFn(value, fakePayload);
-      if (result instanceof Promise) core.throwAsync(result);
-      return fakePayload.issues.length === 0 ? result : INVALID;
-    };
-    const helperConst = addUserConstant(ctx, helperFn);
-    const outputVar = newVar(ctx);
-    doc.write(`const ${outputVar} = ${helperConst}(${accessor});`);
-    doc.write(`if (${outputVar} === INVALID) ${ctx.fail}`);
-    return outputVar;
-  }
-
-  return accessor;
+  return def.transform
+    ? emitTransform(doc, ctx, def.transform, accessor, "z.compile: async transforms are not supported")
+    : accessor;
 }

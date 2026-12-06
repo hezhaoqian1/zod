@@ -3593,4 +3593,29 @@ test("compiled Date comparisons, array/tuple length checks, and non-global regex
   const cLiveUrl = compile(liveUrl, { strict: true });
   liveUrl._zod.def.hostname = undefined;
   expect(cLiveUrl.safeParse("https://other.com")).toEqual({ success: true, data: "https://other.com" });
+
+  // non-definite short-circuits in optional, object, tuple, union, and looseRecord preserve throwing callbacks
+  const boom = () => {
+    throw new Error("boom");
+  };
+  const cases: [z.ZodType, unknown][] = [
+    [z.string().min(5).refine(boom).prefault("hi").optional(), undefined],
+    [
+      z.object({
+        a: z
+          .any()
+          .refine(() => false)
+          .refine(boom)
+          .exactOptional(),
+      }),
+      {},
+    ],
+    [z.tuple([z.string().min(5).refine(boom).prefault("hi").optional()]), []],
+    [z.union([z.string().min(5).refine(boom), z.string()]), "hi"],
+    [z.looseRecord(z.string().min(5).refine(boom), z.number()), { hi: "x" }],
+  ];
+  for (const [s, input] of cases) {
+    expect(() => s.safeParse(input)).toThrow("boom");
+    expect(() => compile(s, { strict: true }).safeParse(input)).toThrow("boom");
+  }
 });
