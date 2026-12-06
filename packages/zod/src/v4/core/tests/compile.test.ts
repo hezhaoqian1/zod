@@ -3665,6 +3665,14 @@ test("compiled Date comparisons, array/tuple length checks, and non-global regex
     expect(() => s.safeParse(input)).toThrow("boom");
     expect(() => compile(s, { strict: true }).safeParse(input)).toThrow("boom");
   }
+  // readonly on caller-owned values marks definite=false so Object.freeze TypeError (e.g. TypedArray) survives sibling failures
+  const roObj = z.object({ a: z.number(), b: z.any().readonly() }).catch({ a: 0, b: 0 });
+  expect(() => roObj.safeParse({ a: "bad", b: new Uint8Array(1) })).toThrow(TypeError);
+  expect(() => compile(roObj, { strict: true }).safeParse({ a: "bad", b: new Uint8Array(1) })).toThrow(TypeError);
+  const roTup = z.tuple([z.number(), z.unknown().readonly()]);
+  expect(() => z.validate(roTup, ["bad", new Uint8Array(1)])).toThrow(TypeError);
+  expect(() => z.validate(compile(roTup, { strict: true }), ["bad", new Uint8Array(1)])).toThrow(TypeError);
+
   // frozen /g and /y regex checks mark definite=false so prior continuable failures still throw TypeError
   const frozenG = Object.freeze(/a/g);
   const minFrozenG = z.string().min(5).regex(frozenG);

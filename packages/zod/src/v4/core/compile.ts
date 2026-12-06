@@ -1307,11 +1307,14 @@ function generateCheck(
       break;
     case "readonly": {
       const inner = (schema._zod.def as unknown as { innerType: SomeType }).innerType;
-      if (!buildsValue && canSkipFreeze(inner)) {
+      const skipFreeze = canSkipFreeze(inner);
+      if (!buildsValue && skipFreeze) {
         generateCheck(doc, ctx, inner, accessor, false);
         typeAccessor = null;
         break;
       }
+      // Object.freeze can throw TypeError on caller-owned values (e.g. TypedArray or throwing Proxy)
+      if (!skipFreeze) ctx.definite = false;
       const innerOut = generateCheck(doc, ctx, inner, accessor, true);
       // Runtime freezes the parsed value (schemas.ts handleReadonlyResult).
       if (!buildsValue) {
