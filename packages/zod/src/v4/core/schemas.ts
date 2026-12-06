@@ -265,6 +265,9 @@ function handleCanaryResult(
   return util.aborted(checkResult) ? checkResult : inst._zod.parse(checkResult, ctx);
 }
 
+/** @internal Tags unmodified `$ZodType` check-runner closures with their snapshotted check list for `$ZodObjectJIT` unrolling. */
+export const _STD_CHECKS: unique symbol = /*@__PURE__*/ Symbol("zod.stdChecks");
+
 export const $ZodType: core.$constructor<$ZodType> = /*@__PURE__*/ core.$constructor<$ZodType>(
   "$ZodType",
   (inst, def) => {
@@ -2583,6 +2586,33 @@ function pushFieldIssues(
   return !!ctx?.abortEarly && util.aborted(payload, start);
 }
 
+function finishFieldChecks(
+  inst: $ZodType,
+  chList: checks.$ZodCheck<never>[],
+  idx: number,
+  ret: unknown,
+  payload: ParsePayload<any>,
+  ctx: ParseContextInternal
+): util.MaybeAsync<ParsePayload<any>> {
+  if (idx < 0) {
+    if (ret instanceof Promise) {
+      if (ctx.async === false) core.throwAsync(ret);
+      return ret.then((r) => runChecks(inst, chList, r, ctx));
+    }
+    return runChecks(inst, chList, ret as ParsePayload<any>, ctx);
+  }
+  const cont = () => {
+    const hasIss = payload.issues.length > 0;
+    if (hasIss) util.attachSchema(payload.issues, 0, inst);
+    return runChecks(inst, chList, payload, ctx, idx + 1, hasIss && util.aborted(payload, 0));
+  };
+  if (ret !== undefined && ret instanceof Promise) {
+    if (ctx.async === false) core.throwAsync(ret);
+    return ret.then(cont);
+  }
+  return cont();
+}
+
 function generateObjectFastpass(
   inst: $ZodObject,
   value: ReturnType<typeof normalizeDef>,
@@ -2630,11 +2660,56 @@ function generateObjectFastpass(
   } else {
     doc.write(useMemo ? "const r=memo.alloc(inst,payload,{},ctx);" : "const r={};");
   }
+  let unrolledChecks = 0;
+  let uMeta: any[] | undefined;
+  const emitFieldRun = (id: string, k: string, elem: any, ez: any): string => {
+    const chList: checks.$ZodCheck<never>[] | undefined = !backward && ez ? (ez.run as any)?.[_STD_CHECKS] : undefined;
+    if (
+      chList &&
+      chList.length >= 1 &&
+      chList.length <= 4 &&
+      unrolledChecks + chList.length <= 32 &&
+      chList.every((c) => {
+        const cz = c._zod as any;
+        const w = cz.def.when;
+        return !cz._run && (w === undefined || w === util.whenHasLength || w === util.whenHasSize);
+      }) &&
+      (!memo || (memo as any)._unwrap?.(elem) !== false)
+    ) {
+      if (!uMeta) {
+        uMeta = [];
+        scope.fc = finishFieldChecks;
+        scope.U = uMeta;
+      }
+      unrolledChecks += chList.length;
+      const u = uMeta.length;
+      uMeta.push(ez.run, elem, chList);
+      scope[`p${id}`] = ez.parse;
+      const steps: string[] = [];
+      for (let j = 0; j < chList.length; j++) {
+        const cz = chList[j]!._zod;
+        scope[`c${id}_${j}`] = cz.check;
+        const w = cz.def.when;
+        const wCond =
+          w === util.whenHasLength
+            ? `${id}.value!=null&&${id}.value.length!==undefined&&`
+            : w === util.whenHasSize
+              ? `${id}.value!=null&&${id}.value.size!==undefined&&`
+              : "";
+        steps.push(`if(${wCond}((_r=c${id}_${j}(${id}))!==undefined||${id}.issues.length||${id}.aborted))_j=${j};`);
+      }
+      // keep per-field parse and check calls monomorphic so TurboFan can inline them and eliminate payload allocation
+      return `const ${id}_in=input[${k}],${id}_z=shape[${k}]._zod;let ${id}={value:${id}_in,issues:[]};if(_fwd&&${id}_z.parse===p${id}&&${id}_z.run===U[${u}]){let _r=p${id}(${id},ctx),_j=-1;if(_r===${id}&&!${id}.issues.length&&!${id}.aborted&&!${id}.memo){${steps.join("else ")}else _j=-2;}if(_j>-2)${id}=fc(U[${u + 1}],U[${u + 2}],_j,_r,${id},ctx);}else ${id}=${id}_z.run(${id},ctx);`;
+    }
+    return `const ${id}_in=input[${k}],${id}=shape[${k}]._zod.run({value:${id}_in,issues:[]},ctx);`;
+  };
+  const fwdSlot = doc.content.length;
   for (let i = 0; i < keys.length; i++) {
     const key = keys[i]!;
     const id = `k${i}`;
     const k = typeof key === "symbol" ? `syms[${syms.indexOf(key)}]` : util.esc(key);
-    const ez = shape[key]?._zod;
+    const elem = shape[key];
+    const ez = elem?._zod;
     const optin = backward
       ? ez?.optout === "optional"
         ? ez.optin === "optional"
@@ -2644,17 +2719,18 @@ function generateObjectFastpass(
       : ez?.optin;
     const isOptionalIn = optin !== undefined;
     const isOptionalOut = backward ? ez?.optin !== undefined : ez?.optout === "optional";
+    const runStmt = emitFieldRun(id, k, elem, ez);
     if (allReq) {
       // extract v_i immediately so per-field payload objects stay short-lived for V8 escape analysis and out-of-line error helpers keep wide-object bytecode under TurboFan's inlining cap
       doc.write(
-        `const ${id}_in=input[${k}],${id}=shape[${k}]._zod.run({value:${id}_in,issues:[]},ctx);if(${id} instanceof Promise){_ap=${id};_ai=${i};_ain=${id}_in;break L;}v${i}=${id}.value;${id}_p=${id}_in!==undefined||${k} in input;if(${id}.issues.length){if(pushErr(payload,${id},${k},ctx)){${id}_p=0;break L;}}else if(!${id}_p&&pushErr(payload,0,${k},ctx))break L;`
+        `${runStmt}if(${id} instanceof Promise){_ap=${id};_ai=${i};_ain=${id}_in;break L;}v${i}=${id}.value;${id}_p=${id}_in!==undefined||${k} in input;if(${id}.issues.length){if(pushErr(payload,${id},${k},ctx)){${id}_p=0;break L;}}else if(!${id}_p&&pushErr(payload,0,${k},ctx))break L;`
       );
       lit.push(typeof key === "symbol" ? `[${k}]:v${i}` : `${k}:v${i}`);
       errAssign.push(`if(${id}_p)r[${k}]=v${i};`);
       continue;
     }
     doc.write(
-      `const ${id}_in=input[${k}],${id}=shape[${k}]._zod.run({value:${id}_in,issues:[]},ctx);if(${id} instanceof Promise)return finishAsync(payload,ctx,input,r,keys,${i},${id},${id}_in,value,inst,catchall);`
+      `${runStmt}if(${id} instanceof Promise)return finishAsync(payload,ctx,input,r,keys,${i},${id},${id}_in,value,inst,catchall);`
     );
     const isPresent = `(${id}_in!==undefined||${k} in input)`;
     if (isOptionalIn && isOptionalOut) {
@@ -2676,6 +2752,9 @@ function generateObjectFastpass(
     }
   }
 
+  if (uMeta) {
+    doc.content.splice(fwdSlot, 0, 'const _fwd=!!ctx&&!ctx.skipChecks&&ctx.direction!=="backward";');
+  }
   // inline <= 8 declared string keys on valid strict parses so inputs with no extra keys skip Set.has and handleCatchall; non-strict catchall delegates once without double-scanning
   const callCatchall = catchall ? "return catchallFn(undefined,input,payload,ctx,value,inst);" : "return payload;";
   let catchallTail = callCatchall;

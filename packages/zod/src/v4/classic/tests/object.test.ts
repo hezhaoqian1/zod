@@ -1155,3 +1155,149 @@ test("object JIT strict inline skip and catchall fast paths preserve edge-case s
   expect(z.validate(abortCatch, { a: 123, b: 1 })).toBe(false);
   expect(extraChecks).toBe(0);
 });
+
+test("JIT unrolled checked fields match jitless parity across overwrite, multi-issue, abort, async, mutation, and encode", async () => {
+  // overwrite changing value type before a whenHasLength check re-evaluates the guard
+  const ovObj = z.object({
+    a: z
+      .any()
+      .overwrite(() => "abc")
+      .check(z.minLength(5)),
+    b: z
+      .any()
+      .overwrite(() => "abcdef")
+      .check(z.minLength(5), z.maxLength(10)),
+  });
+  expect(ovObj.safeParse({ a: 123, b: 123 }).success).toBe(false);
+  expect(ovObj.safeParse({ a: 123, b: 123 }, { jitless: true }).success).toBe(false);
+  const ovPass = z.object({
+    b: z
+      .any()
+      .overwrite(() => "abcdef")
+      .check(z.minLength(5), z.maxLength(10)),
+  });
+  expect(ovPass.parse({ b: 123 })).toEqual({ b: "abcdef" });
+
+  // multi-issue accumulation, abort mid-chain, and format+check combinations
+  const multiObj = z.object({
+    s: z.string().min(5).startsWith("z"),
+    ab: z.string().min(5, { abort: true }).startsWith("z"),
+    em: z.email().min(12),
+    opt: z.string().min(3).max(5).optional(),
+  });
+  const rJit = multiObj.safeParse({ s: "ab", ab: "ab", em: "a@b.co" });
+  const rNoJit = multiObj.safeParse({ s: "ab", ab: "ab", em: "a@b.co" }, { jitless: true });
+  expect(rJit.success).toBe(false);
+  expect(rNoJit.success).toBe(false);
+  if (!rJit.success && !rNoJit.success) {
+    expect(rJit.error.issues.map((i) => [i.path, i.code])).toEqual(rNoJit.error.issues.map((i) => [i.path, i.code]));
+    expect(rJit.error.issues.filter((i) => i.path[0] === "s").length).toBe(2);
+    expect(rJit.error.issues.filter((i) => i.path[0] === "ab").length).toBe(1);
+  }
+  expect(multiObj.parse({ s: "zzzzz", ab: "zzzzz", em: "alice@example.com" })).toEqual({
+    s: "zzzzz",
+    ab: "zzzzz",
+    em: "alice@example.com",
+  });
+
+  // async check mid-chain throws on sync parse and continues trailing checks asynchronously
+  const asyncObj = z.object({
+    x: z
+      .string()
+      .min(2)
+      .refine(async (v) => v.startsWith("a"), "starts-a")
+      .max(4),
+  });
+  expect(() => asyncObj.parse({ x: "abc" })).toThrow();
+  expect(await asyncObj.parseAsync({ x: "abc" })).toEqual({ x: "abc" });
+  const asyncFail = await asyncObj.safeParseAsync({ x: "bcdef" });
+  expect(asyncFail.success).toBe(false);
+  if (!asyncFail.success) expect(asyncFail.error.issues.length).toBe(2);
+
+  // post-construction def.checks mutation is ignored while custom _zod.run overrides are honored
+  const snap = z.string().min(2);
+  (snap._zod.def.checks as any[]).push(z.maxLength(1));
+  const customRun = z.string().min(2);
+  let ranCustom = 0;
+  const origRun = customRun._zod.run;
+  customRun._zod.run = (p, c) => {
+    ranCustom++;
+    return origRun(p, c);
+  };
+  const mutObj = z.object({ snap, customRun });
+  expect(mutObj.parse({ snap: "hello", customRun: "world" })).toEqual({ snap: "hello", customRun: "world" });
+  expect(ranCustom).toBe(1);
+
+  // direct payload.aborted = true without an issue skips trailing checks (including whenHasLength)
+  let ranAfterAbort = 0;
+  const abortNoIssue = z.object({
+    s: z
+      .string()
+      .check((p) => {
+        p.aborted = true;
+      })
+      .min(10)
+      .check(() => {
+        ranAfterAbort++;
+      }),
+  });
+  expect(abortNoIssue.parse({ s: "x" })).toEqual({ s: "x" });
+  expect(abortNoIssue.parse({ s: "x" }, { jitless: true })).toEqual({ s: "x" });
+  expect(ranAfterAbort).toBe(0);
+
+  // non-number length/size properties still run length/size checks matching util.whenHasLength / whenHasSize
+  const lenObj = z.object({
+    a: z.any().check(z.minLength(1)),
+    b: z.object({ length: z.any() }).check(z.minLength(1)),
+    c: z.any().check(z.minSize(1)),
+  });
+  for (const bad of [
+    { a: { length: "hello" }, b: { length: "x" }, c: { size: "hello" } },
+    { a: { length: null }, b: { length: "x" }, c: { size: null } },
+  ]) {
+    const j = lenObj.safeParse(bad);
+    const n = lenObj.safeParse(bad, { jitless: true });
+    expect(j.success).toBe(false);
+    expect(n.success).toBe(false);
+    if (!j.success && !n.success) {
+      expect(j.error.issues.map((i) => [i.path, i.code])).toEqual(n.error.issues.map((i) => [i.path, i.code]));
+    }
+  }
+
+  // whenHasLength check mutating payload.value to null does not crash trailing length check
+  const mutLen = z.check<any>((p) => {
+    p.value = null;
+  });
+  mutLen._zod.def.when = z.util.whenHasLength;
+  const mutLenObj = z.object({ a: z.any().check(mutLen, z.maxLength(5)) });
+  expect(mutLenObj.safeParse({ a: "abc" })).toEqual(mutLenObj.safeParse({ a: "abc" }, { jitless: true }));
+  expect(mutLenObj.parse({ a: "abc" })).toEqual({ a: null });
+
+  // non-recursive checked containers unwrap probe before snapshot; recursive checked containers stay safe
+  const checkedArr = z.array(z.string()).min(1).max(3);
+  const contObj = z.object({ arr: checkedArr, set: z.set(z.string()).min(1) });
+  expect(contObj.parse({ arr: ["a"], set: new Set(["x"]) })).toEqual({ arr: ["a"], set: new Set(["x"]) });
+  expect(contObj.parse({ arr: ["a", "b"], set: new Set(["x", "y"]) })).toEqual({
+    arr: ["a", "b"],
+    set: new Set(["x", "y"]),
+  });
+  expect(contObj.safeParse({ arr: [], set: new Set() }).success).toBe(false);
+  const recNode: z.ZodType<any> = z.lazy(() => z.object({ kids: z.array(recNode).min(1) }));
+  const cyc: any = { kids: [] };
+  cyc.kids.push(cyc);
+  const recParsed = recNode.parse(cyc);
+  expect(recParsed.kids[0]).toBe(recParsed);
+
+  // backward encode, empty ctx, and skipChecks stay consistent
+  const encObj = z.object({ n: z.number().int().min(1).max(10), s: z.string().min(1).max(5) });
+  expect(z.encode(encObj, { n: 5, s: "hi" })).toEqual({ n: 5, s: "hi" });
+  expect(() => z.encode(encObj, { n: 99, s: "hi" })).toThrow();
+  const directOk = encObj._zod.parse({ value: { n: 5, s: "hi" }, issues: [] }, {} as any) as any;
+  expect(directOk.issues.length).toBe(0);
+  expect(directOk.value).toEqual({ n: 5, s: "hi" });
+  const directSkip = encObj._zod.parse({ value: { n: 99, s: "toolong" }, issues: [] }, {
+    skipChecks: true,
+  } as any) as any;
+  expect(directSkip.issues.length).toBe(0);
+  expect(directSkip.value).toEqual({ n: 99, s: "toolong" });
+});

@@ -473,6 +473,8 @@ function wrapMemo(inst: $ZodType, base: ParseFn, walked: Answer, prev: ParseFn):
   return wrapped;
 }
 
+const probeBases = new WeakMap<ParseFn, ParseFn>();
+
 function installProbe(inst: $ZodType): void {
   const base = inst._zod.parse;
   const probe: ParseFn = (payload, ctx) => {
@@ -486,11 +488,12 @@ function installProbe(inst: $ZodType): void {
     if (walked === NONE) return unwrap(inst, probe, base, payload, ctx);
     return wrapMemo(inst, base, walked, probe)(payload, ctx);
   };
+  if (inst._zod.def.checks?.length) probeBases.set(probe, base);
   inst._zod.parse = probe;
   if (inst._zod.run === base) inst._zod.run = probe;
 }
 
-const memo: $ZodMemoizer = {
+const memo: $ZodMemoizer & { _unwrap(inst: $ZodType): boolean } = {
   alloc(_inst, payload, empty) {
     const bucket = handoff;
     if (!bucket) return empty;
@@ -510,6 +513,17 @@ const memo: $ZodMemoizer = {
     // Wraps `parse` in a deferred so it sees the container's final parse. Core's own deferred copies `parse` into `run` when there are no checks, and it ran first, so `run` is patched to match; with checks, `run` reads `parse` dynamically.
     inst._zod.deferred ??= [];
     inst._zod.deferred.push(installProbe);
+  },
+
+  // resolve non-recursive checked container probes before JIT fastpass snapshots `ez.parse`
+  _unwrap(inst) {
+    const cur = inst._zod.parse;
+    const base = probeBases.get(cur);
+    if (!base) return true;
+    if (isRecursive(inst, new Set(), false) !== NONE) return false;
+    inst._zod.parse = base;
+    if (inst._zod.run === cur) inst._zod.run = base;
+    return true;
   },
 };
 

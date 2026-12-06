@@ -335,6 +335,14 @@ export const ZodType: core.$constructor<ZodType> = /*@__PURE__*/ core.$construct
   (inst, def) => {
     _ensureDefaultLocale();
     core.$ZodType.init(inst, def);
+    const defChecks = def.checks;
+    if (defChecks?.length) {
+      const zod = inst._zod;
+      const run = zod.run as any;
+      if (run && run !== zod.parse && !run[core._STD_CHECKS]) {
+        run[core._STD_CHECKS] = zod.traits.has("$ZodCheck") ? [inst, ...defChecks] : defChecks.slice();
+      }
+    }
 
     inst.def = def;
     inst.type = def.type;
