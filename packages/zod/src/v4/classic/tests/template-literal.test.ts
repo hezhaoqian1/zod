@@ -1706,4 +1706,36 @@ test("needsLinearMatcher routes multi-branch enums, large fixed repeats, and loo
   expect(performance.now() - tBareDouble).toBeLessThan(100);
   const anchorInCap = z.templateLiteral([z.string().regex(/(a$)\1/)]);
   expect(anchorInCap.safeParse("aa").success).toBe(false);
+
+  // Unicode-escaped named capture groups and backrefs match RegExp semantics across split branches
+  const uniSrc1 = "^(?:(?<a>x)\\k<\\u0061>)$";
+  const uniBr1 = z.templateLiteral([z.string().regex(new RegExp(uniSrc1))]);
+  expect(uniBr1.safeParse("xx").success).toBe(true);
+  expect(uniBr1.safeParse("x").success).toBe(false);
+  const uniSrc2 = "^y|(?<\\u{61}>x)\\k<a>$";
+  const uniBr2 = z.templateLiteral([z.string().regex(new RegExp(uniSrc2))]);
+  expect(uniBr2.safeParse("xx").success).toBe(true);
+  expect(uniBr2.safeParse("x").success).toBe(false);
+
+  // evalAstVec scales past 4096 optional steps without falling back to exponential V8 backtracking
+  const over4096 = z.templateLiteral([z.string().regex(/^(?:(?:a|aa)(?:[cd]{260})?){1,4500}b$/)]);
+  const tOver4096 = performance.now();
+  expect(over4096.safeParse(`${"a".repeat(9001)}b`).success).toBe(false);
+  expect(over4096.safeParse(`${"a".repeat(9000)}b`).success).toBe(true);
+  expect(performance.now() - tOver4096).toBeLessThan(200);
+
+  // backref split prunes cubic (a*ba*)\1 spans via required classes and linearizes fixed-length non-literal separators
+  const cubicBr = z.templateLiteral([z.string().regex(/^[ab]*(a*ba*)\1[ab]*$/)]);
+  expect(cubicBr.safeParse("aabaaabaa").success).toBe(true);
+  const tCubic = performance.now();
+  expect(cubicBr.safeParse(`b${"a".repeat(3000)}`).success).toBe(false);
+  expect(cubicBr.safeParse(`b${"a".repeat(3000)}b`).success).toBe(false);
+  expect(performance.now() - tCubic).toBeLessThan(100);
+
+  const classSepBr = z.templateLiteral([z.string().regex(/^a*((b+)+)[de]\1c*$/)]);
+  expect(classSepBr.safeParse("abbdbbc").success).toBe(true);
+  expect(classSepBr.safeParse("abbfbbc").success).toBe(false);
+  const tClassSep = performance.now();
+  expect(classSepBr.safeParse(`a${"b".repeat(30)}dc`).success).toBe(false);
+  expect(performance.now() - tClassSep).toBeLessThan(100);
 });
