@@ -1768,6 +1768,108 @@ type _LockMultiParamTuple = [
   >,
 ];
 
+// Audit blind-spot locks: DeepPartial (classic & mini), _ZodGlobalMeta, error formatters, toJSONSchema/fromJSONSchema, SafeParseResult
+const DeepPartialSrc = z.object({
+  id: z.string(),
+  nested: z.object({ count: z.number(), flag: z.boolean() }),
+  items: z.array(z.object({ label: z.string() })),
+  pair: z.tuple([z.object({ x: z.number() }), z.string()]),
+  ro: z.object({ k: z.string() }).readonly(),
+  opt: z.object({ v: z.number() }).nullable(),
+  du: z.discriminatedUnion("t", [
+    z.object({ t: z.literal("a"), v: z.string() }),
+    z.object({ t: z.literal("b"), n: z.number() }),
+  ]),
+});
+const DeepPartialOut = z.deepPartial(DeepPartialSrc);
+
+const MiniDeepPartialSrc = zm.object({
+  id: zm.string(),
+  nested: zm.object({ count: zm.number() }),
+  items: zm.array(zm.object({ label: zm.string() })),
+  ro: zm.readonly(zm.object({ k: zm.string() })),
+});
+const MiniDeepPartialOut = zm.deepPartial(MiniDeepPartialSrc);
+
+const MetaAnnotated = z.string().meta({ id: "MetaStr", title: "Title" });
+const _metaGet = MetaAnnotated.meta();
+const DescribedStr = z.string().describe("desc");
+const SampleErr = z.object({ a: z.string(), b: z.number() }).safeParse({});
+declare const _sampleZodErr: z.ZodError<{ a: string; b: number }>;
+const _flatDefault = z.flattenError(_sampleZodErr);
+const _flatMapped = z.flattenError(_sampleZodErr, (iss) => iss.code);
+const _formattedDefault = z.formatError(_sampleZodErr);
+const _formattedMapped = z.formatError(_sampleZodErr, (iss) => iss.code);
+const _treeDefault = z.treeifyError(_sampleZodErr);
+const JsonSrc = z.object({ a: z.string() });
+const _jsonOut = z.toJSONSchema(JsonSrc);
+const _fromJsonOut = z.fromJSONSchema({ type: "object", properties: { a: { type: "string" } } });
+
+type _LockAuditBlindSpots = [
+  Expect<
+    Equal<
+      z.output<typeof DeepPartialOut>,
+      {
+        id?: string | undefined;
+        nested?: { count?: number | undefined; flag?: boolean | undefined } | undefined;
+        items?: { label?: string | undefined }[] | undefined;
+        pair?: [{ x?: number | undefined }, string] | undefined;
+        ro?: Readonly<{ k?: string | undefined }> | undefined;
+        opt?: { v?: number | undefined } | null | undefined;
+        du?:
+          | { t?: "a" | undefined; v?: string | undefined }
+          | { t?: "b" | undefined; n?: number | undefined }
+          | undefined;
+      }
+    >
+  >,
+  Expect<Equal<z.input<typeof DeepPartialOut>, z.output<typeof DeepPartialOut>>>,
+  Expect<
+    Equal<
+      zm.output<typeof MiniDeepPartialOut>,
+      {
+        id?: string | undefined;
+        nested?: { count?: number | undefined } | undefined;
+        items?: { label?: string | undefined }[] | undefined;
+        ro?: Readonly<{ k?: string | undefined }> | undefined;
+      }
+    >
+  >,
+  Expect<Equal<zm.input<typeof MiniDeepPartialOut>, zm.output<typeof MiniDeepPartialOut>>>,
+  Expect<Equal<typeof MetaAnnotated, z.ZodString>>,
+  Expect<Equal<typeof _metaGet, z.GlobalMeta | undefined>>,
+  Expect<Equal<typeof DescribedStr, z.ZodString>>,
+  Expect<Equal<typeof SampleErr, z.ZodSafeParseResult<{ a: string; b: number }>>>,
+  Expect<
+    Equal<
+      typeof _flatDefault,
+      { formErrors: string[]; fieldErrors: { a?: string[] | undefined; b?: string[] | undefined } }
+    >
+  >,
+  Expect<
+    Equal<
+      typeof _flatMapped,
+      {
+        formErrors: z.core.$ZodIssueCode[];
+        fieldErrors: { a?: z.core.$ZodIssueCode[] | undefined; b?: z.core.$ZodIssueCode[] | undefined };
+      }
+    >
+  >,
+  Expect<Equal<typeof _formattedDefault, z.ZodFormattedError<{ a: string; b: number }>>>,
+  Expect<Equal<typeof _formattedMapped, z.ZodFormattedError<{ a: string; b: number }, z.core.$ZodIssueCode>>>,
+  Expect<
+    Equal<
+      typeof _treeDefault,
+      {
+        errors: string[];
+        properties?: { a?: { errors: string[] } | undefined; b?: { errors: string[] } | undefined } | undefined;
+      }
+    >
+  >,
+  Expect<Equal<typeof _jsonOut, z.core.ZodStandardJSONSchemaPayload<typeof JsonSrc>>>,
+  Expect<Equal<typeof _fromJsonOut, z.ZodType>>,
+];
+
 type AllLocks = [
   _LockSanity,
   _LockCommon,
@@ -1783,6 +1885,7 @@ type AllLocks = [
   _LockPR5cObjectAndEnum,
   _LockFlatPickDepthGuard,
   _LockMultiParamTuple,
+  _LockAuditBlindSpots,
 ];
 
 function retainTypeLocks(_locks?: AllLocks): boolean {

@@ -1092,6 +1092,86 @@ type _RefineAndParamsLocks = [
   Expect<Equal<z.core.$replace<z.core.$input, typeof _flatCod>, string>>,
 ];
 
+// Audit blind-spot locks: StandardJSONSchemaV1, StandardSchemaWithJSON, classic ZodTransform/ZodXor/ZodDiscriminatedUnion/ZodSuccess/ZodObject widening, SafeExtendShape negative
+interface StandardJSONSchemaV1<Input = unknown, Output = Input> {
+  readonly "~standard": {
+    readonly version: 1;
+    readonly vendor: string;
+    readonly jsonSchema: {
+      readonly input: (options: {
+        readonly target: "draft-2020-12" | "draft-07" | "openapi-3.0" | ({} & string);
+        readonly libraryOptions?: Record<string, unknown> | undefined;
+      }) => Record<string, unknown>;
+      readonly output: (options: {
+        readonly target: "draft-2020-12" | "draft-07" | "openapi-3.0" | ({} & string);
+        readonly libraryOptions?: Record<string, unknown> | undefined;
+      }) => Record<string, unknown>;
+    };
+    readonly types?: { readonly input: Input; readonly output: Output } | undefined;
+  };
+}
+
+type StandardSchemaWithJSON<Input = unknown, Output = Input> = StandardSchemaV1<Input, Output> &
+  StandardJSONSchemaV1<Input, Output>;
+
+function _checkAuditVarianceBlindSpots(): void {
+  const _stdJsonOk: StandardJSONSchemaV1<string, string> = z.string();
+  const _stdJsonTx: StandardJSONSchemaV1<string, number> = TransformedLen;
+  const _stdBothOk: StandardSchemaWithJSON<string, string> = z.string();
+  const _stdBothTx: StandardSchemaWithJSON<string, number> = TransformedLen;
+  // @ts-expect-error StandardJSONSchemaV1 rejects mismatched output type
+  const _stdJsonBadOut: StandardJSONSchemaV1<string, number> = z.string();
+  // @ts-expect-error StandardSchemaWithJSON rejects mismatched input type
+  const _stdBothBadIn: StandardSchemaWithJSON<number, number> = TransformedLen;
+
+  const _txSpec: z.ZodTransform<number, string> = z.transform((s: string) => s.length);
+  const _txWide: z.ZodTransform<unknown, unknown> = _txSpec;
+  const _txAsBase: z.ZodType<number, string> = _txSpec;
+  // @ts-expect-error ZodTransform output is covariant and must reject narrowing
+  const _txBadOut: z.ZodTransform<string, string> = _txSpec;
+
+  const _xorSpec = z.xor([z.string(), z.number()]);
+  const _xorWide: z.ZodType<string | number, string | number> = _xorSpec;
+  // @ts-expect-error ZodXor rejects narrowing to single branch
+  const _xorBad: z.ZodType<string, string> = _xorSpec;
+
+  const _duWide: z.ZodType<{ kind: "a"; x: number } | { kind: "b"; y: string }> = DiscEvent;
+  // @ts-expect-error ZodDiscriminatedUnion rejects narrowing to single branch
+  const _duBad: z.ZodType<{ kind: "a"; x: number }> = DiscEvent;
+
+  const _succSpec = z.success(z.string());
+  const _succWide: z.ZodType<boolean, unknown> = _succSpec;
+  // @ts-expect-error ZodSuccess output is boolean, not string
+  const _succBad: z.ZodType<string, unknown> = _succSpec;
+
+  const _objSpec = z.object({ a: z.string(), b: z.number() });
+  const _objWide: z.ZodObject<Readonly<{ [k: string]: z.core.SomeType }>> = _objSpec;
+  const _objSafeExtOk = _objSpec.safeExtend({ a: z.literal("hi") });
+  // @ts-expect-error safeExtend rejects widening an existing key to an incompatible type
+  const _objSafeExtBad = _objSpec.safeExtend({ a: z.number() });
+
+  void [
+    _stdJsonOk,
+    _stdJsonTx,
+    _stdBothOk,
+    _stdBothTx,
+    _stdJsonBadOut,
+    _stdBothBadIn,
+    _txWide,
+    _txAsBase,
+    _txBadOut,
+    _xorWide,
+    _xorBad,
+    _duWide,
+    _duBad,
+    _succWide,
+    _succBad,
+    _objWide,
+    _objSafeExtOk,
+    _objSafeExtBad,
+  ];
+}
+
 function retainLocks(_locks?: [_EcosystemLocks, _PR5dLocks, _CoreInferAndFlatLocks, _RefineAndParamsLocks]): boolean {
   void _checkFlatBaseBackcompat;
   void _checkMiniAndCoreVariance;
@@ -1099,6 +1179,7 @@ function retainLocks(_locks?: [_EcosystemLocks, _PR5dLocks, _CoreInferAndFlatLoc
   void _checkInternalsAugmentationAndRecursiveGetters;
   void _checkRefineUnknownInputLocks;
   void _checkRegisterAndIssueLocks;
+  void _checkAuditVarianceBlindSpots;
   return _locks === undefined;
 }
 
