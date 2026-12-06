@@ -6188,4 +6188,21 @@ test("one-shot mutable path, skip-clone safety, primitive defaults, and fused ch
   expect(describedJs.properties.b.title).toBe("B");
   expect(Object.prototype.hasOwnProperty.call(prefaultJs, "default")).toBe(true);
   expect(prefaultJs.default).toBe("real");
+
+  // aggregateBounds preserves length/size checks, overwrite isolation, and custom onattach bounds on arrays and tuples
+  const customBound = z.check<string[]>(() => {});
+  customBound._zod.onattach.push((inst: any) => {
+    inst._zod.bag.minimum = 4;
+    inst._zod.bag.maximum = 8;
+  });
+  const arrOver = z
+    .array(z.string())
+    .min(1)
+    .max(10)
+    .overwrite((a) => a)
+    .check(customBound);
+  expect(z.toJSONSchema(arrOver, { io: "input" })).toMatchObject({ type: "array", minItems: 1, maxItems: 10 });
+  expect(z.toJSONSchema(arrOver, { io: "output" })).toMatchObject({ type: "array", minItems: 4, maxItems: 8 });
+  const tupLen = z.tuple([z.string()]).rest(z.number()).check(z.minLength(2), z.maxLength(5));
+  expect(z.toJSONSchema(tupLen)).toMatchObject({ type: "array", minItems: 2, maxItems: 5 });
 });

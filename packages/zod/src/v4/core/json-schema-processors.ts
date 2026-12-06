@@ -88,6 +88,27 @@ const setFormat = (agg: CheckAggregate, format: string, pattern?: RegExp): void 
   if (format.includes("int")) agg.isInt = true;
 };
 
+function applyLengthCheck(agg: CheckAggregate, chDef: any): boolean {
+  switch (chDef.check) {
+    case "min_length":
+    case "min_size":
+      narrowMin(agg, "minimum", chDef.minimum);
+      return true;
+    case "max_length":
+    case "max_size":
+      narrowMax(agg, "maximum", chDef.maximum);
+      return true;
+    case "length_equals":
+      narrowBoth(agg, chDef.length);
+      return true;
+    case "size_equals":
+      narrowBoth(agg, chDef.size);
+      return true;
+    default:
+      return false;
+  }
+}
+
 function applyCheck(agg: CheckAggregate, chDef: any, ch: checks.$ZodCheck): boolean {
   switch (chDef.check) {
     case "greater_than":
@@ -109,20 +130,6 @@ function applyCheck(agg: CheckAggregate, chDef: any, ch: checks.$ZodCheck): bool
       narrowMax(agg, "maximum", maximum);
       break;
     }
-    case "min_length":
-    case "min_size":
-      narrowMin(agg, "minimum", chDef.minimum);
-      break;
-    case "max_length":
-    case "max_size":
-      narrowMax(agg, "maximum", chDef.maximum);
-      break;
-    case "length_equals":
-      narrowBoth(agg, chDef.length);
-      break;
-    case "size_equals":
-      narrowBoth(agg, chDef.size);
-      break;
     case "string_format":
       // includes/starts_with/ends_with carry only a pattern
       if ((ch._zod as any).traits.has("$ZodCheckStringFormat")) setFormat(agg, chDef.format, chDef.pattern);
@@ -134,21 +141,25 @@ function applyCheck(agg: CheckAggregate, chDef: any, ch: checks.$ZodCheck): bool
       intersectMime(agg, chDef.mime);
       break;
     default:
-      return false;
+      return applyLengthCheck(agg, chDef);
   }
   return true;
 }
 
 const EMPTY_AGG: CheckAggregate<any> = /*@__PURE__*/ Object.freeze({});
 
-function reconcileBag(
-  agg: CheckAggregate,
-  bag: (Omit<CheckAggregate, "multipleOf"> & { multipleOf?: number }) | undefined
-): void {
+type BagInput = (Omit<CheckAggregate, "multipleOf"> & { multipleOf?: number }) | undefined;
+
+function reconcileBounds(agg: CheckAggregate, bag: BagInput): void {
   if (!bag) return;
   if (bag.minimum !== undefined) narrowMin(agg, "minimum", bag.minimum);
-  if (bag.exclusiveMinimum !== undefined) narrowMin(agg, "exclusiveMinimum", bag.exclusiveMinimum);
   if (bag.maximum !== undefined) narrowMax(agg, "maximum", bag.maximum);
+}
+
+function reconcileBag(agg: CheckAggregate, bag: BagInput): void {
+  if (!bag) return;
+  reconcileBounds(agg, bag);
+  if (bag.exclusiveMinimum !== undefined) narrowMin(agg, "exclusiveMinimum", bag.exclusiveMinimum);
   if (bag.exclusiveMaximum !== undefined) narrowMax(agg, "exclusiveMaximum", bag.exclusiveMaximum);
   if (bag.multipleOf !== undefined) addDivisor(agg, bag.multipleOf);
   if (bag.format !== undefined) {
@@ -161,9 +172,11 @@ function reconcileBag(
   }
 }
 
-export function aggregateChecks<N extends Bound = Bound>(
+function foldChecks<N extends Bound>(
   schema: schemas.$ZodType,
-  io?: "input" | "output"
+  io: "input" | "output" | undefined,
+  apply: (agg: CheckAggregate, chDef: any, ch: checks.$ZodCheck) => boolean,
+  reconcile: (agg: CheckAggregate, bag: BagInput) => void
 ): CheckAggregate<N> {
   const zod = schema._zod;
   const def = zod.def;
@@ -180,7 +193,7 @@ export function aggregateChecks<N extends Bound = Bound>(
     if (io && (def as any).check === "overwrite") {
       overwriteIdx = 0;
     } else {
-      applyCheck(agg, def, schema as unknown as checks.$ZodCheck);
+      apply(agg, def, schema as unknown as checks.$ZodCheck);
     }
   }
   if (overwriteIdx === -1) {
@@ -191,7 +204,7 @@ export function aggregateChecks<N extends Bound = Bound>(
         overwriteIdx = isCheck ? i + 1 : i;
         break;
       }
-      applyCheck(agg, chDef, ch);
+      apply(agg, chDef, ch);
     }
   }
 
@@ -209,18 +222,30 @@ export function aggregateChecks<N extends Bound = Bound>(
     let stub: { _zod: { def: typeof def; traits: typeof zod.traits; bag: Record<string, any> } } | undefined;
     for (let i = 0; i < active.length; i++) {
       const ch = active[i]!;
-      if (!applyCheck(agg, ch._zod.def, ch) && ch._zod.onattach?.length) {
+      if (!apply(agg, ch._zod.def, ch) && ch._zod.onattach?.length) {
         if (!stub) stub = { _zod: { def, traits: zod.traits, bag: {} } };
         for (const hook of ch._zod.onattach) hook(stub as any);
       }
     }
-    reconcileBag(agg, stub?._zod.bag);
+    reconcile(agg, stub?._zod.bag);
     return agg as CheckAggregate<N>;
   }
 
   // reconcile with the bag so third-party onattach contributions still land; first-party residue is never tighter than the fold, so merging it back is idempotent for one and additive for the other
-  if (hasBag) reconcileBag(agg, zod.bag as Omit<CheckAggregate, "multipleOf"> & { multipleOf?: number });
+  if (hasBag) reconcile(agg, zod.bag as BagInput);
   return agg as CheckAggregate<N>;
+}
+
+// length/size-only fold keeps number/bigint/string/mime aggregation tree-shakable from minimal classic bundles
+function aggregateBounds(schema: schemas.$ZodType, io?: "input" | "output"): CheckAggregate<number> {
+  return foldChecks(schema, io, applyLengthCheck, reconcileBounds);
+}
+
+export function aggregateChecks<N extends Bound = Bound>(
+  schema: schemas.$ZodType,
+  io?: "input" | "output"
+): CheckAggregate<N> {
+  return foldChecks(schema, io, applyCheck, reconcileBag);
 }
 
 const formatMap: Partial<Record<checks.$ZodStringFormats, string | undefined>> = /*@__PURE__*/ Object.assign(
@@ -558,7 +583,7 @@ export const setProcessor: Processor<schemas.$ZodSet> = /*@__PURE__*/ builtin((s
 export const arrayProcessor: Processor<schemas.$ZodArray> = /*@__PURE__*/ builtin((schema, ctx, _json, params) => {
   const json = _json as JSONSchema.ArraySchema;
   const def = schema._zod.def as schemas.$ZodArrayDef;
-  const { minimum, maximum } = aggregateChecks(schema, ctx.io);
+  const { minimum, maximum } = aggregateBounds(schema, ctx.io);
   if (typeof minimum === "number") {
     json.minItems = minimum;
     checkJsonNum(ctx, minimum);
@@ -742,7 +767,7 @@ export const tupleProcessor: Processor<schemas.$ZodTuple> = /*@__PURE__*/ builti
   }
 
   // explicit user-defined length checks take precedence
-  const { minimum, maximum } = aggregateChecks(schema, ctx.io);
+  const { minimum, maximum } = aggregateBounds(schema, ctx.io);
   if (typeof minimum === "number") {
     json.minItems = minimum;
     checkJsonNum(ctx, minimum);

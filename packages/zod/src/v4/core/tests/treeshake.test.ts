@@ -48,6 +48,10 @@ test("a minimal classic schema drops the registry symbols", async () => {
 
   expect(out, "registries.ts `$output` lost its @__PURE__ annotation").not.toContain("ZodOutput");
   expect(out, "registries.ts `$input` lost its @__PURE__ annotation").not.toContain("ZodInput");
+  expect(
+    out,
+    "json-schema-processors `aggregateBounds` pulled NUMBER_FORMAT_RANGES into minimal classic"
+  ).not.toContain("MAX_SAFE_INTEGER");
 }, 30000);
 
 test("pure module objects in json-schema-processors and compile drop when unused", async () => {
