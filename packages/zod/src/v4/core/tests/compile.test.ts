@@ -3627,6 +3627,15 @@ test("compiled Date comparisons, array/tuple length checks, and non-global regex
   const sfUnion = z.union([sf, z.string()]);
   expect(() => sfUnion.safeParse("xyz")).toThrow(TypeError);
   expect(() => compile(sfUnion, { strict: true }).safeParse("xyz")).toThrow(TypeError);
+  // same global/sticky/subclass RegExp validated twice in a row stays consistent across runtime and compile
+  for (const re of [/^abc$/g, /^abc$/y, new LastIndexRe("^abc$")]) {
+    const fmt = z.stringFormat("twice", re);
+    const cFmt = compile(fmt, { strict: true });
+    expect(fmt.parse("abc")).toBe("abc");
+    expect(fmt.parse("abc")).toBe("abc");
+    expect(cFmt.parse("abc")).toBe("abc");
+    expect(cFmt.parse("abc")).toBe("abc");
+  }
 
   const du = z.discriminatedUnion("type", [z.object({ type: z.literal("a") }), z.object({ type: z.literal("b") })]);
   const arr: unknown[] = [];

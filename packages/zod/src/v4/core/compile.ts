@@ -81,8 +81,6 @@ interface CompileContext {
   bails: boolean;
   /** Statement emitted on validation failure: `return INVALID;` at top level, or `break <label>;` inside an attempt block. */
   fail: string;
-  /** Set when validation can read object properties or call methods on the input, disabling two-pass Set cloning. */
-  readsObj?: boolean;
 }
 
 // Union of all check types we support in AOT compilation
@@ -600,7 +598,6 @@ function generateChecks(
 ): string {
   const schemaChecks = schema._zod.def.checks as SupportedCheck[] | undefined;
   if (!schemaChecks || schemaChecks.length === 0) return accessor;
-  if (!knownType || knownType === "date" || knownType === "array") ctx.readsObj = true;
 
   let currentAccessor = accessor;
   const emitGuarded = (guard: boolean, prop: "length" | "size", body: (d: Doc) => void) => {
@@ -729,16 +726,17 @@ function generateChecks(
         generateBigIntFormatCheck(doc, ctx, def, currentAccessor);
         break;
       case "mime_type":
-        ctx.readsObj = true;
         generateMimeTypeCheck(doc, ctx, def, currentAccessor);
         break;
       case "property":
-        ctx.readsObj = true;
-        generatePropertyCheck(doc, ctx, def, currentAccessor);
+        doc.write(`if (${currentAccessor} == null) ${ctx.fail}`);
+        emitPropertyCheck(doc, ctx, currentAccessor, def.property as string | symbol, def.schema as SomeType);
         break;
       case "properties":
-        ctx.readsObj = true;
-        generatePropertiesChecks(doc, ctx, def, currentAccessor);
+        doc.write(`if (${currentAccessor} == null) ${ctx.fail}`);
+        for (const key of Reflect.ownKeys(def.shape)) {
+          emitPropertyCheck(doc, ctx, currentAccessor, key, (def.shape as Record<string | symbol, SomeType>)[key]!);
+        }
         break;
       case "overwrite": {
         const newAccessor = newVar(ctx);
@@ -920,40 +918,18 @@ function generateMimeTypeCheck(
   emitValueSetCheck(doc, ctx, mimeTypes, typeVar);
 }
 
-// asserts each named property in place; children compile assert-only because z.properties never rebuilds its input
-function generatePropertiesChecks(
+// asserts a named property in place; caches the read once so a getter matches runtime
+function emitPropertyCheck(
   doc: Doc,
   ctx: CompileContext,
-  def: checks.$ZodCheckPropertiesDef,
-  accessor: string
+  accessor: string,
+  key: string | symbol,
+  schema: SomeType
 ): void {
-  // matches the runtime gate: the base schema already typed the value, so only a nullish one is rejected
-  doc.write(`if (${accessor} == null) ${ctx.fail}`);
-  const shape = def.shape as Record<string | symbol, SomeType>;
-  for (const key of Reflect.ownKeys(shape)) {
-    // a symbol has no source literal, so it is hoisted as a constant
-    const keyExpr = typeof key === "symbol" ? addConstant(ctx, key) : util.esc(key);
-    // cache the property read so a getter runs exactly once, matching the runtime
-    const inputVar = newVar(ctx);
-    doc.write(`const ${inputVar} = ${accessor}[${keyExpr}];`);
-    compileChild(doc, ctx, shape[key]!, inputVar, false);
-  }
-}
-
-function generatePropertyCheck(
-  doc: Doc,
-  ctx: CompileContext,
-  def: checks.$ZodCheckPropertyDef,
-  accessor: string
-): void {
-  // matches the runtime gate: the base schema already typed the value, so only a nullish one is rejected
-  doc.write(`if (${accessor} == null) ${ctx.fail}`);
-  const key = def.property as string | symbol;
   const keyExpr = typeof key === "symbol" ? addConstant(ctx, key) : util.esc(key);
-  // cache the property read so a getter runs once, matching the runtime
   const inputVar = newVar(ctx);
   doc.write(`const ${inputVar} = ${accessor}[${keyExpr}];`);
-  compileChild(doc, ctx, def.schema as SomeType, inputVar, false);
+  compileChild(doc, ctx, schema, inputVar, false);
 }
 
 function generateOverwriteCheck(
@@ -990,45 +966,32 @@ function pushIssue(this: { issues: unknown[] }, issue: unknown): void {
   this.issues.push(issue);
 }
 
+function emitPredicate(doc: Doc, ctx: CompileContext, fn: unknown, accessor: string, asyncMsg: string): string {
+  if (isAsyncFunction(fn)) throw new ZodCompileAsyncError(asyncMsg);
+  const fnConst = addUserConstant(ctx, fn);
+  const throwAsyncConst = addConstant(ctx, core.throwAsync);
+  const resVar = newVar(ctx);
+  doc.write(`const ${resVar} = ${fnConst}(${accessor});`);
+  // a thenable is truthy so it would otherwise read as a pass; throw rather than INVALID so unions don't swallow async rejections
+  doc.write(`if (${resVar} instanceof Promise) ${throwAsyncConst}(${resVar});`);
+  doc.write(`if (!${resVar}) ${ctx.fail}`);
+  return accessor;
+}
+
 function generateCustomRefineCheck(doc: Doc, ctx: CompileContext, check: CustomCheck, accessor: string): string {
   const def = check._zod.def;
-
   if (def.fn) {
-    // Simple predicate function (from .refine())
-    if (isAsyncFunction(def.fn)) {
-      throw new ZodCompileAsyncError("z.compile: async .refine() predicates are not supported");
-    }
-    const fnConst = addUserConstant(ctx, def.fn);
-    const throwAsyncConst = addConstant(ctx, core.throwAsync);
-    const resVar = newVar(ctx);
-    doc.write(`const ${resVar} = ${fnConst}(${accessor});`);
-    // a thenable is truthy so it would otherwise read as a pass; throw rather than INVALID so unions don't swallow async rejections
-    doc.write(`if (${resVar} instanceof Promise) ${throwAsyncConst}(${resVar});`);
-    doc.write(`if (!${resVar}) ${ctx.fail}`);
-    return accessor;
+    return emitPredicate(doc, ctx, def.fn, accessor, "z.compile: async .refine() predicates are not supported");
   }
   if (check._zod.check) {
-    if (isAsyncFunction(check._zod.check)) {
-      throw new ZodCompileAsyncError("z.compile: async .superRefine() / check functions are not supported");
-    }
-    // SuperRefine or other check function - need to spoof context Create a helper that runs the check and returns true if no issues
-    const checkFn = check._zod.check;
-    // `$RefinementCtx` extends the parse payload, so a check may rewrite
-    // `ctx.value` as well as push issues — `.superRefine((v, ctx) => { ctx.value =
-    // v.trim() })` is a value transform. Returning only a boolean discarded that
-    // write and emitted the untrimmed input. Hand the value back and thread it on.
-    const helperFn = (value: unknown): unknown => {
-      const fakePayload = { value, issues: [] as unknown[], addIssue: pushIssue };
-      const result = checkFn(fakePayload);
-      // Throw rather than return INVALID: the interpreter throws here, and a union would read INVALID as a rejected branch.
-      if (result instanceof Promise) core.throwAsync(result);
-      return fakePayload.issues.length === 0 ? fakePayload.value : INVALID;
-    };
-    const helperConst = addUserConstant(ctx, helperFn);
-    const outVar = newVar(ctx);
-    doc.write(`const ${outVar} = ${helperConst}(${accessor});`);
-    doc.write(`if (${outVar} === INVALID) ${ctx.fail}`);
-    return outVar;
+    return emitTransform(
+      doc,
+      ctx,
+      check._zod.check as any,
+      accessor,
+      "z.compile: async .superRefine() / check functions are not supported",
+      true
+    );
   }
   throw new ZodCompileUnsupportedError("custom check without a predicate or check function");
 }
@@ -1157,16 +1120,7 @@ function generateStringFormatCheck(
     ) {
       return emitRe(pat);
     }
-    if (isAsyncFunction(customFn)) {
-      throw new ZodCompileAsyncError(`z.compile: async string format "${fmt}" is not supported`);
-    }
-    const fnConst = addUserConstant(ctx, customFn);
-    const throwAsyncConst = addConstant(ctx, core.throwAsync);
-    const resVar = newVar(ctx);
-    doc.write(`const ${resVar} = ${fnConst}(${accessor});`);
-    doc.write(`if (${resVar} instanceof Promise) ${throwAsyncConst}(${resVar});`);
-    doc.write(`if (!${resVar}) ${ctx.fail}`);
-    return accessor;
+    return emitPredicate(doc, ctx, customFn, accessor, `z.compile: async string format "${fmt}" is not supported`);
   }
 
   // Some string formats do runtime validation beyond their advertised pattern. For cheap pure utility checks, hoist the runtime function and call it so the fast path stays correct without cloning the utility logic into codegen.
@@ -1381,7 +1335,6 @@ function generateCheck(
       knownType = "number";
       break;
     case "date":
-      ctx.readsObj = true;
       doc.write(`if (!(${accessor} instanceof Date) || Number.isNaN(${accessor}.getTime())) ${ctx.fail}`);
       typeAccessor = accessor;
       knownType = "date";
@@ -1421,7 +1374,6 @@ function generateCheck(
         break;
       }
       const innerOut = generateCheck(doc, ctx, inner, accessor, true);
-      if (!canSkipFreeze(inner)) ctx.readsObj = true;
       // Runtime freezes the parsed value (schemas.ts handleReadonlyResult).
       if (!buildsValue) {
         doc.write(`Object.freeze(${innerOut});`);
@@ -1471,7 +1423,6 @@ function generateCheck(
       hasSize = true;
       break;
     case "file":
-      ctx.readsObj = true;
       // match runtime $ZodFile without duck-typing or throwing ReferenceError when global File is absent
       doc.write(`if (typeof File === "undefined" || !(${accessor} instanceof File)) ${ctx.fail}`);
       typeAccessor = accessor;
@@ -2435,7 +2386,6 @@ function generateDiscriminatedUnionCheck(
     return buildsValue ? accessor : null;
   }
 
-  ctx.readsObj = true;
   doc.write(`if (typeof ${accessor} !== "object" || ${accessor} === null || Array.isArray(${accessor})) ${ctx.fail}`);
   const discVar = newVar(ctx);
   const outputVar = buildsValue ? newVar(ctx) : null;
@@ -2853,25 +2803,19 @@ function emitOwnKeys(
   const iVar = newVar(ctx);
   if (symsVar) doc.write(`const ${symsVar} = Object.getOwnPropertySymbols(${accessor});`);
   doc.write(`const ${keysVar} = Object.getOwnPropertyNames(${accessor});`);
-  doc.write(`for (let ${iVar} = 0; ${iVar} < ${keysVar}.length; ${iVar}++) {`);
-  doc.indented((d) => {
-    d.write(`const ${kVar} = ${keysVar}[${iVar}];`);
-    d.write(`if (!${propIsEnumerableConst}.call(${accessor}, ${kVar})) continue;`);
-    body(d);
-  });
-  doc.write(`}`);
+  const loop = (d: Doc, arr: string, run: (d2: Doc) => void) => {
+    d.write(`for (let ${iVar} = 0; ${iVar} < ${arr}.length; ${iVar}++) {`);
+    d.indented((d2) => {
+      d2.write(`const ${kVar} = ${arr}[${iVar}];`);
+      d2.write(`if (!${propIsEnumerableConst}.call(${accessor}, ${kVar})) continue;`);
+      run(d2);
+    });
+    d.write(`}`);
+  };
+  loop(doc, keysVar, body);
   if (symsVar) {
     doc.write(`if (${symsVar}.length > 0) {`);
-    doc.indented((d) => {
-      d.write(`for (let ${iVar} = 0; ${iVar} < ${symsVar}.length; ${iVar}++) {`);
-      d.indented((d2) => {
-        d2.write(`const ${kVar} = ${symsVar}[${iVar}];`);
-        d2.write(`if (!${propIsEnumerableConst}.call(${accessor}, ${kVar})) continue;`);
-        if (typeof onSymbol === "string") d2.write(onSymbol);
-        else body(d2);
-      });
-      d.write(`}`);
-    });
+    doc.indented((d) => loop(d, symsVar, typeof onSymbol === "string" ? (d2) => d2.write(onSymbol) : body));
     doc.write(`}`);
   }
 }
@@ -2920,22 +2864,17 @@ function generateSetCheck(
   const valVar = newVar(ctx);
   const bodyDoc = new Doc();
   const prevDefinite = ctx.definite;
-  const prevReadsObj = ctx.readsObj;
   ctx.definite = true;
-  ctx.readsObj = false;
   let valOutput: string | null;
   let innerDefinite = false;
-  let innerReadsObj = true;
   try {
     valOutput = generateCheck(bodyDoc, ctx, def.valueType, valVar, buildsValue);
     innerDefinite = ctx.definite;
-    innerReadsObj = !!ctx.readsObj;
   } finally {
     ctx.definite = prevDefinite && innerDefinite;
-    ctx.readsObj = prevReadsObj || innerReadsObj;
   }
 
-  if (outputVar && innerDefinite && !innerReadsObj && valOutput === valVar) {
+  if (outputVar && innerDefinite && valOutput === valVar && canSkipFreeze(def.valueType)) {
     // pure pass-through elements on a genuine Set can validate first and clone via V8's fast Set constructor
     const fastVar = newVar(ctx);
     const hasOwnConst = addConstant(ctx, hasOwn);
@@ -2980,17 +2919,18 @@ function generateTemplateLiteralCheck(doc: Doc, ctx: CompileContext, schema: Som
 function emitTransform(
   doc: Doc,
   ctx: CompileContext,
-  transformFn: (value: unknown, payload: unknown) => unknown,
+  transformFn: (value: unknown, payload?: unknown) => unknown,
   accessor: string,
-  asyncMsg: string
+  asyncMsg: string,
+  isCheck = false
 ): string {
   if (isAsyncFunction(transformFn)) throw new ZodCompileAsyncError(asyncMsg);
-  // spoofed payload preserves addIssue reporting while letting throws propagate like the interpreter
+  // spoofed payload preserves addIssue/value rewrites while letting throws propagate like the interpreter
   const helperFn = (value: unknown): unknown => {
     const fakePayload = { value, issues: [] as unknown[], addIssue: pushIssue };
-    const result = transformFn(value, fakePayload);
+    const result = isCheck ? transformFn(fakePayload) : transformFn(value, fakePayload);
     if (result instanceof Promise) core.throwAsync(result);
-    return fakePayload.issues.length === 0 ? result : INVALID;
+    return fakePayload.issues.length === 0 ? (isCheck ? fakePayload.value : result) : INVALID;
   };
   const helperConst = addUserConstant(ctx, helperFn);
   const outputVar = newVar(ctx);
@@ -3023,23 +2963,8 @@ function isAsyncFunction(fn: unknown): boolean {
 
 function generateCustomCheck(doc: Doc, ctx: CompileContext, schema: SomeType, accessor: string): string {
   const def = schema._zod.def as unknown as { fn?: (value: unknown) => boolean };
-
-  if (def.fn) {
-    // Check for async function
-    if (isAsyncFunction(def.fn)) {
-      throw new ZodCompileAsyncError("z.compile: async custom predicates are not supported");
-    }
-    // Custom schema with a predicate function (e.g. z.instanceof). `isAsyncFunction` above is syntactic, so a plain function returning a promise reaches here, and a promise is truthy — it would read as a pass where the interpreter throws.
-    const fnConst = addUserConstant(ctx, def.fn);
-    const throwAsyncConst = addConstant(ctx, core.throwAsync);
-    const resVar = newVar(ctx);
-    doc.write(`const ${resVar} = ${fnConst}(${accessor});`);
-    doc.write(`if (${resVar} instanceof Promise) ${throwAsyncConst}(${resVar});`);
-    doc.write(`if (!${resVar}) ${ctx.fail}`);
-  } else {
-    throw new ZodCompileUnsupportedError("custom schema without a predicate function");
-  }
-  return accessor;
+  if (!def.fn) throw new ZodCompileUnsupportedError("custom schema without a predicate function");
+  return emitPredicate(doc, ctx, def.fn, accessor, "z.compile: async custom predicates are not supported");
 }
 
 // runtime helper for compiled catch, throwing $ZodAsyncError on sync async results
