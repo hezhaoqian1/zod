@@ -25,6 +25,7 @@ function inSide(def: core.$ZodPipeDef): core.$ZodType {
 }
 
 /** See `classic/in-out.ts`. */
+// @__NO_SIDE_EFFECTS__
 export function input<T extends core.$ZodType>(schema: T): schemas.ZodMiniType<core.input<T>, core.input<T>> {
   return visit(schema, {
     pipe: (s) => inSide(s._zod.def),
@@ -36,6 +37,7 @@ export function input<T extends core.$ZodType>(schema: T): schemas.ZodMiniType<c
 }
 
 /** See `classic/in-out.ts`. */
+// @__NO_SIDE_EFFECTS__
 export function output<T extends core.$ZodType>(schema: T): schemas.ZodMiniType<core.output<T>, core.output<T>> {
   return visit(schema, {
     pipe: (s) => outSide(s._zod.def),

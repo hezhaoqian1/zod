@@ -25,6 +25,7 @@ function inSide(def: core.$ZodPipeDef): core.$ZodType {
 }
 
 /** Returns a copy of the schema with every pipe replaced by its input side. A codec's checks are dropped: they constrain the decoded value the input side never produces. */
+// @__NO_SIDE_EFFECTS__
 export function input<T extends core.$ZodType>(schema: T): schemas.ZodType<core.input<T>, core.input<T>> {
   return visit(schema, {
     pipe: (s) => inSide(s._zod.def),
@@ -36,6 +37,7 @@ export function input<T extends core.$ZodType>(schema: T): schemas.ZodType<core.
 }
 
 /** Returns a copy of the schema with every pipe replaced by its output side, carrying over the pipe's own checks. */
+// @__NO_SIDE_EFFECTS__
 export function output<T extends core.$ZodType>(schema: T): schemas.ZodType<core.output<T>, core.output<T>> {
   return visit(schema, {
     pipe: (s) => outSide(s._zod.def),

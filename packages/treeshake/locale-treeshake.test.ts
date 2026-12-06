@@ -147,16 +147,35 @@ it("ships no circular runtime imports in built v4 ESM or CJS graphs (#6724)", as
 it("drops unused zod/mini factory calls annotated with @__NO_SIDE_EFFECTS__", async () => {
   const code = await bundle(`
     import * as z from "zod/mini";
+    import * as c from "zod/v4/core";
     const a = z.int();
     const b = z.float32();
-    const c = z.int64();
+    const c1 = z.int64();
     const d = z.xor([z.string(), z.number()]);
     const e = z.looseRecord(z.string(), z.number());
     const f = z.nativeEnum({ A: "a" });
     const g = z.stringbool();
+    const u = z.object({ a: z.string() });
+    const p = z.deepPartial(u);
+    const i = z.input(u);
+    const o = z.output(u);
+    const m = z.describe("x");
+    const n = z.meta({ id: "x" });
+    const ce = c._nativeEnum(c.$ZodEnum, { A: "a" });
+    const cx = c._xor(c.$ZodXor, [c._string(c.$ZodString)]);
     export const ok = 1;
   `);
-  for (const sym of ["ZodMiniNumberFormat", "ZodMiniXor", "ZodMiniRecord", "ZodMiniEnum", "ZodMiniCodec"]) {
+  for (const sym of [
+    "ZodMiniNumberFormat",
+    "ZodMiniXor",
+    "ZodMiniRecord",
+    "ZodMiniEnum",
+    "ZodMiniCodec",
+    "ZodMiniObject",
+    "$ZodRegistry",
+    "$ZodEnum",
+    "$ZodXor",
+  ]) {
     expect(code).not.toContain(sym);
   }
 });

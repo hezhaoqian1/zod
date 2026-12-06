@@ -1011,7 +1011,7 @@ export interface $ZodCheckEndsWithInternals extends $ZodCheckInternals<string> {
   issc: errors.$ZodIssueInvalidStringFormat;
 }
 
-export interface $ZodCheckEndsWith extends $ZodCheckInternals<string> {
+export interface $ZodCheckEndsWith extends $ZodCheck<string> {
   _zod: $ZodCheckEndsWithInternals;
 }
 
@@ -1331,6 +1331,7 @@ export type $ZodChecks =
   | $ZodCheckLengthEquals
   | $ZodCheckStringFormat
   | $ZodCheckProperty
+  | $ZodCheckProperties
   | $ZodCheckMimeType
   | $ZodCheckOverwrite;
 

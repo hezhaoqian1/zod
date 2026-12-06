@@ -1211,6 +1211,7 @@ export function _union<const T extends readonly schemas.$ZodObject[]>(
 
 // ZodXor
 export type $ZodXorParams = TypeParams<schemas.$ZodXor, "options">;
+// @__NO_SIDE_EFFECTS__
 export function _xor<const T extends readonly schemas.$ZodObject[]>(
   Class: util.SchemaClass<schemas.$ZodXor>,
   options: T,
@@ -1394,7 +1395,6 @@ export function _enum(Class: util.SchemaClass<schemas.$ZodEnum>, values: any, pa
   ) as any;
 }
 
-// @__NO_SIDE_EFFECTS__
 /** @deprecated This API has been merged into `z.enum()`. Use `z.enum()` instead.
  *
  * ```ts
@@ -1402,6 +1402,7 @@ export function _enum(Class: util.SchemaClass<schemas.$ZodEnum>, values: any, pa
  * z.enum(Colors);
  * ```
  */
+// @__NO_SIDE_EFFECTS__
 export function _nativeEnum<T extends util.EnumLike>(
   Class: util.SchemaClass<schemas.$ZodEnum>,
   entries: T,

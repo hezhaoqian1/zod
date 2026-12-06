@@ -100,6 +100,7 @@ export type DeepPartial<T extends core.SomeType> = T extends any
   : never;
 
 /** Returns a copy of the schema with every nested object's properties made optional. */
+// @__NO_SIDE_EFFECTS__
 export function deepPartial<T extends core.SomeType>(schema: T): DeepPartial<T> {
   return visit(schema, {
     object: (s) => (s as schemas.ZodObject).partial(),

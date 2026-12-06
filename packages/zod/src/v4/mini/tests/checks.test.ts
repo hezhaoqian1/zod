@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, expectTypeOf, test } from "vitest";
 import * as z from "../index.js";
 
 // lt;
@@ -106,7 +106,11 @@ test("z.startsWith", () => {
 
 // endsWith;
 test("z.endsWith", () => {
-  const a = z.string().check(z.endsWith("asdf"));
+  const ew = z.endsWith("asdf");
+  expectTypeOf(ew).toExtend<z.core.$ZodCheck<string>>();
+  // @ts-expect-error $ZodCheckEndsWith must not inherit $ZodCheckInternals fields at top level
+  void ew.def;
+  const a = z.string().check(ew);
   z.parse(a, "asdf");
   z.parse(a, "qqqasdf");
   expect(z.safeParse(a, "asdfqqq")).toMatchObject({ success: false });
@@ -141,6 +145,7 @@ test("z.overwrite", () => {
 // property
 
 test("z.properties", () => {
+  expectTypeOf<z.core.$ZodCheckProperties>().toExtend<z.core.$ZodChecks>();
   const a = z.instanceof(URL).check(...z.properties({ protocol: z.literal("https:"), hostname: z.string() }));
   expect(z.safeParse(a, new URL("https://example.com")).success).toEqual(true);
   expect(z.safeParse(a, new URL("http://example.com")).error!.issues.map((i) => i.path)).toEqual([["protocol"]]);

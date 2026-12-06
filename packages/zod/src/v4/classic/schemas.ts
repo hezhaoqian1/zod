@@ -3098,8 +3098,7 @@ export function superRefine<T>(
 }
 
 // Re-export describe and meta from core
-export const describe = core.describe;
-export const meta = core.meta;
+export { describe, meta } from "../core/index.js";
 
 type ZodInstanceOfParams = core.Params<
   ZodCustom,

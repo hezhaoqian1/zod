@@ -1458,10 +1458,8 @@ export function hide<T>(inst: object, key: PropertyKey, value: T): T {
 }
 
 /** Adds members a table derives from the instance: each builds on first read and shadows as own data, and assignment shadows the same way, as when these were own properties. */
-export /*@__NO_SIDE_EFFECTS__*/ function derived<T>(
-  computes: { [K in keyof T]?: (inst: T) => T[K] },
-  table: ProtoOf<T>
-): ProtoOf<T> {
+// @__NO_SIDE_EFFECTS__
+export function derived<T>(computes: { [K in keyof T]?: (inst: T) => T[K] }, table: ProtoOf<T>): ProtoOf<T> {
   for (const key in computes) {
     const compute = computes[key]!;
     // an object literal's accessor is configurable and enumerable, and `members` copies the descriptor as written

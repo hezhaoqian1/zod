@@ -97,6 +97,7 @@ export type DeepPartial<T extends core.SomeType> = T extends any
   : never;
 
 /** See `classic/deep-partial.ts`. Mini variant uses `mini.partial(...)`. */
+// @__NO_SIDE_EFFECTS__
 export function deepPartial<T extends core.SomeType>(schema: T): DeepPartial<T> {
   return visit(schema, {
     object: (s) => schemas.partial(s as schemas.ZodMiniObject),
