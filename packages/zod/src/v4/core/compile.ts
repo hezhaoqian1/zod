@@ -407,7 +407,7 @@ function trackBails(ctx: CompileContext, gen: () => void): boolean {
   return bails;
 }
 
-/** Emits a labeled attempt block without allocating an IIFE closure, redirecting failure jumps to `break <label>;`; returns true when `INVALID` cannot prove a non-throwing runtime rejection. */
+/** Emits a labeled attempt block without allocating an IIFE closure, redirecting failure jumps to `break <label>;`; returns true when `INVALID` can be a bail-out rather than a definite rejection. */
 function emitAttempt(
   doc: Doc,
   ctx: CompileContext,
@@ -418,12 +418,9 @@ function emitAttempt(
 ): boolean {
   const label = newVar(ctx);
   const prevFail = ctx.fail;
-  const prevDefinite = ctx.definite;
   ctx.fail = `break ${label};`;
-  ctx.definite = true;
   doc.write(`${prefix}${label}: {`);
   let bails = false;
-  let innerDefinite = false;
   try {
     bails = trackBails(ctx, () =>
       doc.indented((d) => {
@@ -431,13 +428,11 @@ function emitAttempt(
         d.write(buildsValue ? `${outputVar} = ${res};` : `${outputVar} = true;`);
       })
     );
-    innerDefinite = ctx.definite;
   } finally {
     ctx.fail = prevFail;
-    ctx.definite = prevDefinite && innerDefinite;
   }
   doc.write(`}`);
-  return bails || !innerDefinite;
+  return bails;
 }
 
 // runs a child schema synchronously as a black box, throwing $ZodAsyncError on async results
@@ -599,6 +594,9 @@ function generateChecks(
   const schemaChecks = schema._zod.def.checks as SupportedCheck[] | undefined;
   if (!schemaChecks || schemaChecks.length === 0) return accessor;
 
+  // any earlier continuable check (including baked-in formats and containers) can let runtime reach a later throwing callback
+  let priorContinuable =
+    (schema._zod.def as { format?: string }).format !== undefined || !knownType || knownType === "array";
   let currentAccessor = accessor;
   const emitGuarded = (guard: boolean, prop: "length" | "size", body: (d: Doc) => void) => {
     if (guard) {
@@ -619,6 +617,8 @@ function generateChecks(
     if (when && !(isSize ? when === util.whenHasSize : isLen && when === util.whenHasLength)) {
       throw new ZodCompileUnsupportedError(`check with a custom "when" condition`);
     }
+    const prevDef = ctx.definite;
+    ctx.definite = true;
     switch (def.check) {
       case "greater_than":
       case "less_than": {
@@ -752,6 +752,9 @@ function generateChecks(
         throw new ZodCompileUnsupportedError(`check type ${(def as { check: string }).check}`);
       }
     }
+    if (priorContinuable && !ctx.definite) ctx.bails = true;
+    ctx.definite = prevDef && ctx.definite;
+    priorContinuable = true;
   }
 
   return currentAccessor;
@@ -1161,22 +1164,21 @@ function generateStringFormatCheck(
     const protocolConst = addConstant(ctx, urlProtocolOk);
     const trimVar = newVar(ctx);
     const urlVar = newVar(ctx);
-    const outputVar = needsValue ? newVar(ctx) : null;
-    if (outputVar) doc.write(`let ${outputVar};`);
+    doc.write(`let ${trimVar}, ${urlVar};`);
     doc.write("try {");
-    doc.write(`const ${trimVar} = ${accessor}.trim();`);
-    doc.write(`const ${urlVar} = ${parseConst}(${trimVar}, ${defConst});`);
+    doc.write(`${trimVar} = ${accessor}.trim();`);
+    doc.write(`${urlVar} = ${parseConst}(${trimVar}, ${defConst});`);
     doc.write(`if (typeof ${urlVar} === "number") ${ctx.fail}`);
     doc.write(`if (${urlVar} !== true) {`);
     doc.write(`if (${defConst}.hostname && !${hostnameConst}(${urlVar}, ${defConst}.hostname)) ${ctx.fail}`);
     doc.write(`if (${defConst}.protocol && !${protocolConst}(${urlVar}, ${defConst}.protocol)) ${ctx.fail}`);
     doc.write("}");
-    if (outputVar) {
-      doc.write(
-        `${outputVar} = ${defConst}.normalize && ${urlVar} !== true ? ${urlVar}.href : ${addConstant(ctx, stripTabAndNewline)}(${trimVar});`
-      );
-    }
     doc.write(`} catch { ${ctx.fail} }`);
+    if (!needsValue) return null;
+    const outputVar = newVar(ctx);
+    doc.write(
+      `const ${outputVar} = ${defConst}.normalize && ${urlVar} !== true ? ${urlVar}.href : ${addConstant(ctx, stripTabAndNewline)}(${trimVar});`
+    );
     return outputVar;
   }
 
@@ -2744,7 +2746,7 @@ function generateRecordCheck(
 
   // key compiles in its own context so propagate definite/bails flags to parent
   const keyFn = compileFn(def.keyType);
-  const keyDefinite = !keyFn.bails && keyFn.definite !== false;
+  const keyDefinite = !keyFn.bails;
   if (keyFn.definite === false) ctx.definite = false;
   if (keyFn.bails) ctx.bails = true;
   const keyFast = addConstant(ctx, keyFn);

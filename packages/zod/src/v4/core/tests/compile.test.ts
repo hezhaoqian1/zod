@@ -3612,6 +3612,7 @@ test("compiled Date comparisons, array/tuple length checks, and non-global regex
     ],
     [z.tuple([z.string().min(5).refine(boom).prefault("hi").optional()]), []],
     [z.union([z.string().min(5).refine(boom), z.string()]), "hi"],
+    [z.union([z.email().refine(boom), z.string()]), "bad"],
     [z.looseRecord(z.string().min(5).refine(boom), z.number()), { hi: "x" }],
   ];
   for (const [s, input] of cases) {
