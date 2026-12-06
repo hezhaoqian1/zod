@@ -808,3 +808,74 @@ test("runChecks abort and when gating with continue, explicit abort, and direct 
   expect(z.set(z.string()).min(1).safeParse(null).success).toBe(false);
   expect(z.set(z.string()).min(1).safeParse(undefined).success).toBe(false);
 });
+
+test("classic _fastCheckedRun matches full check semantics across 1..3 checks, wrappers, overwrite, async, encode, and skipChecks", async () => {
+  // 1..3 check standalone, array, default, optional, and format+check combinations
+  const s3 = z.number().int().min(1).max(10);
+  const arr = z.array(z.string().min(2).max(5));
+  const def = s3.default(5);
+  const em = z.email().min(12);
+  expect(s3.parse(7)).toBe(7);
+  expect(s3.safeParse(0).success).toBe(false);
+  expect(s3.safeParse(11).success).toBe(false);
+  expect(s3.safeParse(2.5).success).toBe(false);
+  expect(arr.parse(["ab", "cde"])).toEqual(["ab", "cde"]);
+  expect(arr.safeParse(["a"]).success).toBe(false);
+  expect(def.parse(undefined)).toBe(5);
+  expect(def.parse(3)).toBe(3);
+  expect(def.safeParse(99).success).toBe(false);
+  expect(em.parse("alice@example.com")).toBe("alice@example.com");
+  expect(em.safeParse("a@b.co").success).toBe(false);
+
+  // overwrite changing value type before whenHasLength and non-number .length/.size parity
+  const ov = z
+    .any()
+    .overwrite(() => "ab")
+    .check(z.minLength(5));
+  expect(ov.safeParse(123).success).toBe(false);
+  expect(z.any().check(z.minLength(1)).safeParse({ length: "hello" }).success).toBe(false);
+  expect(z.any().check(z.minSize(1)).safeParse({ size: null }).success).toBe(false);
+
+  // whenHasLength check mutating payload.value to null before trailing length check
+  const mutLen = z.check<any>((p) => {
+    p.value = null;
+  });
+  mutLen._zod.def.when = z.util.whenHasLength;
+  expect(z.any().check(mutLen, z.maxLength(5)).parse("abc")).toBeNull();
+
+  // multi-issue accumulation vs mid-chain abort + async mid-chain continuation
+  const multi = z.string().min(5).startsWith("z").endsWith("!");
+  const rMulti = multi.safeParse("ab");
+  expect(rMulti.success).toBe(false);
+  if (!rMulti.success) expect(rMulti.error.issues.length).toBe(3);
+
+  const ab = z.string().min(5, { abort: true }).startsWith("z").endsWith("!");
+  const rAb = ab.safeParse("ab");
+  expect(rAb.success).toBe(false);
+  if (!rAb.success) expect(rAb.error.issues.length).toBe(1);
+
+  const asyncMid = z
+    .string()
+    .min(2)
+    .refine(async (v) => v.startsWith("a"), "starts-a")
+    .max(4);
+  expect(() => asyncMid.parse("abc")).toThrow();
+  expect(await asyncMid.parseAsync("abc")).toBe("abc");
+  const rAsync = await asyncMid.safeParseAsync("bcdef");
+  expect(rAsync.success).toBe(false);
+  if (!rAsync.success) expect(rAsync.error.issues.length).toBe(2);
+
+  // backward encode (sync & async codec) and direct skipChecks
+  expect(z.encode(s3, 5)).toBe(5);
+  expect(() => z.encode(s3, 99)).toThrow();
+  const strToNum = z.codec(z.string(), s3, {
+    decode: (s) => Number(s),
+    encode: (n) => String(n),
+  });
+  expect(z.encode(strToNum, 5)).toBe("5");
+  expect(() => z.encode(strToNum, 99)).toThrow();
+  expect(await z.encodeAsync(strToNum, 5)).toBe("5");
+  const skipped = s3._zod.run({ value: 99, issues: [] }, { async: false, skipChecks: true }) as any;
+  expect(skipped.issues.length).toBe(0);
+  expect(skipped.value).toBe(99);
+});
