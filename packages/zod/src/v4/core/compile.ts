@@ -608,6 +608,7 @@ function generateChecks(
     switch (def.check) {
       case "greater_than":
       case "less_than": {
+        if (!knownType) ctx.definite = false;
         const op = def.check === "greater_than" ? (def.inclusive ? ">=" : ">") : def.inclusive ? "<=" : "<";
         doc.write(
           `if (!(${comparisonAccessor(currentAccessor, def.value, knownType)} ${op} ${comparisonOperand(ctx, def.value)})) ${ctx.fail}`
@@ -657,6 +658,7 @@ function generateChecks(
         break;
       }
       case "string_format":
+        if (knownType !== "string") ctx.definite = false;
         currentAccessor = generateStringFormatCheck(doc, ctx, def, currentAccessor, true, knownType === "string");
         break;
       case "custom": {
@@ -2175,6 +2177,7 @@ function generateTupleCheck(
 
   if (optoutStart < items.length) {
     const tailLabel = newVar(ctx);
+    const pendingBreaks: number[] = [];
     doc.write(`${tailLabel}: {`);
     doc.indented((d) => {
       for (let i = optoutStart; i < items.length; i++) {
@@ -2190,6 +2193,7 @@ function generateTupleCheck(
         d.indented((d2) => {
           // middle rung supplies nothing when absent so truncate the rest of the optional tail
           if (dropsWhenAbsent(itemSchema)) {
+            pendingBreaks.length = 0;
             d2.write(`break ${tailLabel};`);
             return;
           }
@@ -2197,10 +2201,25 @@ function generateTupleCheck(
           const branchVar = newVar(ctx);
           d2.write(`const ${elemVar} = undefined;`);
           d2.write(`let ${branchVar} = INVALID;`);
+          const prevDef = ctx.definite;
+          ctx.definite = true;
           const bails = emitAttempt(d2, ctx, branchVar, (d3) => compileChild(d3, ctx, itemSchema, elemVar, true));
+          if (!ctx.definite && pendingBreaks.length > 0) {
+            // runtime evaluates all consecutive absent defaulted slots before truncating, so earlier failures must bail
+            for (const idx of pendingBreaks) {
+              d2.content[idx] = d2.content[idx]!.replace(`break ${tailLabel};`, ctx.fail);
+            }
+            pendingBreaks.length = 0;
+            ctx.bails = true;
+          }
+          ctx.definite = prevDef && ctx.definite;
           // a bail-out is not the failure an absent slot truncates on
-          if (bails) d2.write(`if (${branchVar} === INVALID) ${ctx.fail}`);
-          d2.write(`if (${branchVar} === INVALID) break ${tailLabel};`);
+          if (bails) {
+            d2.write(`if (${branchVar} === INVALID) ${ctx.fail}`);
+          } else {
+            pendingBreaks.push(d2.content.length);
+            d2.write(`if (${branchVar} === INVALID) break ${tailLabel};`);
+          }
           if (outputVar) d2.write(`${outputVar}[${i}] = ${branchVar};`);
         });
         d.write(`}`);

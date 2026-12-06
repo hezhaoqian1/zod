@@ -3665,6 +3665,59 @@ test("compiled Date comparisons, array/tuple length checks, and non-global regex
     expect(() => s.safeParse(input)).toThrow("boom");
     expect(() => compile(s, { strict: true }).safeParse(input)).toThrow("boom");
   }
+  // tuple optional tail bails instead of truncating when a later consecutive defaulted slot is non-definite
+  for (const head of [
+    z
+      .string()
+      .refine(() => false)
+      .prefault("hi")
+      .exactOptional(),
+    z.string().min(5).prefault("hi").exactOptional(),
+  ]) {
+    const tupBoom = z.tuple([
+      head,
+      z
+        .string()
+        .default(boom as unknown as () => string)
+        .optional(),
+    ]);
+    const cTupBoom = compile(tupBoom, { strict: true });
+    expect(() => tupBoom.safeParse([])).toThrow("boom");
+    expect(() => cTupBoom.safeParse([])).toThrow("boom");
+    expect(() => cTupBoom.parse([])).toThrow("boom");
+    expect(() => z.validate(cTupBoom, [])).toThrow("boom");
+  }
+  const tupRo = z.tuple([
+    z.string().min(5).prefault("hi").exactOptional(),
+    z
+      .any()
+      .default(() => new Uint8Array(1))
+      .readonly()
+      .optional(),
+  ]);
+  expect(() => tupRo.safeParse([])).toThrow(TypeError);
+  expect(() => compile(tupRo, { strict: true }).safeParse([])).toThrow(TypeError);
+  const tupMiddleRung = z.tuple([
+    z.string().min(5).prefault("hi").exactOptional(),
+    z.string().optional(),
+    z
+      .string()
+      .default(boom as unknown as () => string)
+      .optional(),
+  ]);
+  expect(tupMiddleRung.parse([])).toEqual([]);
+  expect(compile(tupMiddleRung, { strict: true }).parse([])).toEqual([]);
+
+  // unguarded gt/lt and string_format checks on z.any() clear definite so runtime TypeError survives sibling failures
+  const anyGt = z.object({ a: z.number(), b: z.any().check(z.gt(5)) }).catch({ a: 0, b: 0 });
+  expect(() => anyGt.safeParse({ a: "bad", b: Symbol() })).toThrow(TypeError);
+  expect(() => compile(anyGt, { strict: true }).safeParse({ a: "bad", b: Symbol() })).toThrow(TypeError);
+  for (const ch of [z.startsWith("a"), z.endsWith("a"), z.includes("a")]) {
+    const anyStr = z.object({ a: z.number(), b: z.any().check(ch) }).catch({ a: 0, b: "" });
+    expect(() => anyStr.safeParse({ a: "bad", b: 123 })).toThrow(TypeError);
+    expect(() => compile(anyStr, { strict: true }).safeParse({ a: "bad", b: 123 })).toThrow(TypeError);
+  }
+
   // readonly on caller-owned values marks definite=false so Object.freeze TypeError (e.g. TypedArray) survives sibling failures
   const roObj = z.object({ a: z.number(), b: z.any().readonly() }).catch({ a: 0, b: 0 });
   expect(() => roObj.safeParse({ a: "bad", b: new Uint8Array(1) })).toThrow(TypeError);
