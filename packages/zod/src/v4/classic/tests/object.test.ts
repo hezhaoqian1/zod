@@ -1373,3 +1373,93 @@ test("JIT identity catchall fastpath matches jitless across <=8, >8, empty, symb
   expect(refLoose.safeParse({ a: "ok", x: "bad" }).success).toBe(false);
   expect(checkedExtra).toBeGreaterThanOrEqual(2);
 });
+
+test("JIT direct fastpass dispatch and fallback semantics", async () => {
+  // symmetric direct fastpass: non-object, undefined ctx, jitless, and backward encode after compile
+  const sym = z.object({ a: z.string(), b: z.number() });
+  const beforeParse = sym._zod.parse;
+  expect((sym._zod.parse({ value: { a: "x", b: 1 }, issues: [] }, { async: false }) as any).value).toEqual({
+    a: "x",
+    b: 1,
+  });
+  expect(sym._zod.parse).not.toBe(beforeParse);
+  expect(sym.parse({ a: "y", b: 2 })).toEqual({ a: "y", b: 2 });
+  for (const bad of [null, undefined, 123, [], "x"]) {
+    expect((sym._zod.parse({ value: bad, issues: [] }, { async: false }) as any).issues.length).toBeGreaterThan(0);
+    expect(sym.safeParse(bad).success).toBe(false);
+    expect(sym.safeParse(bad, { jitless: true }).success).toBe(false);
+  }
+  expect((sym._zod.parse({ value: null, issues: [] }, undefined as any) as any).issues.length).toBeGreaterThan(0);
+  expect(sym.parse({ a: "z", b: 3 }, { jitless: true })).toEqual({ a: "z", b: 3 });
+  expect(z.encode(sym, { a: "e", b: 4 })).toEqual({ a: "e", b: 4 });
+
+  // asymmetric direct fastpass: forward-first and backward-first parity with jitless
+  const strToNum = z.codec(z.string(), z.number(), {
+    decode: (s) => Number(s),
+    encode: (n) => String(n),
+  });
+  const mkAsym = () => z.object({ a: strToNum, b: z.number().default(7) });
+  const fwdFirst = mkAsym();
+  expect(fwdFirst.parse({ a: "5" })).toEqual({ a: 5, b: 7 });
+  expect(z.encode(fwdFirst, { a: 5, b: 7 })).toEqual({ a: "5", b: 7 });
+  expect(z.encode(fwdFirst, { a: 9, b: 2 })).toEqual({ a: "9", b: 2 });
+  expect(fwdFirst.safeParse(null).success).toBe(false);
+  expect(fwdFirst.parse({ a: "8" }, { jitless: true })).toEqual({ a: 8, b: 7 });
+
+  const backFirst = mkAsym();
+  expect(z.encode(backFirst, { a: 3, b: 4 })).toEqual({ a: "3", b: 4 });
+  expect(z.encode(backFirst, { a: 6, b: 8 })).toEqual({ a: "6", b: 8 });
+  expect(backFirst.parse({ a: "10" })).toEqual({ a: 10, b: 7 });
+  expect(backFirst.safeParse([]).success).toBe(false);
+
+  // checked child object inside parent (both unwarmed and pre-warmed orders)
+  for (const prewarm of [false, true]) {
+    let calls = 0;
+    const child = z.object({ n: z.number() }).refine((v) => {
+      calls++;
+      return v.n > 0;
+    });
+    if (prewarm) expect(child.parse({ n: 1 })).toEqual({ n: 1 });
+    const parent = z.object({ c: child });
+    expect(parent.parse({ c: { n: 2 } })).toEqual({ c: { n: 2 } });
+    expect(parent.parse({ c: { n: 3 } })).toEqual({ c: { n: 3 } });
+    expect(parent.safeParse({ c: { n: 0 } }).success).toBe(false);
+    expect(parent.safeParse({ c: null }).success).toBe(false);
+    expect(calls).toBeGreaterThanOrEqual(prewarm ? 4 : 3);
+  }
+
+  // non-recursive lazy unwraps on call #2 without breaking non-object rejection; cyclic stays memoized
+  const nonRec = z.object({ x: z.lazy(() => z.string()) });
+  expect(nonRec.parse({ x: "a" })).toEqual({ x: "a" });
+  expect(nonRec.parse({ x: "b" })).toEqual({ x: "b" });
+  expect(nonRec.safeParse(null).success).toBe(false);
+
+  interface Node {
+    v: string;
+    next?: Node | undefined;
+  }
+  const Rec: z.ZodType<Node> = z.object({ v: z.string(), next: z.lazy(() => Rec).optional() });
+  const cyc: any = { v: "loop" };
+  cyc.next = cyc;
+  const parsedCyc = Rec.parse(cyc);
+  expect(parsedCyc.v).toBe("loop");
+  expect(parsedCyc.next).toBe(parsedCyc);
+  expect(Rec.safeParse(null).success).toBe(false);
+
+  // async and symbol-key parity with jitless after direct fastpass install
+  const kSym = Symbol("d");
+  const litDef = z.object({
+    req: z.string().min(1),
+    def: z.number().min(0).default(10),
+    [kSym]: z.boolean().default(true),
+  });
+  for (const inp of [{ req: "a" }, { req: "a", def: 3, [kSym]: false }]) {
+    expect(litDef.parse(inp)).toEqual(litDef.parse(inp, { jitless: true }));
+  }
+  const asyncDef = z.object({
+    def: z.number().default(5),
+    slow: z.string().refine(async (s) => s.length > 0),
+  });
+  expect(await asyncDef.parseAsync({ slow: "a" })).toEqual(await asyncDef.parseAsync({ slow: "a" }, { jitless: true }));
+  expect((await asyncDef.safeParseAsync({ def: "bad", slow: "a" })).success).toBe(false);
+});

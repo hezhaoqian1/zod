@@ -2720,11 +2720,11 @@ function generateObjectFastpass(
   inst: $ZodObject,
   value: ReturnType<typeof normalizeDef>,
   def: $ZodObjectDef,
-  ownParse: unknown,
+  useMemo: boolean,
   memo: $ZodMemoizer | undefined,
-  backward = false
+  backward = false,
+  slow?: unknown
 ) {
-  const useMemo = !!(memo && inst._zod.parse !== ownParse);
   const shape = def.shape as any;
   const catchall = def.catchall;
   const syms = value.symbolKeys;
@@ -2751,9 +2751,16 @@ function generateObjectFastpass(
   };
   if (useMemo) scope.memo = memo;
   if (catchall) scope.catchallFn = handleCatchall;
+  if (slow) scope.slow = slow;
   const doc = new Doc(["payload", "ctx"], scope);
 
   doc.write("const input=payload.value;");
+  if (slow) {
+    // guard non-object, jitless, and asymmetric backward parses inline so non-recursive objects can install fastpass directly on `_zod.parse`/`_zod.run` without an `ownParse` forwarding frame
+    doc.write(
+      `if(!input||typeof input!=="object"||Array.isArray(input)||(ctx&&(ctx.jitless===true${backOk ? "" : '||ctx.direction==="backward"'})))return slow(payload,ctx);`
+    );
+  }
   const lit: string[] = [];
   const errAssign: string[] = [];
   const retR = "{payload.value=r;return payload;}";
@@ -2922,13 +2929,34 @@ export const $ZodObjectJIT: core.$constructor<$ZodObject> = /*@__PURE__*/ core.$
           if (value.allKeys.some((k) => k !== "__proto__" && typeof k === "string" && k in Object.prototype)) {
             fastpass = false;
           } else {
-            fastpass = generateObjectFastpass(inst, value, def, ownParse, memo);
+            const direct = inst._zod.parse === ownParse;
+            fastpass = generateObjectFastpass(
+              inst,
+              value,
+              def,
+              !!(memo && !direct),
+              memo,
+              false,
+              direct ? ownParse : undefined
+            );
             if (fastpassBackOk) backFastpass = fastpass;
+            if (direct) {
+              inst._zod.parse = fastpass;
+              if (inst._zod.run === ownParse) inst._zod.run = fastpass;
+            }
           }
         }
         if (fastpass) {
           if (ctx?.direction !== "backward") return fastpass(payload, ctx);
-          if (!backFastpass) backFastpass = generateObjectFastpass(inst, value, def, ownParse, memo, true);
+          if (!backFastpass)
+            backFastpass = generateObjectFastpass(
+              inst,
+              value,
+              def,
+              !!(memo && inst._zod.parse !== ownParse && inst._zod.parse !== fastpass),
+              memo,
+              true
+            );
           return backFastpass(payload, ctx);
         }
       }
