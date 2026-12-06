@@ -1983,7 +1983,7 @@ export interface ZodXor<T extends readonly core.SomeType[] = readonly core.$ZodT
   options: T;
 }
 export const ZodXor: core.$constructor<ZodXor> = /*@__PURE__*/ core.$constructor("ZodXor", (inst, def) => {
-  ZodUnion.init(inst, def);
+  ZodUnion.init(inst as any, def);
   core.$ZodXor.init(inst, def);
   _setJSONSchemaProcessor(inst, processors.unionProcessor);
   inst.options = def.options;
