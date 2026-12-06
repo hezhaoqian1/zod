@@ -16,7 +16,7 @@ interface Entry {
   /** The deepest unfinished visit it skipped, set only once it skips one. */
   dep?: Entry | undefined;
   /** Its schema, set once something skips it and only if that has checks of its own. */
-  inst?: $ZodType;
+  inst?: $ZodType | undefined;
 }
 
 /** A visit in an async parse, carried on the context because a continuation keeps the one it was given. */
@@ -29,12 +29,12 @@ interface Link {
 }
 
 interface State {
-  /** Weak throughout because `attach` caches a bucket on the schema instance, which outlives the parse. */
-  buckets: WeakMap<$ZodType, WeakMap<object, Entry>>;
+  /** Plain per-parse maps; active-call closure caches restore in `finally` so nothing outlives the parse. */
+  buckets: Map<$ZodType, Map<object, Entry>>;
   /** The same for a pass with checks skipped, whose results a checked pass must never reuse. */
-  unchecked: WeakMap<$ZodType, WeakMap<object, Entry>> | undefined;
+  unchecked: Map<$ZodType, Map<object, Entry>> | undefined;
   /** Nodes a back-edge resolved to before they finished. */
-  backEdges: WeakSet<object> | undefined;
+  backEdges: Set<object> | undefined;
 }
 
 /** Keyed off the context object every schema in one parse call already shares. */
@@ -108,16 +108,17 @@ const lows: (number | undefined)[] = [];
 // every sync visit above depth `to` skipped it
 function skip(to: number): void {
   for (let i = open.length - 1; i > to; ) {
-    const d = deps[i];
-    const lo = lows[i];
+    const d = i < deps.length ? deps[i] : undefined;
+    const lo = i < lows.length ? lows[i] : undefined;
     if (d === to || lo === to) return;
-    if (lo! > to) {
+    if (lo !== undefined && lo > to) {
       lows[i] = to;
-      i = lo!;
-    } else if (d! > to) i = d!;
-    else {
+      i = lo;
+    } else if (d !== undefined && d > to) {
+      i = d;
+    } else {
       deps[i] = to;
-      lows[i] ??= to;
+      if (lo === undefined) lows[i] = to;
       i--;
     }
   }
@@ -317,17 +318,22 @@ export function isRecursiveSchema(inst: $ZodType): boolean {
   return isRecursive(inst, new Set(), true) !== NONE;
 }
 
-function bucketFor(buckets: State["buckets"], inst: $ZodType): WeakMap<object, Entry> {
+function bucketFor(state: State, inst: $ZodType, skipChecks: boolean | undefined): Map<object, Entry> {
+  let buckets = state.buckets;
+  if (skipChecks) {
+    if (!state.unchecked) state.unchecked = new Map();
+    buckets = state.unchecked;
+  }
   let bucket = buckets.get(inst);
   if (!bucket) {
-    bucket = new WeakMap();
+    bucket = new Map();
     buckets.set(inst, bucket);
   }
   return bucket;
 }
 
 // Set immediately before delegating to core and cleared immediately after, so `alloc` registers only for a visit this module is driving.
-let handoff: WeakMap<object, Entry> | undefined;
+let handoff: Map<object, Entry> | undefined;
 
 // Allocated but unfinished entries. `alloc` and the matching pop both happen in the synchronous part of a parse, so they nest even when children are async, and one stack serves every schema.
 const open: Entry[] = [];
@@ -358,13 +364,64 @@ function unwrap(
   return base(payload, ctx);
 }
 
+// out of line so the sync miss path stays compact and keeps `base` monomorphic inside `wrapped`
+function handleHit(
+  inst: $ZodType,
+  state: State,
+  hit: Entry,
+  payload: ParsePayload,
+  ctx: ParseContextInternal
+): util.MaybeAsync<ParsePayload> | undefined {
+  const issues = hit.issues;
+  // the unfinished visit the hit rests on: itself, or the nearest one a clean entry skipped; a failed entry is final, so it rests on nothing
+  const on = !Array.isArray(issues) ? hit : failed(issues, inst) ? undefined : rest(hit);
+  // `null`: a visit it skipped has failed since, so it is parsed again
+  if (on === null) return undefined;
+  payload.value = hit.value;
+  // reused inside that visit, so every visit in between shares its fate
+  if (typeof on?.issues === "number") skip(on.issues);
+  if (on !== hit) {
+    if ((issues as unknown[]).length) replay(issues as unknown[], payload.issues);
+  } else if (typeof issues !== "number" && !blockedOn((ctx as WithState)["~link"], issues as Link)) {
+    // a concurrent visit holds the entry and may discard its issues, so reuse them only once it finishes
+    return waitFor(hit, issues as Link, (ctx as WithState)["~link"], payload);
+  } else {
+    // still being parsed by a visit that needs this one: its own checks cover it, so skip them here
+    payload.memo = true;
+    if (!state.backEdges) state.backEdges = new Set();
+    state.backEdges.add(hit.value as object);
+    // `run` equals `parse` unless the schema has checks of its own
+    if (inst._zod.run !== inst._zod.parse) hit.inst = inst;
+  }
+  return payload;
+}
+
+function finishAsyncVisit(
+  inst: $ZodType,
+  entry: Entry | undefined,
+  link: Link | undefined,
+  start: number,
+  result: Promise<ParsePayload>
+): Promise<ParsePayload> {
+  const done = result.then((r) => {
+    if (entry) entry.issues = record(r.issues, start, (entry.dep || entry.inst) && inst._zod.run !== inst._zod.parse);
+    return r;
+  });
+  if (entry && link) {
+    link.done = done;
+    entry.issues = link;
+  }
+  return done;
+}
+
 // only allocated once a container proves potentially recursive, keeping non-recursive schemas off the memo closure and its bucket state
 function wrapMemo(inst: $ZodType, base: ParseFn, walked: Answer, prev: ParseFn): ParseFn {
   let isRecursiveInst: boolean | undefined = walked === PROVEN ? true : undefined;
   let first = walked !== PROVEN;
-  // a recursive schema is re-entered many times per pass and its bucket never changes
-  let lastBuckets: State["buckets"] | undefined;
-  let lastBucket: WeakMap<object, Entry> | undefined;
+  // active sync-call cache only; initialized to a private sentinel so `ctx === lastCtx` never matches `undefined` and restored in `finally`
+  let lastCtx: unknown = NO_ISSUES;
+  let lastState: State | undefined;
+  let lastBucket: Map<object, Entry> | undefined;
 
   const wrapped: ParseFn = (payload, ctx) => {
     if (isRecursiveInst === undefined) {
@@ -380,54 +437,49 @@ function wrapMemo(inst: $ZodType, base: ParseFn, walked: Answer, prev: ParseFn):
     const input = payload.value;
     if (!isRef(input)) return base(payload, ctx);
 
-    let state = (ctx as WithState)[STATE];
-    if (!state) {
-      state = { buckets: new WeakMap(), unchecked: undefined, backEdges: undefined };
-      (ctx as WithState)[STATE] = state;
-    }
+    let state: State;
+    let bucket: Map<object, Entry>;
+    // 0 = cached sync hit (`ctx === lastCtx`), 1 = root sync (save/restore cache), 2 = async
+    let mode = 0;
+    let prevCtx: unknown;
+    let prevState: State | undefined;
+    let prevBucket: Map<object, Entry> | undefined;
 
-    // an encode's check-free first pass shares the state through its spread context, so it keeps buckets of its own
-    if (ctx.skipChecks) state.unchecked ??= new WeakMap();
-    const buckets = ctx.skipChecks ? state.unchecked! : state.buckets;
-    // keyed on the pass, since an async visit hands its children a context of their own that must not outlive the parse
-    if (lastBuckets !== buckets) {
-      lastBuckets = buckets;
-      lastBucket = bucketFor(buckets, inst);
+    if (ctx === lastCtx) {
+      state = lastState!;
+      bucket = lastBucket!;
+    } else {
+      state = (ctx as WithState)[STATE] as State;
+      if (!state) {
+        state = { buckets: new Map(), unchecked: undefined, backEdges: undefined };
+        (ctx as WithState)[STATE] = state;
+      }
+      bucket = bucketFor(state, inst, ctx.skipChecks);
+      mode = ctx.async === false ? 1 : 2;
     }
-    const bucket = lastBucket!;
 
     const hit = bucket.get(input);
     if (hit) {
-      const issues = hit.issues;
-      // the unfinished visit the hit rests on: itself, or the nearest one a clean entry skipped; a failed entry is final, so it rests on nothing
-      const on = !Array.isArray(issues) ? hit : failed(issues, inst) ? undefined : rest(hit);
-      // `null`: a visit it skipped has failed since, so it is parsed again
-      if (on !== null) {
+      if (hit.issues === NO_ISSUES && !hit.dep) {
         payload.value = hit.value;
-        // reused inside that visit, so every visit in between shares its fate
-        if (typeof on?.issues === "number") skip(on.issues);
-        if (on !== hit) {
-          replay(issues as unknown[], payload.issues);
-        } else if (typeof issues !== "number" && !blockedOn((ctx as WithState)["~link"], issues as Link)) {
-          // a concurrent visit holds the entry and may discard its issues, so reuse them only once it finishes
-          return waitFor(hit, issues as Link, (ctx as WithState)["~link"], payload);
-        } else {
-          // still being parsed by a visit that needs this one: its own checks cover it, so skip them here
-          payload.memo = true;
-          state.backEdges ??= new WeakSet();
-          state.backEdges.add(hit.value as object);
-          // `run` is this wrapper unless the schema has checks of its own
-          if (inst._zod.run !== wrapped) hit.inst = inst;
-        }
         return payload;
       }
+      const res = handleHit(inst, state, hit, payload, ctx);
+      if (res) return res;
     }
 
     let link: Link | undefined;
-    if (ctx.async !== false) {
+    if (mode === 2) {
       link = { up: (ctx as WithState)["~link"], done: undefined, waiters: undefined };
       // a literal key, since a computed one here cost 3x
       ctx = { ...ctx, "~link": link } as ParseContextInternal;
+    } else if (mode === 1) {
+      prevCtx = lastCtx;
+      prevState = lastState;
+      prevBucket = lastBucket;
+      lastCtx = ctx;
+      lastState = state;
+      lastBucket = bucket;
     }
 
     handoff = bucket;
@@ -442,29 +494,29 @@ function wrapMemo(inst: $ZodType, base: ParseFn, walked: Answer, prev: ParseFn):
       throw e;
     } finally {
       handoff = undefined;
+      if (mode === 1) {
+        lastCtx = prevCtx;
+        lastState = prevState;
+        lastBucket = prevBucket;
+      }
     }
     // A container that rejected its input outright allocated nothing.
     const entry = open.length > depth ? open.pop()! : undefined;
-    const d = deps[depth];
-    if (d !== undefined) {
-      deps[depth] = lows[depth] = undefined;
-      if (entry) entry.dep = open[d];
-    }
-
-    // Both paths written out so the sync one allocates no closure. It runs once per node, and capturing here cost more than everything else combined.
-    if (result instanceof Promise) {
-      const done = result.then((r) => {
-        if (entry) entry.issues = record(r.issues, start, (entry.dep || entry.inst) && inst._zod.run !== wrapped);
-        return r;
-      });
-      if (entry && link) {
-        link.done = done;
-        entry.issues = link;
+    if (depth < deps.length) {
+      const d = deps[depth];
+      if (d !== undefined) {
+        deps[depth] = lows[depth] = undefined;
+        if (entry) entry.dep = open[d];
       }
-      return done;
     }
+    if (result instanceof Promise) return finishAsyncVisit(inst, entry, link, start, result);
     // only an entry in a cycle needs to know how its checks went
-    if (entry) entry.issues = record(result.issues, start, (entry.dep || entry.inst) && inst._zod.run !== wrapped);
+    if (entry) {
+      entry.issues =
+        result.issues.length <= start && !entry.dep && !entry.inst
+          ? NO_ISSUES
+          : record(result.issues, start, (entry.dep || entry.inst) && inst._zod.run !== inst._zod.parse);
+    }
     return result;
   };
 
@@ -473,7 +525,7 @@ function wrapMemo(inst: $ZodType, base: ParseFn, walked: Answer, prev: ParseFn):
   return wrapped;
 }
 
-const probeBases = new WeakMap<ParseFn, ParseFn>();
+const probeBases = /*@__PURE__*/ new WeakMap<ParseFn, ParseFn>();
 
 function installProbe(inst: $ZodType): void {
   const base = inst._zod.parse;

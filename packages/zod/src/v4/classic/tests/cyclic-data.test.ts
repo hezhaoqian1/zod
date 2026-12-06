@@ -1535,3 +1535,49 @@ test("a parse that throws retains nothing it built", async () => {
   }
   expect(ref!.deref()).toBeUndefined();
 });
+
+test("re-entrant parse on the same recursive schema stays isolated and completed parses retain no inputs", async () => {
+  const { WeakRef: Weak } = globalThis as unknown as {
+    WeakRef: new <T extends object>(target: T) => { deref(): T | undefined };
+  };
+  v8.setFlagsFromString("--expose-gc");
+  const gc = vm.runInNewContext("gc") as () => void;
+
+  let innerOk = false;
+  const Node: any = z.object({
+    id: z.number(),
+    reenter: z.boolean().optional(),
+    get kids() {
+      return z.array(Node);
+    },
+  });
+  const Checked: any = Node.refine((val: any) => {
+    if (val.reenter) {
+      // nested parse of the same schema (both throwing and succeeding) must not clobber outer active-call cache
+      expect(() => Node.parse({ id: "bad", kids: [] })).toThrow();
+      const nested: any = { id: 99, kids: [] };
+      nested.kids.push(nested);
+      innerOk = Node.parse(nested).kids[0].id === 99;
+    }
+    return true;
+  });
+
+  const shared: any = { id: 2, kids: [] };
+  const root: any = { id: 1, reenter: true, kids: [shared, shared] };
+  const parsed = Checked.parse(root);
+  expect(innerOk).toBe(true);
+  expect(parsed.kids[0]).toBe(parsed.kids[1]);
+
+  // verify a completed sync parse retains neither input nor output via the schema closure
+  const [inRef, outRef] = (() => {
+    const ephemeral: any = { id: 7, kids: [] };
+    ephemeral.kids.push(ephemeral);
+    return [new Weak(ephemeral), new Weak(Node.parse(ephemeral))];
+  })();
+  for (let attempt = 0; attempt < 10 && (inRef.deref() || outRef.deref()); attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    gc();
+  }
+  expect(inRef.deref()).toBeUndefined();
+  expect(outRef.deref()).toBeUndefined();
+});
