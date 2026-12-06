@@ -130,10 +130,8 @@ export type UnrepresentableHandler<T extends schemas.$ZodType = schemas.$ZodType
   message: string;
 }) => JSONSchema.BaseSchema | "throw" | "any" | undefined;
 
-/**
- * Parameters for the toJSONSchema function.
- */
-export type ToJSONSchemaParams = {
+export interface JSONSchemaGeneratorParams {
+  processors: Record<string, Processor>;
   /** A registry used to look up metadata for each schema. Any schema with an `id` property will be extracted as a $def.
    *  @default globalRegistry */
   metadata?: $ZodRegistry<Record<string, any>>;
@@ -160,10 +158,6 @@ export type ToJSONSchemaParams = {
   io?: "input" | "output";
   cycles?: "ref" | "throw";
   reused?: "ref" | "inline";
-};
-
-export interface JSONSchemaGeneratorParams extends ToJSONSchemaParams {
-  processors: Record<string, Processor>;
   external?:
     | {
         registry: $ZodRegistry<{ id?: string | undefined }>;
@@ -172,6 +166,11 @@ export interface JSONSchemaGeneratorParams extends ToJSONSchemaParams {
       }
     | undefined;
 }
+
+/**
+ * Parameters for the toJSONSchema function.
+ */
+export type ToJSONSchemaParams = Omit<JSONSchemaGeneratorParams, "processors" | "external">;
 
 /**
  * Parameters for the toJSONSchema function when passing a registry.
