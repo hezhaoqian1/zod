@@ -3159,7 +3159,8 @@ function measureRegexBounds(seg: string, captures: number, hasNamed: boolean): [
             aMin = 0;
             aMax = capMax[dec] !== undefined ? capMax[dec]! : Number.POSITIVE_INFINITY;
           } else {
-            i += 2;
+            const esc = parseNfaEscape(seg, i + 1, false, captures, hasNamed, true);
+            i = esc ? (esc.next === i + 1 ? i + 2 : esc.next) : i + 2;
           }
         } else if (n === 107 && hasNamed && i + 2 < len && seg.charCodeAt(i + 2) === 60) {
           const end = skipNamedCapture(seg, i + 2);

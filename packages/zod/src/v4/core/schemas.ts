@@ -5643,12 +5643,14 @@ function leafPattern(schema: $ZodType): string | undefined {
     if (hi !== undefined && (maximum === undefined || hi < maximum || Number.isNaN(hi))) maximum = hi;
   }
   if (pattern) return pattern.source;
-  // normalize negative, fractional, and non-finite bounds so regexes.string never emits literal-brace quantifiers
+  // normalize negative, fractional, non-finite, and >MAX_SAFE_INTEGER bounds so regexes.string never emits literal-brace quantifiers
   if (minimum !== undefined || maximum !== undefined) {
-    if (Number.isNaN(minimum) || Number.isNaN(maximum) || minimum === Number.POSITIVE_INFINITY) return "(?!)";
+    if (Number.isNaN(minimum) || Number.isNaN(maximum)) return "(?!)";
     const lo = minimum === undefined ? 0 : Math.max(0, Math.ceil(minimum));
-    const hi = maximum === undefined || maximum === Number.POSITIVE_INFINITY ? undefined : Math.floor(maximum);
-    if (hi !== undefined && (hi < 0 || lo > hi)) return "(?!)";
+    if (lo > Number.MAX_SAFE_INTEGER) return "(?!)";
+    const rawHi = maximum === undefined ? undefined : Math.floor(maximum);
+    if (rawHi !== undefined && (rawHi < 0 || lo > rawHi)) return "(?!)";
+    const hi = rawHi !== undefined && rawHi <= Number.MAX_SAFE_INTEGER ? rawHi : undefined;
     return regexes.string({ minimum: lo, maximum: hi }).source;
   }
   const own = schema._zod.pattern;
