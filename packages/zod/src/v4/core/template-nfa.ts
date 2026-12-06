@@ -3135,7 +3135,6 @@ function evalAstVec(
         if (inMask[i] !== 1) continue;
         unit[i] = 1;
         const subRes = evalVec(node.sub, unit, depth + 1);
-        unit[i] = 0;
         if (!subRes) return null;
         let has = false;
         if (subRes !== empty) {
@@ -3146,6 +3145,7 @@ function evalAstVec(
             }
           }
         }
+        unit[i] = 0;
         if (has !== node.neg) {
           out[i] = 1;
           any = true;
@@ -4084,8 +4084,8 @@ export function makeTemplateMatcher(pattern: RegExp, source: string, fast: strin
       if (relaxedNfa && runTemplateNFA(relaxedNfa, input) === false) return false;
       const matRes = evalAstMatrix(ast, input);
       if (matRes !== null) return matRes;
-      vecSubNfas ??= new WeakMap();
-      vecRevNfas ??= new WeakMap();
+      if (!vecSubNfas) vecSubNfas = new WeakMap();
+      if (!vecRevNfas) vecRevNfas = new WeakMap();
       const vecRes = evalAstVec(ast, input, vecSubNfas, vecRevNfas);
       if (vecRes !== null) return vecRes;
       if (prefixSplit === undefined) prefixSplit = buildPrefixSplit(ast);
