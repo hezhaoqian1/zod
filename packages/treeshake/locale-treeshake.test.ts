@@ -144,6 +144,23 @@ it("ships no circular runtime imports in built v4 ESM or CJS graphs (#6724)", as
   expect(cjsCycles).toEqual([]);
 });
 
+it("drops unused zod/mini factory calls annotated with @__NO_SIDE_EFFECTS__", async () => {
+  const code = await bundle(`
+    import * as z from "zod/mini";
+    const a = z.int();
+    const b = z.float32();
+    const c = z.int64();
+    const d = z.xor([z.string(), z.number()]);
+    const e = z.looseRecord(z.string(), z.number());
+    const f = z.nativeEnum({ A: "a" });
+    const g = z.stringbool();
+    export const ok = 1;
+  `);
+  for (const sym of ["ZodMiniNumberFormat", "ZodMiniXor", "ZodMiniRecord", "ZodMiniEnum", "ZodMiniCodec"]) {
+    expect(code).not.toContain(sym);
+  }
+});
+
 describe("CJS lazy locale loading (#6781)", () => {
   const ZOD_ROOT = path.resolve(__dirname, "../zod");
   const runNode = (script: string, args: string[] = []) =>

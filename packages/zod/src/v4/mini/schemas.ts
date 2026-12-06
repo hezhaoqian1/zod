@@ -620,40 +620,40 @@ export const ZodMiniNumberFormat: core.$constructor<ZodMiniNumberFormat> = /*@__
 
 // int
 
-// @__NO_SIDE_EFFECTS__
 export interface ZodMiniInt extends ZodMiniNumberFormat<"safeint"> {}
+// @__NO_SIDE_EFFECTS__
 export function int(params?: string | core.$ZodCheckNumberFormatParams): ZodMiniInt {
   return core._int(ZodMiniNumberFormat, params) as ZodMiniInt;
 }
 
 // float32
 
-// @__NO_SIDE_EFFECTS__
 export interface ZodMiniFloat32 extends ZodMiniNumberFormat<"float32"> {}
+// @__NO_SIDE_EFFECTS__
 export function float32(params?: string | core.$ZodCheckNumberFormatParams): ZodMiniFloat32 {
   return core._float32(ZodMiniNumberFormat, params) as ZodMiniFloat32;
 }
 
 // float64
 
-// @__NO_SIDE_EFFECTS__
 export interface ZodMiniFloat64 extends ZodMiniNumberFormat<"float64"> {}
+// @__NO_SIDE_EFFECTS__
 export function float64(params?: string | core.$ZodCheckNumberFormatParams): ZodMiniFloat64 {
   return core._float64(ZodMiniNumberFormat, params) as ZodMiniFloat64;
 }
 
 // int32
 
-// @__NO_SIDE_EFFECTS__
 export interface ZodMiniInt32 extends ZodMiniNumberFormat<"int32"> {}
+// @__NO_SIDE_EFFECTS__
 export function int32(params?: string | core.$ZodCheckNumberFormatParams): ZodMiniInt32 {
   return core._int32(ZodMiniNumberFormat, params) as ZodMiniInt32;
 }
 
 // uint32
 
-// @__NO_SIDE_EFFECTS__
 export interface ZodMiniUInt32 extends ZodMiniNumberFormat<"uint32"> {}
+// @__NO_SIDE_EFFECTS__
 export function uint32(params?: string | core.$ZodCheckNumberFormatParams): ZodMiniUInt32 {
   return core._uint32(ZodMiniNumberFormat, params) as ZodMiniUInt32;
 }
@@ -711,16 +711,16 @@ export const ZodMiniBigIntFormat: core.$constructor<ZodMiniBigIntFormat> = /*@__
 
 // int64
 
-// @__NO_SIDE_EFFECTS__
 export interface ZodMiniInt64 extends ZodMiniBigIntFormat<"int64"> {}
+// @__NO_SIDE_EFFECTS__
 export function int64(params?: string | core.$ZodBigIntFormatParams): ZodMiniInt64 {
   return core._int64(ZodMiniBigIntFormat, params) as ZodMiniInt64;
 }
 
 // uint64
 
-// @__NO_SIDE_EFFECTS__
 export interface ZodMiniUInt64 extends ZodMiniBigIntFormat<"uint64"> {}
+// @__NO_SIDE_EFFECTS__
 export function uint64(params?: string | core.$ZodBigIntFormatParams): ZodMiniUInt64 {
   return core._uint64(ZodMiniBigIntFormat, params) as ZodMiniUInt64;
 }
@@ -1162,6 +1162,7 @@ export const ZodMiniXor: core.$constructor<ZodMiniXor> = /*@__PURE__*/ core.$con
 /** Creates an exclusive union (XOR) where exactly one option must match.
  * Unlike regular unions that succeed when any option matches, xor fails if
  * zero or more than one option matches the input. */
+// @__NO_SIDE_EFFECTS__
 export function xor<const T extends readonly SomeType[]>(
   options: T,
   params?: string | core.$ZodXorParams
@@ -1322,6 +1323,7 @@ export function partialRecord<Key extends core.$ZodRecordKey, Value extends Some
   }) as any;
 }
 
+// @__NO_SIDE_EFFECTS__
 export function looseRecord<Key extends core.$ZodRecordKey, Value extends SomeType>(
   keyType: Key,
   valueType: Value,
@@ -1413,7 +1415,6 @@ function _enum(values: any, params?: string | core.$ZodEnumParams) {
 }
 export { _enum as enum };
 
-// @__NO_SIDE_EFFECTS__
 /** @deprecated This API has been merged into `z.enum()`. Use `z.enum()` instead.
  *
  * ```ts
@@ -1421,6 +1422,7 @@ export { _enum as enum };
  * z.enum(Colors);
  * ```
  */
+// @__NO_SIDE_EFFECTS__
 export function nativeEnum<T extends util.EnumLike>(entries: T, params?: string | core.$ZodEnumParams): ZodMiniEnum<T> {
   return new ZodMiniEnum({
     type: "enum",
@@ -1956,7 +1958,7 @@ export { _instanceof as instanceof };
 
 // stringbool
 export const stringbool: (_params?: string | core.$ZodStringBoolParams) => ZodMiniCodec<ZodMiniString, ZodMiniBoolean> =
-  (...args) =>
+  /*@__NO_SIDE_EFFECTS__*/ (...args) =>
     core._stringbool(
       {
         Codec: ZodMiniCodec,
