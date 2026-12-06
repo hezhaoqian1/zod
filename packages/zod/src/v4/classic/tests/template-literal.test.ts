@@ -1649,4 +1649,61 @@ test("needsLinearMatcher routes multi-branch enums, large fixed repeats, and loo
   const ctrlQSrc = "^(a)\\c{2}\\1(?:b+)+$";
   const ctrlQBr = z.templateLiteral([z.string().regex(new RegExp(ctrlQSrc))]);
   expect(ctrlQBr.safeParse("a\\ccab").success).toBe(true);
+
+  // unpeeled backref alternations preserve per-branch anchoring
+  const unpeeledBr = z.templateLiteral([z.string().regex(/^a|(b)\1$/)]);
+  for (const s of ["a", "axxx", "bb", "xxxbb", "b", "xxxb", ""]) {
+    expect(unpeeledBr.safeParse(s).success).toBe(unpeeledBr._zod.pattern.test(s));
+  }
+  const midAltBr = z.templateLiteral([z.string().regex(/^a|(?<g>b)\k<g>|c$/)]);
+  for (const s of ["axxx", "xbbx", "xxxc", "xbx", ""]) {
+    expect(midAltBr.safeParse(s).success).toBe(midAltBr._zod.pattern.test(s));
+  }
+
+  // deep group nesting past NFA_MAX_DEPTH in measureRegexBounds widens bounds instead of desyncing cursor
+  const deepBoundRe = new RegExp(`a+(c)${"(?:".repeat(257)}bbb${")".repeat(257)}{0}\\1d+`);
+  const deepBoundBr = z.templateLiteral([z.string().regex(deepBoundRe)]);
+  expect(deepBoundBr.safeParse("accd").success).toBe(true);
+  expect(deepBoundBr.safeParse("acd").success).toBe(false);
+
+  // state-capped patterns stay linear past evalAstMatrix's 1024-char cutoff
+  const over1024 = z.templateLiteral([z.string().regex(/^((?:d|ef){75}(?:a|a){20}c*){17}y$/)]);
+  expect(over1024.safeParse(`${("d".repeat(75) + "a".repeat(20)).repeat(17)}y`).success).toBe(true);
+  const tOver = performance.now();
+  expect(over1024.safeParse(`${"d".repeat(75)}${"a".repeat(20)}${"c".repeat(1615)}y`).success).toBe(false);
+  expect(performance.now() - tOver).toBeLessThan(150);
+  const shortMin = z.templateLiteral([z.string().regex(/((?:a|aa){70}c?){17}b/)]);
+  const tShort = performance.now();
+  expect(shortMin.safeParse(`${"a".repeat(1025)}b`).success).toBe(false);
+  expect(performance.now() - tShort).toBeLessThan(50);
+
+  // backref split filters candidate endpoints by mid edge classes and evaluates (G)<sep>\1 linearly
+  const quadBr = z.templateLiteral([z.string().regex(/a*(b+)\1a*/)]);
+  expect(quadBr.safeParse("aabba").success).toBe(true);
+  expect(quadBr.safeParse("aaba").success).toBe(false);
+  const tQuad = performance.now();
+  expect(quadBr.safeParse(`${"a".repeat(5_000)}b${"a".repeat(5_000)}`).success).toBe(false);
+  expect(performance.now() - tQuad).toBeLessThan(100);
+  const nullBr = z.templateLiteral([z.string().regex(/a*(b*)\1a*/)]);
+  expect(nullBr.safeParse("aaa").success).toBe(true);
+  expect(nullBr.safeParse("aabba").success).toBe(true);
+  expect(nullBr.safeParse("aaba").success).toBe(false);
+
+  const nestedMidBr = z.templateLiteral([z.string().regex(/a*((b+)+)\1c*/)]);
+  expect(nestedMidBr.safeParse("abbbbc").success).toBe(true);
+  const tNestedMid = performance.now();
+  expect(nestedMidBr.safeParse(`a${"b".repeat(23)}c`).success).toBe(false);
+  expect(performance.now() - tNestedMid).toBeLessThan(100);
+  const namedSepBr = z.templateLiteral([z.string().regex(/a*(?<g>(?:b+)+)-\k<g>c*/)]);
+  expect(namedSepBr.safeParse("abb-bbc").success).toBe(true);
+  const tNamedSep = performance.now();
+  expect(namedSepBr.safeParse(`a${"b".repeat(23)}-${"b".repeat(22)}c`).success).toBe(false);
+  expect(performance.now() - tNamedSep).toBeLessThan(100);
+  const bareDoubleBr = z.templateLiteral([z.string().regex(/^((b+)+)\1$/)]);
+  expect(bareDoubleBr.safeParse("bbbb").success).toBe(true);
+  const tBareDouble = performance.now();
+  expect(bareDoubleBr.safeParse("b".repeat(25)).success).toBe(false);
+  expect(performance.now() - tBareDouble).toBeLessThan(100);
+  const anchorInCap = z.templateLiteral([z.string().regex(/(a$)\1/)]);
+  expect(anchorInCap.safeParse("aa").success).toBe(false);
 });

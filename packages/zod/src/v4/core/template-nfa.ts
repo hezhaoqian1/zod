@@ -2451,7 +2451,8 @@ function runNfaTable(
   forward: boolean,
   depth: number,
   laCtx: (LaState | undefined)[] | null,
-  anchored = false
+  anchored = false,
+  startMask?: Uint8Array
 ): Uint8Array {
   const repCount = nfa.repeats.length;
   const hasRepeats = repCount > 0;
@@ -2460,33 +2461,46 @@ function runNfaTable(
   const frame = getNfaFrame(depth, nfa.count, repCount, hasStrings, len);
   const start = nfa.start;
   const table = new Uint8Array(len + 1);
+  let lastStart = -1;
+  if (startMask) {
+    for (let i = len; i >= 0; i--) {
+      if (startMask[i] === 1) {
+        lastStart = i;
+        break;
+      }
+    }
+    if (lastStart < 0) return table;
+  }
   const initPos = forward ? 0 : len;
   const dir = forward ? 1 : -1;
 
   frame.matched = false;
   frame.curStep = 0;
   let currGen = ++frame.gen;
-  let currLen = addNfaState(
-    frame.next,
-    0,
-    start,
-    initPos,
-    len,
-    input,
-    nfa,
-    frame,
-    currGen,
-    false,
-    forward,
-    depth,
-    laCtx,
-    grpStates
-  );
+  let currLen =
+    !startMask || startMask[initPos] === 1
+      ? addNfaState(
+          frame.next,
+          0,
+          start,
+          initPos,
+          len,
+          input,
+          nfa,
+          frame,
+          currGen,
+          false,
+          forward,
+          depth,
+          laCtx,
+          grpStates
+        )
+      : 0;
   if (frame.matched) table[initPos] = 1;
   swapNfaFrame(frame, hasRepeats, grpStates);
 
   for (let step = 0; step < len; step++) {
-    if (anchored && currLen === 0 && frame.pendingCount === 0) break;
+    if ((startMask ? forward && step >= lastStart : anchored) && currLen === 0 && frame.pendingCount === 0) break;
     const pos = forward ? step : len - step;
     const c = input.charCodeAt(forward ? pos : pos - 1);
     const nextPos = pos + dir;
@@ -2529,7 +2543,7 @@ function runNfaTable(
         grpStates
       );
     }
-    if (!anchored) {
+    if (startMask ? startMask[nextPos] === 1 : !anchored) {
       nextLen = addNfaState(
         frame.next,
         nextLen,
@@ -2747,14 +2761,21 @@ function runTemplateNFA(nfa: TemplateNFA, input: string): boolean | null {
   }
 }
 
+interface DoubleMatch {
+  matcher: { test(input: string): boolean };
+  sep: string;
+}
+
 interface BackrefSplit {
   prefixNfa: TemplateNFA | null;
   revSuffixNfa: TemplateNFA | null;
   tailRe: RegExp | null;
   midRe: RegExp | null;
+  midDouble: DoubleMatch | null;
+  midFirstClass: Uint16Array | null;
+  midLastClass: Uint16Array | null;
   midMin: number;
   midMax: number;
-  safeFallback: boolean;
 }
 
 // exact polynomial boolean-matrix AST evaluator for state-capped backreference-free patterns
@@ -2918,6 +2939,280 @@ function evalAstMatrix(ast: NfaNode, input: string): boolean | null {
   return false;
 }
 
+// 1D reachability evaluator for state-capped ASTs past evalAstMatrix's 1024-char cutoff
+function evalAstVec(
+  ast: NfaNode,
+  input: string,
+  subNfas: WeakMap<NfaNode, TemplateNFA | null>,
+  revNfas: WeakMap<NfaNode, TemplateNFA | null>
+): boolean | null {
+  const len = input.length;
+  const n = len + 1;
+  const empty = new Uint8Array(n);
+  let allOnes: Uint8Array | undefined;
+  let ops = 0;
+  const MAX_OPS = 4096;
+
+  const getSubNfa = (node: NfaNode): TemplateNFA | null => {
+    let cached = subNfas.get(node);
+    if (cached === undefined) {
+      cached = compileNfaNode(node, [], { used: 0 }, false, true, -1, new Map());
+      subNfas.set(node, cached);
+    }
+    return cached;
+  };
+  const getRevNfa = (node: NfaNode): TemplateNFA | null => {
+    let cached = revNfas.get(node);
+    if (cached === undefined) {
+      const rev = reverseNfaNode(node);
+      cached = rev ? compileNfaNode(rev, [], { used: 0 }, false, false, -1, new Map()) : null;
+      revNfas.set(node, cached);
+    }
+    return cached;
+  };
+  const vecEq = (a: Uint8Array, b: Uint8Array): boolean => {
+    for (let i = 0; i < n; i++) if (a[i] !== b[i]) return false;
+    return true;
+  };
+
+  function evalVec(node: NfaNode, inMask: Uint8Array, depth: number): Uint8Array | null {
+    if (depth > NFA_MAX_DEPTH || ++ops > MAX_OPS) return null;
+    if (inMask === empty) return empty;
+    let first = -1;
+    let last = -1;
+    for (let i = 0; i < n; i++) {
+      if (inMask[i] === 1) {
+        if (first < 0) first = i;
+        last = i;
+      }
+    }
+    if (first < 0) return empty;
+
+    if (node !== ast && node.k >= 4) {
+      const sub = getSubNfa(node);
+      if (sub) {
+        const laCtx = sub.lookaheads.length > 0 ? new Array<LaState | undefined>(sub.lookaheads.length) : null;
+        grpWords = 0;
+        try {
+          return runNfaTable(sub, input, len, true, 0, laCtx, true, inMask);
+        } catch (e) {
+          if (e !== NFA_GRP_OVERFLOW) throw e;
+        }
+      }
+    }
+
+    if (node.k === 0 || node.k === 1 || node.k === 2) {
+      const out = new Uint8Array(n);
+      const end = last < len ? last : len - 1;
+      let any = false;
+      for (let i = first; i <= end; i++) {
+        if (inMask[i] !== 1) continue;
+        const ch = input.charCodeAt(i);
+        const ok = node.k === 0 ? ch === node.c : node.k === 1 ? !isLineTerm(ch) : matchNfaClass(node.r, ch);
+        if (ok) {
+          out[i + 1] = 1;
+          any = true;
+        }
+      }
+      return any ? out : empty;
+    }
+
+    if (node.k === 3) {
+      const o = node.o;
+      if (o === NFA_START) {
+        if (inMask[0] !== 1) return empty;
+        const out = new Uint8Array(n);
+        out[0] = 1;
+        return out;
+      }
+      if (o === NFA_END) {
+        if (inMask[len] !== 1) return empty;
+        const out = new Uint8Array(n);
+        out[len] = 1;
+        return out;
+      }
+      const out = new Uint8Array(n);
+      let any = false;
+      for (let i = first; i <= last; i++) {
+        if (inMask[i] !== 1) continue;
+        const ok =
+          o === NFA_WORD
+            ? isWordBoundary(input, i, len)
+            : o === NFA_NOT_WORD
+              ? !isWordBoundary(input, i, len)
+              : o === NFA_MSTART
+                ? i === 0 || isLineTerm(input.charCodeAt(i - 1))
+                : i === len || isLineTerm(input.charCodeAt(i));
+        if (ok) {
+          out[i] = 1;
+          any = true;
+        }
+      }
+      return any ? out : empty;
+    }
+
+    if (node.k === 4) {
+      let cur = inMask;
+      for (let i = 0; i < node.a.length; i++) {
+        const nxt = evalVec(node.a[i]!, cur, depth + 1);
+        if (!nxt) return null;
+        if (nxt === empty) return empty;
+        cur = nxt;
+      }
+      return cur;
+    }
+
+    if (node.k === 5) {
+      const out = new Uint8Array(n);
+      let any = false;
+      for (let i = 0; i < node.b.length; i++) {
+        const bm = evalVec(node.b[i]!, inMask, depth + 1);
+        if (!bm) return null;
+        if (bm === empty) continue;
+        for (let j = 0; j < n; j++) {
+          if (bm[j] === 1) {
+            out[j] = 1;
+            any = true;
+          }
+        }
+      }
+      return any ? out : empty;
+    }
+
+    if (node.k === 7) {
+      const out = new Uint8Array(n);
+      let any = false;
+      if (node.behind) {
+        let hit: Uint8Array | null = null;
+        const sub = getSubNfa(node.sub);
+        if (sub) {
+          const laCtx = sub.lookaheads.length > 0 ? new Array<LaState | undefined>(sub.lookaheads.length) : null;
+          grpWords = 0;
+          try {
+            hit = runNfaTable(sub, input, len, true, 0, laCtx, false);
+          } catch (e) {
+            if (e !== NFA_GRP_OVERFLOW) throw e;
+          }
+        }
+        if (!hit) {
+          if (!allOnes) {
+            allOnes = new Uint8Array(n);
+            allOnes.fill(1);
+          }
+          hit = evalVec(node.sub, allOnes, depth + 1);
+          if (!hit) return null;
+        }
+        for (let i = first; i <= last; i++) {
+          if (inMask[i] === 1 && (hit[i] === 1) !== node.neg) {
+            out[i] = 1;
+            any = true;
+          }
+        }
+        return any ? out : empty;
+      }
+      let hit: Uint8Array | null = null;
+      const rev = getRevNfa(node.sub);
+      if (rev) {
+        const laCtx = rev.lookaheads.length > 0 ? new Array<LaState | undefined>(rev.lookaheads.length) : null;
+        grpWords = 0;
+        try {
+          hit = runNfaTable(rev, input, len, false, 0, laCtx, false);
+        } catch (e) {
+          if (e !== NFA_GRP_OVERFLOW) throw e;
+        }
+      }
+      if (hit) {
+        for (let i = first; i <= last; i++) {
+          if (inMask[i] === 1 && (hit[i] === 1) !== node.neg) {
+            out[i] = 1;
+            any = true;
+          }
+        }
+        return any ? out : empty;
+      }
+      const unit = new Uint8Array(n);
+      for (let i = first; i <= last; i++) {
+        if (inMask[i] !== 1) continue;
+        unit[i] = 1;
+        const subRes = evalVec(node.sub, unit, depth + 1);
+        unit[i] = 0;
+        if (!subRes) return null;
+        let has = false;
+        if (subRes !== empty) {
+          for (let j = i; j < n; j++) {
+            if (subRes[j] === 1) {
+              has = true;
+              break;
+            }
+          }
+        }
+        if (has !== node.neg) {
+          out[i] = 1;
+          any = true;
+        }
+      }
+      return any ? out : empty;
+    }
+
+    if (node.lo > Number.MAX_SAFE_INTEGER || node.hi > Number.MAX_SAFE_INTEGER) return null;
+    if (node.lo === 0 && node.hi === 0) return inMask;
+    const minX = minNodeLen(node.x);
+    if (minX > 0 && node.lo * minX > len - first) return empty;
+    // any upper-triangular boolean transition graph on n vertices stabilizes by power n
+    const effLo = Math.min(node.lo, n);
+    let cur = inMask;
+    for (let k = 0; k < effLo; k++) {
+      const nxt = evalVec(node.x, cur, depth + 1);
+      if (!nxt) return null;
+      if (nxt === empty) return empty;
+      if (vecEq(nxt, cur)) {
+        cur = nxt;
+        break;
+      }
+      cur = nxt;
+      if (minX > 0) {
+        let curFirst = -1;
+        for (let i = 0; i < n; i++) {
+          if (cur[i] === 1) {
+            curFirst = i;
+            break;
+          }
+        }
+        if (curFirst < 0 || (effLo - k - 1) * minX > len - curFirst) return empty;
+      }
+    }
+    if (node.hi === node.lo) return cur;
+    const maxOpt = node.hi === -1 ? n : Math.min(node.hi - node.lo, n);
+    const acc = new Uint8Array(cur);
+    let frontier = cur;
+    for (let k = 0; k < maxOpt; k++) {
+      const nxt = evalVec(node.x, frontier, depth + 1);
+      if (!nxt) return null;
+      if (nxt === empty) break;
+      const delta = new Uint8Array(n);
+      let anyNew = false;
+      for (let j = 0; j < n; j++) {
+        if (nxt[j] === 1 && acc[j] === 0) {
+          acc[j] = 1;
+          delta[j] = 1;
+          anyNew = true;
+        }
+      }
+      if (!anyNew) break;
+      frontier = delta;
+    }
+    return acc;
+  }
+
+  allOnes = new Uint8Array(n);
+  allOnes.fill(1);
+  const root = evalVec(ast, allOnes, 0);
+  if (!root) return null;
+  if (root === empty) return false;
+  for (let i = 0; i < n; i++) if (root[i] === 1) return true;
+  return false;
+}
+
 function collectCaptureNames(seg: string): Set<string> {
   const names = new Set<string>();
   const len = seg.length;
@@ -3002,10 +3297,18 @@ function rewriteBranchBackrefs(
   return out;
 }
 
+function hasUnescapedEndAnchor(src: string): boolean {
+  const len = src.length;
+  if (len < 2 || src.charCodeAt(0) !== 94 || src.charCodeAt(len - 1) !== 36) return false;
+  let bs = 0;
+  for (let i = len - 2; i >= 0 && src.charCodeAt(i) === 92; i--) bs++;
+  return (bs & 1) === 0;
+}
+
 // peel redundant outer groups and split top-level alternations so backreference-bearing branches still isolate ReDoS prefixes
 function splitBackrefBranches(src: string): { test(input: string): boolean }[] | null {
   const len = src.length;
-  if (len < 3 || src.charCodeAt(0) !== 94 || src.charCodeAt(len - 1) !== 36) return null;
+  if (len < 3 || !hasUnescapedEndAnchor(src)) return null;
   let body = src.slice(1, len - 1);
   let outerCaps = 0;
   let peeled = false;
@@ -3091,7 +3394,9 @@ function splitBackrefBranches(src: string): { test(input: string): boolean }[] |
     const brNames = hasNamed ? collectCaptureNames(br) : new Set<string>();
     const rewritten = rewriteBranchBackrefs(br, outerCaps, brCaps, totalCaps, brNames, hasNamed);
     outerCaps += brCaps;
-    const brSrc = `^${rewritten}$`;
+    const pre = peeled || idx === 0 ? "^" : "^[\\s\\S]*";
+    const suf = peeled || idx === branches.length - 1 ? "$" : "[\\s\\S]*$";
+    const brSrc = `${pre}${rewritten}${suf}`;
     if (brSrc === src) return null;
     try {
       matchers.push(makeTemplateMatcher(new RegExp(brSrc), brSrc, brSrc));
@@ -3109,9 +3414,14 @@ function measureRegexBounds(seg: string, captures: number, hasNamed: boolean): [
   const namedMax = new Map<string, number>();
   let nextCap = 0;
   let i = 0;
+  let overflow = false;
 
   function parseAlt(depth: number): [number, number] {
-    if (depth > NFA_MAX_DEPTH) return [0, Number.POSITIVE_INFINITY];
+    if (depth > NFA_MAX_DEPTH) {
+      overflow = true;
+      i = len;
+      return [0, Number.POSITIVE_INFINITY];
+    }
     let min = Number.POSITIVE_INFINITY;
     let max = 0;
     while (true) {
@@ -3268,13 +3578,14 @@ function measureRegexBounds(seg: string, captures: number, hasNamed: boolean): [
     return [min, max];
   }
 
-  return parseAlt(0);
+  const res = parseAlt(0);
+  return overflow ? [0, Number.POSITIVE_INFINITY] : res;
 }
 
 // split top-level ^...$ sequence into atomic regex units when there is no top-level alternation
 function splitTopLevelUnits(src: string, captures: number, hasNamed: boolean): string[] | null {
   const len = src.length;
-  if (len < 2 || src.charCodeAt(0) !== 94 || src.charCodeAt(len - 1) !== 36) return null;
+  if (!hasUnescapedEndAnchor(src)) return null;
   const units: string[] = [];
   let i = 1;
   const end = len - 1;
@@ -3394,6 +3705,139 @@ function hasBoundaryAssert(seg: string): boolean {
   return false;
 }
 
+// sound non-empty leading (rev=false) or trailing (rev=true) character class for an AST, or null if unconstrained
+function nodeEdgeClass(root: NfaNode, rev: boolean): Uint16Array | null {
+  function walk(node: NfaNode, depth: number): { ranges: number[]; nullable: boolean } | null {
+    if (depth > NFA_MAX_DEPTH) return null;
+    if (node.k === 0) return { ranges: [node.c, node.c], nullable: false };
+    if (node.k === 1) return null;
+    if (node.k === 2) {
+      const r = node.r;
+      if (r.length === 2 && r[0] === 0 && r[1] === 0xffff) return null;
+      return { ranges: Array.from(r), nullable: false };
+    }
+    if (node.k === 3 || node.k === 7) return { ranges: [], nullable: true };
+    if (node.k === 4) {
+      const ranges: number[] = [];
+      const a = node.a;
+      for (let idx = rev ? a.length - 1 : 0; rev ? idx >= 0 : idx < a.length; idx += rev ? -1 : 1) {
+        const c = walk(a[idx]!, depth + 1);
+        if (!c) return null;
+        for (let j = 0; j < c.ranges.length; j++) ranges.push(c.ranges[j]!);
+        if (!c.nullable) return { ranges, nullable: false };
+      }
+      return { ranges, nullable: true };
+    }
+    if (node.k === 5) {
+      const ranges: number[] = [];
+      let nullable = false;
+      for (let i = 0; i < node.b.length; i++) {
+        const c = walk(node.b[i]!, depth + 1);
+        if (!c) return null;
+        for (let j = 0; j < c.ranges.length; j++) ranges.push(c.ranges[j]!);
+        if (c.nullable) nullable = true;
+      }
+      return { ranges, nullable };
+    }
+    if (node.hi === 0) return { ranges: [], nullable: true };
+    const inner = walk(node.x, depth + 1);
+    if (!inner) return null;
+    return { ranges: inner.ranges, nullable: node.lo === 0 || inner.nullable };
+  }
+  const res = walk(root, 0);
+  if (!res) return null;
+  const norm = normalizeRanges(res.ranges, false);
+  return norm.length === 2 && norm[0] === 0 && norm[1] === 0xffff ? null : norm;
+}
+
+function extractLiteralChars(node: NfaNode, out: number[], depth = 0): boolean {
+  if (depth > NFA_MAX_DEPTH) return false;
+  if (node.k === 0) {
+    out.push(node.c);
+    return true;
+  }
+  if (node.k === 4) {
+    for (let i = 0; i < node.a.length; i++) {
+      if (!extractLiteralChars(node.a[i]!, out, depth + 1)) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+// recognize unquantified (G)<literal>\1 or (?<name>G)<literal>\k<name> so nested quantifiers inside G stay linear
+function tryBuildDoubleMatch(
+  midSrc: string,
+  captures: number,
+  hasNamed: boolean
+): { dbl: DoubleMatch; gAst: NfaNode; sepNodes: NfaNode[] } | null {
+  const units = splitTopLevelUnits(`^${midSrc}$`, captures, hasNamed);
+  if (!units || units.length < 2) return null;
+  const u0 = units[0]!;
+  const uLast = units[units.length - 1]!;
+  if (u0.length < 2 || u0.charCodeAt(0) !== 40 || u0.charCodeAt(u0.length - 1) !== 41) return null;
+  let depth = 0;
+  for (let i = 0; i < u0.length; ) {
+    const ch = u0.charCodeAt(i);
+    if (ch === 92) {
+      i += 2;
+      continue;
+    }
+    if (ch === 91) {
+      i++;
+      while (i < u0.length && u0.charCodeAt(i) !== 93) i += u0.charCodeAt(i) === 92 ? 2 : 1;
+      i++;
+      continue;
+    }
+    if (ch === 40) depth++;
+    else if (ch === 41) {
+      depth--;
+      if (depth === 0 && i < u0.length - 1) return null;
+    }
+    i++;
+  }
+  if (depth !== 0) return null;
+  let capName: string | null = null;
+  let gBody: string;
+  if (u0.charCodeAt(1) === 63) {
+    if (u0.charCodeAt(2) !== 60) return null;
+    const end = skipNamedCapture(u0, 2);
+    if (end < 0) return null;
+    capName = u0.slice(3, end - 1);
+    gBody = u0.slice(end, -1);
+  } else {
+    gBody = u0.slice(1, -1);
+  }
+  if (uLast !== "\\1" && (capName === null || uLast !== `\\k<${capName}>`)) return null;
+  if (scanUnitBackref(gBody, captures, hasNamed) !== 0 || hasBoundaryAssert(gBody)) return null;
+  const sepCodes: number[] = [];
+  for (let idx = 1; idx < units.length - 1; idx++) {
+    const u = units[idx]!;
+    if (scanCaptureInfo(u).captures > 0 || scanUnitBackref(u, captures, hasNamed) !== 0 || hasBoundaryAssert(u)) {
+      return null;
+    }
+    const uAst = parseTemplateNFA(u);
+    if (!uAst || !extractLiteralChars(uAst, sepCodes)) return null;
+  }
+  const gSrc = `^(?:${gBody})$`;
+  const gAst = parseTemplateNFA(gSrc);
+  if (!gAst) return null;
+  try {
+    const matcher = makeTemplateMatcher(new RegExp(gSrc), gSrc, gSrc);
+    let sep = "";
+    for (let k = 0; k < sepCodes.length; k++) sep += String.fromCharCode(sepCodes[k]!);
+    const sepNodes: NfaNode[] = sepCodes.map((c) => ({ k: 0, c }));
+    return { dbl: { matcher, sep }, gAst, sepNodes };
+  } catch {
+    return null;
+  }
+}
+
+function eqSubstr(input: string, a: number, b: number, n: number): boolean {
+  for (let k = 0; k < n; k++) if (input.charCodeAt(a + k) !== input.charCodeAt(b + k)) return false;
+  return true;
+}
+
 // isolate backreference-bearing top-level units so safe prefix and suffix parts still execute in linear NFA time
 function buildBackrefSplit(src: string): BackrefSplit | null {
   const { captures, hasNamed } = scanCaptureInfo(src);
@@ -3440,22 +3884,67 @@ function buildBackrefSplit(src: string): BackrefSplit | null {
     }
   }
 
-  if (!prefixNfa && !revSuffixNfa) return null;
-  const [midMin, midMax] = measureRegexBounds(midSrc, captures, hasNamed);
-  const safeFallback = !needsLinearMatcher(src);
+  const dblInfo =
+    !revSuffixNfa && lastUnsafe < units.length - 1 ? null : tryBuildDoubleMatch(midSrc, captures, hasNamed);
+  if (!prefixNfa && !revSuffixNfa && !dblInfo) return null;
+
+  let [midMin, midMax] = measureRegexBounds(midSrc, captures, hasNamed);
+  let midFirstClass: Uint16Array | null = null;
+  let midLastClass: Uint16Array | null = null;
+  if (dblInfo) {
+    const dblMin = 2 * minNodeLen(dblInfo.gAst) + dblInfo.dbl.sep.length;
+    if (dblMin > midMin) midMin = dblMin;
+    const edgeAst: NfaNode =
+      dblInfo.sepNodes.length === 0 ? dblInfo.gAst : { k: 4, a: [dblInfo.gAst, ...dblInfo.sepNodes, dblInfo.gAst] };
+    midFirstClass = nodeEdgeClass(edgeAst, false);
+    midLastClass = nodeEdgeClass(edgeAst, true);
+  } else {
+    const edgeSrc = prefixNfa && !revSuffixNfa ? units.slice(firstUnsafe).join("") : midSrc;
+    const midRelaxAst = parseTemplateNFA(edgeSrc, true);
+    if (midRelaxAst) {
+      midFirstClass = nodeEdgeClass(midRelaxAst, false);
+      if (revSuffixNfa) midLastClass = nodeEdgeClass(midRelaxAst, true);
+    }
+  }
+
   try {
+    if (!prefixNfa && !revSuffixNfa && dblInfo) {
+      return {
+        prefixNfa: null,
+        revSuffixNfa: null,
+        tailRe: null,
+        midRe: null,
+        midDouble: dblInfo.dbl,
+        midFirstClass,
+        midLastClass,
+        midMin,
+        midMax,
+      };
+    }
     if (prefixNfa && !revSuffixNfa) {
       return {
         prefixNfa,
         revSuffixNfa: null,
-        tailRe: new RegExp(`${units.slice(firstUnsafe).join("")}$`, "y"),
+        tailRe: dblInfo ? null : new RegExp(`${units.slice(firstUnsafe).join("")}$`, "y"),
         midRe: null,
+        midDouble: dblInfo ? dblInfo.dbl : null,
+        midFirstClass,
+        midLastClass,
         midMin,
         midMax,
-        safeFallback,
       };
     }
-    return { prefixNfa, revSuffixNfa, tailRe: null, midRe: new RegExp(`^${midSrc}$`), midMin, midMax, safeFallback };
+    return {
+      prefixNfa,
+      revSuffixNfa,
+      tailRe: null,
+      midRe: dblInfo ? null : new RegExp(`^${midSrc}$`),
+      midDouble: dblInfo ? dblInfo.dbl : null,
+      midFirstClass,
+      midLastClass,
+      midMin,
+      midMax,
+    };
   } catch {
     return null;
   }
@@ -3463,30 +3952,60 @@ function buildBackrefSplit(src: string): BackrefSplit | null {
 
 function runBackrefSplit(split: BackrefSplit, input: string): boolean | null {
   const len = input.length;
+  const dbl = split.midDouble;
+  const midRe = split.midRe;
+  const firstCls = split.midFirstClass;
+  const lastCls = split.midLastClass;
+  const testMid = (p: number, q: number): boolean => {
+    if (dbl) {
+      const sepLen = dbl.sep.length;
+      const d = q - p - sepLen;
+      if (d < 0 || (d & 1) !== 0) return false;
+      const half = d >>> 1;
+      if (sepLen > 0 && !input.startsWith(dbl.sep, p + half)) return false;
+      if (!eqSubstr(input, p, p + half + sepLen, half)) return false;
+      return dbl.matcher.test(input.slice(p, p + half));
+    }
+    return midRe!.test(input.slice(p, q));
+  };
   grpWords = 0;
   try {
-    if (split.prefixNfa && split.tailRe) {
+    if (!split.prefixNfa && !split.revSuffixNfa) return testMid(0, len);
+    if (split.prefixNfa && !split.revSuffixNfa) {
       const pNfa = split.prefixNfa;
       const pCtx = pNfa.lookaheads.length > 0 ? new Array<LaState | undefined>(pNfa.lookaheads.length) : null;
       const pTable = runNfaTable(pNfa, input, len, true, 0, pCtx, true);
-      const tailRe = split.tailRe;
-      for (let p = 0; p <= len; p++) {
-        if (pTable[p] === 1) {
-          tailRe.lastIndex = p;
-          if (tailRe.test(input)) return true;
+      if (dbl) {
+        if (split.midMin === 0 && pTable[len] === 1 && testMid(len, len)) return true;
+        const pLo = split.midMax === Number.POSITIVE_INFINITY ? 0 : Math.max(0, len - split.midMax);
+        const pHi = len - Math.max(1, split.midMin);
+        for (let p = pLo; p <= pHi; p++) {
+          if (pTable[p] === 1 && (!firstCls || matchNfaClass(firstCls, input.charCodeAt(p))) && testMid(p, len)) {
+            return true;
+          }
         }
+        return false;
+      }
+      const tailRe = split.tailRe!;
+      for (let p = 0; p <= len; p++) {
+        if (pTable[p] !== 1) continue;
+        if (p < len && firstCls && !matchNfaClass(firstCls, input.charCodeAt(p))) continue;
+        tailRe.lastIndex = p;
+        if (tailRe.test(input)) return true;
       }
       return false;
     }
     const sNfa = split.revSuffixNfa!;
     const sCtx = sNfa.lookaheads.length > 0 ? new Array<LaState | undefined>(sNfa.lookaheads.length) : null;
     const sTable = runNfaTable(sNfa, input, len, false, 0, sCtx, true);
-    const midRe = split.midRe!;
     if (!split.prefixNfa) {
-      const qLo = Math.min(len, split.midMin);
+      if (split.midMin === 0 && sTable[0] === 1 && testMid(0, 0)) return true;
+      const qLo = Math.max(1, split.midMin);
       const qHi = split.midMax === Number.POSITIVE_INFINITY ? len : Math.min(len, split.midMax);
       for (let q = qLo; q <= qHi; q++) {
-        if (sTable[q] === 1 && midRe.test(input.slice(0, q))) return true;
+        if (sTable[q] === 1 && (!lastCls || matchNfaClass(lastCls, input.charCodeAt(q - 1))) && testMid(0, q)) {
+          return true;
+        }
       }
       return false;
     }
@@ -3495,16 +4014,31 @@ function runBackrefSplit(split: BackrefSplit, input: string): boolean | null {
     const pTable = runNfaTable(pNfa, input, len, true, 0, pCtx, true);
     const minLen = split.midMin;
     const maxLen = split.midMax;
-    let checks = 0;
-    for (let p = 0; p <= len; p++) {
-      if (pTable[p] !== 1) continue;
-      const qLo = p + minLen;
+    if (minLen === 0 && testMid(0, 0)) {
+      for (let p = 0; p <= len; p++) if (pTable[p] === 1 && sTable[p] === 1) return true;
+    }
+    const ps: number[] = [];
+    for (let p = 0; p < len; p++) {
+      if (pTable[p] === 1 && (!firstCls || matchNfaClass(firstCls, input.charCodeAt(p)))) ps.push(p);
+    }
+    if (ps.length === 0) return false;
+    const qs: number[] = [];
+    for (let q = 1; q <= len; q++) {
+      if (sTable[q] === 1 && (!lastCls || matchNfaClass(lastCls, input.charCodeAt(q - 1)))) qs.push(q);
+    }
+    if (qs.length === 0) return false;
+    const effMin = Math.max(1, minLen);
+    let qStart = 0;
+    for (let pi = 0; pi < ps.length; pi++) {
+      const p = ps[pi]!;
+      const qLo = p + effMin;
       if (qLo > len) break;
+      while (qStart < qs.length && qs[qStart]! < qLo) qStart++;
       const qHi = maxLen === Number.POSITIVE_INFINITY ? len : Math.min(len, p + maxLen);
-      for (let q = qLo; q <= qHi; q++) {
-        if (sTable[q] !== 1) continue;
-        if (++checks > 50_000 && split.safeFallback) return null;
-        if (midRe.test(input.slice(p, q))) return true;
+      for (let qi = qStart; qi < qs.length; qi++) {
+        const q = qs[qi]!;
+        if (q > qHi) break;
+        if (testMid(p, q)) return true;
       }
     }
     return false;
@@ -3528,12 +4062,17 @@ export function makeTemplateMatcher(pattern: RegExp, source: string, fast: strin
   let prefixSplit: { prefixNfa: TemplateNFA; tailRe: RegExp } | null | undefined;
   let backrefBranches: { test(input: string): boolean }[] | null | undefined;
   let backrefSplit: BackrefSplit | null | undefined;
+  let minAstLen: number | undefined;
+  let vecSubNfas: WeakMap<NfaNode, TemplateNFA | null> | undefined;
+  let vecRevNfas: WeakMap<NfaNode, TemplateNFA | null> | undefined;
   const getFallback = (): RegExp => {
     if (!fallback) fallback = fast === source ? pattern : new RegExp(`^${fast}$`);
     return fallback;
   };
   const runFallback = (input: string): boolean => {
     if (ast) {
+      if (minAstLen === undefined) minAstLen = minNodeLen(ast);
+      if (input.length < minAstLen) return false;
       if (relaxedNfa === undefined) {
         const relaxed = relaxNfaNode(ast);
         relaxedNfa = relaxed ? compileNfaNode(relaxed, [], { used: 0 }, true, true, -1, new Map()) : null;
@@ -3545,6 +4084,10 @@ export function makeTemplateMatcher(pattern: RegExp, source: string, fast: strin
       if (relaxedNfa && runTemplateNFA(relaxedNfa, input) === false) return false;
       const matRes = evalAstMatrix(ast, input);
       if (matRes !== null) return matRes;
+      vecSubNfas ??= new WeakMap();
+      vecRevNfas ??= new WeakMap();
+      const vecRes = evalAstVec(ast, input, vecSubNfas, vecRevNfas);
+      if (vecRes !== null) return vecRes;
       if (prefixSplit === undefined) prefixSplit = buildPrefixSplit(ast);
       if (prefixSplit) {
         const { prefixNfa, tailRe } = prefixSplit;
