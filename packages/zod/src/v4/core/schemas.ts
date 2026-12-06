@@ -5639,13 +5639,18 @@ function leafPattern(schema: $ZodType): string | undefined {
     isInt ||= !!d.format?.includes("int");
     const lo = d.minimum ?? d.length;
     const hi = d.maximum ?? d.length;
-    if (lo !== undefined && (minimum === undefined || lo > minimum)) minimum = lo;
-    if (hi !== undefined && (maximum === undefined || hi < maximum)) maximum = hi;
+    if (lo !== undefined && (minimum === undefined || lo > minimum || Number.isNaN(lo))) minimum = lo;
+    if (hi !== undefined && (maximum === undefined || hi < maximum || Number.isNaN(hi))) maximum = hi;
   }
   if (pattern) return pattern.source;
-  // an empty range matches nothing at runtime, and `{8,5}` is not a legal quantifier
-  if (minimum !== undefined && maximum !== undefined && minimum > maximum) return "(?!)";
-  if (minimum !== undefined || maximum !== undefined) return regexes.string({ minimum, maximum }).source;
+  // normalize negative, fractional, and non-finite bounds so regexes.string never emits literal-brace quantifiers
+  if (minimum !== undefined || maximum !== undefined) {
+    if (Number.isNaN(minimum) || Number.isNaN(maximum) || minimum === Number.POSITIVE_INFINITY) return "(?!)";
+    const lo = minimum === undefined ? 0 : Math.max(0, Math.ceil(minimum));
+    const hi = maximum === undefined || maximum === Number.POSITIVE_INFINITY ? undefined : Math.floor(maximum);
+    if (hi !== undefined && (hi < 0 || lo > hi)) return "(?!)";
+    return regexes.string({ minimum: lo, maximum: hi }).source;
+  }
   const own = schema._zod.pattern;
   return (isInt && own === regexes.number ? regexes.integer : own)?.source;
 }

@@ -1571,4 +1571,65 @@ test("needsLinearMatcher routes multi-branch enums, large fixed repeats, and loo
   const smallFixed = z.templateLiteral([z.string(), "-", z.string().regex(/^[0-9]{4}$/)]);
   expect(smallFixed._zod.matcher).toBe(smallFixed._zod.pattern);
   expect(smallFixed.safeParse("ok-2026").success).toBe(true);
+
+  // wrapped/union backrefs, bounded-mid 50k pair-cap bypasses, and deep state-capped nullable repeats stay bounded
+  const unionBr = z.templateLiteral([z.union([z.string().regex(/^(?:a+)+([a-z])b\1$/), z.literal("z")])]);
+  expect(unionBr.safeParse("z").success).toBe(true);
+  expect(unionBr.safeParse("aab").success).toBe(true);
+  const tUbr = performance.now();
+  expect(unionBr.safeParse(`${"a".repeat(30)}cbd`).success).toBe(false);
+  expect(performance.now() - tUbr).toBeLessThan(100);
+
+  const altBr = z.templateLiteral([z.string().regex(/^(?:(?:a+)+([a-z])b\1|z)$/)]);
+  expect(altBr.safeParse("aaacbc").success).toBe(true);
+  expect(altBr.safeParse("aaacbd").success).toBe(false);
+  const tAbr = performance.now();
+  expect(altBr.safeParse(`${"a".repeat(30)}cbd`).success).toBe(false);
+  expect(performance.now() - tAbr).toBeLessThan(100);
+
+  const pairCapBr = z.templateLiteral([z.string().regex(/^(?:a+)+([a-z])b\1(?:a+)+$/)]);
+  expect(pairCapBr.safeParse("aacbca").success).toBe(true);
+  const tPair = performance.now();
+  expect(pairCapBr.safeParse(`${"a".repeat(250)}cbd${"a".repeat(250)}`).success).toBe(false);
+  expect(performance.now() - tPair).toBeLessThan(100);
+
+  const deepUnroll = z.templateLiteral([
+    z.string().regex(/^(?:(?:a+)+b|(?:(?:(?:(?:a?b?){16}c?){16}c?){16}c?){4})(?:de){2}$/),
+  ]);
+  expect(deepUnroll.safeParse("aabbdede").success).toBe(true);
+  const tDeep = performance.now();
+  expect(deepUnroll.safeParse(`${"a".repeat(35)}de`).success).toBe(false);
+  expect(performance.now() - tDeep).toBeLessThan(200);
+
+  const ultraDeepUnroll = z.templateLiteral([
+    z.string().regex(/^(?:(?:a+)+b|(?:(?:(?:(?:(?:a?b?){16}c?){16}c?){16}c?){16}c?){4})(?:de){2}$/),
+  ]);
+  expect(ultraDeepUnroll.safeParse("aabdede").success).toBe(true);
+  const tUltra = performance.now();
+  expect(ultraDeepUnroll.safeParse(`${"a".repeat(35)}de`).success).toBe(false);
+  expect(ultraDeepUnroll.safeParse(`${"a".repeat(5_000)}de`).success).toBe(false);
+  expect(performance.now() - tUltra).toBeLessThan(200);
+  // exact count-boundary check inside evalAstMatrix when relaxedNfa accepts
+  const exactDeep = z.templateLiteral([z.string().regex(/^(?:(?:a+)+b|(?:(?:(?:(?:a?b?){16}c?){16}c?){16}c?){4})x$/)]);
+  expect(exactDeep.safeParse("aabbccx").success).toBe(true);
+  expect(exactDeep.safeParse(`${"a".repeat(35)}x`).success).toBe(true);
+  expect(exactDeep.safeParse(`${"a".repeat(35)}y`).success).toBe(false);
+
+  // negative, fractional, and non-finite string length bounds normalize cleanly instead of emitting literal braces
+  const minNeg = z.templateLiteral([z.string().min(-1)]);
+  expect(minNeg.safeParse("hello").success).toBe(true);
+  expect(minNeg.safeParse("").success).toBe(true);
+  const minFrac = z.templateLiteral([z.string().min(1.5)]);
+  expect(minFrac.safeParse("a").success).toBe(false);
+  expect(minFrac.safeParse("ab").success).toBe(true);
+  expect(minFrac.safeParse("hello").success).toBe(true);
+  const maxFrac = z.templateLiteral([z.string().max(2.5)]);
+  expect(maxFrac.safeParse("ab").success).toBe(true);
+  expect(maxFrac.safeParse("abc").success).toBe(false);
+  const maxNeg = z.templateLiteral([z.string().max(-1)]);
+  expect(maxNeg.safeParse("x{0,-1}").success).toBe(false);
+  expect(maxNeg.safeParse("").success).toBe(false);
+  const lenFrac = z.templateLiteral([z.string().length(1.5)]);
+  expect(lenFrac.safeParse("a").success).toBe(false);
+  expect(lenFrac.safeParse("ab").success).toBe(false);
 });
