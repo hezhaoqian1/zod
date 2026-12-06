@@ -112,7 +112,7 @@ export const ZodMiniString: core.$constructor<ZodMiniString> = /*@__PURE__*/ cor
   "ZodMiniString",
   (inst, def) => {
     core.$ZodString.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 
@@ -131,7 +131,7 @@ export const ZodMiniStringFormat: core.$constructor<ZodMiniStringFormat> = /*@__
   "ZodMiniStringFormat",
   (inst, def) => {
     core.$ZodStringFormat.init(inst, def);
-    ZodMiniString.init(inst, def);
+    ZodMiniString.init(inst as any, def);
   }
 );
 
@@ -141,7 +141,7 @@ export const ZodMiniEmail: core.$constructor<ZodMiniEmail> = /*@__PURE__*/ core.
   "ZodMiniEmail",
   (inst, def) => {
     core.$ZodEmail.init(inst, def);
-    ZodMiniStringFormat.init(inst, def);
+    ZodMiniStringFormat.init(inst as any, def);
   }
 );
 
@@ -158,7 +158,7 @@ export const ZodMiniGUID: core.$constructor<ZodMiniGUID> = /*@__PURE__*/ core.$c
   "ZodMiniGUID",
   (inst, def) => {
     core.$ZodGUID.init(inst, def);
-    ZodMiniStringFormat.init(inst, def);
+    ZodMiniStringFormat.init(inst as any, def);
   }
 );
 
@@ -175,7 +175,7 @@ export const ZodMiniUUID: core.$constructor<ZodMiniUUID> = /*@__PURE__*/ core.$c
   "ZodMiniUUID",
   (inst, def) => {
     core.$ZodUUID.init(inst, def);
-    ZodMiniStringFormat.init(inst, def);
+    ZodMiniStringFormat.init(inst as any, def);
   }
 );
 
@@ -209,7 +209,7 @@ export interface ZodMiniURL extends _ZodMiniString<core.$ZodURLInternals> {
 }
 export const ZodMiniURL: core.$constructor<ZodMiniURL> = /*@__PURE__*/ core.$constructor("ZodMiniURL", (inst, def) => {
   core.$ZodURL.init(inst, def);
-  ZodMiniStringFormat.init(inst, def);
+  ZodMiniStringFormat.init(inst as any, def);
 });
 
 // @__NO_SIDE_EFFECTS__
@@ -234,7 +234,7 @@ export const ZodMiniEmoji: core.$constructor<ZodMiniEmoji> = /*@__PURE__*/ core.
   "ZodMiniEmoji",
   (inst, def) => {
     core.$ZodEmoji.init(inst, def);
-    ZodMiniStringFormat.init(inst, def);
+    ZodMiniStringFormat.init(inst as any, def);
   }
 );
 
@@ -251,7 +251,7 @@ export const ZodMiniNanoID: core.$constructor<ZodMiniNanoID> = /*@__PURE__*/ cor
   "ZodMiniNanoID",
   (inst, def) => {
     core.$ZodNanoID.init(inst, def);
-    ZodMiniStringFormat.init(inst, def);
+    ZodMiniStringFormat.init(inst as any, def);
   }
 );
 
@@ -278,7 +278,7 @@ export const ZodMiniCUID: core.$constructor<ZodMiniCUID> = /*@__PURE__*/ core.$c
   "ZodMiniCUID",
   (inst, def) => {
     core.$ZodCUID.init(inst, def);
-    ZodMiniStringFormat.init(inst, def);
+    ZodMiniStringFormat.init(inst as any, def);
   }
 );
 
@@ -302,7 +302,7 @@ export const ZodMiniCUID2: core.$constructor<ZodMiniCUID2> = /*@__PURE__*/ core.
   "ZodMiniCUID2",
   (inst, def) => {
     core.$ZodCUID2.init(inst, def);
-    ZodMiniStringFormat.init(inst, def);
+    ZodMiniStringFormat.init(inst as any, def);
   }
 );
 
@@ -319,7 +319,7 @@ export const ZodMiniULID: core.$constructor<ZodMiniULID> = /*@__PURE__*/ core.$c
   "ZodMiniULID",
   (inst, def) => {
     core.$ZodULID.init(inst, def);
-    ZodMiniStringFormat.init(inst, def);
+    ZodMiniStringFormat.init(inst as any, def);
   }
 );
 
@@ -334,7 +334,7 @@ export interface ZodMiniXID extends _ZodMiniString<core.$ZodXIDInternals> {
 }
 export const ZodMiniXID: core.$constructor<ZodMiniXID> = /*@__PURE__*/ core.$constructor("ZodMiniXID", (inst, def) => {
   core.$ZodXID.init(inst, def);
-  ZodMiniStringFormat.init(inst, def);
+  ZodMiniStringFormat.init(inst as any, def);
 });
 
 // @__NO_SIDE_EFFECTS__
@@ -350,7 +350,7 @@ export const ZodMiniKSUID: core.$constructor<ZodMiniKSUID> = /*@__PURE__*/ core.
   "ZodMiniKSUID",
   (inst, def) => {
     core.$ZodKSUID.init(inst, def);
-    ZodMiniStringFormat.init(inst, def);
+    ZodMiniStringFormat.init(inst as any, def);
   }
 );
 
@@ -367,7 +367,7 @@ export const ZodMiniIPv4: core.$constructor<ZodMiniIPv4> = /*@__PURE__*/ core.$c
   "ZodMiniIPv4",
   (inst, def) => {
     core.$ZodIPv4.init(inst, def);
-    ZodMiniStringFormat.init(inst, def);
+    ZodMiniStringFormat.init(inst as any, def);
   }
 );
 
@@ -384,7 +384,7 @@ export const ZodMiniIPv6: core.$constructor<ZodMiniIPv6> = /*@__PURE__*/ core.$c
   "ZodMiniIPv6",
   (inst, def) => {
     core.$ZodIPv6.init(inst, def);
-    ZodMiniStringFormat.init(inst, def);
+    ZodMiniStringFormat.init(inst as any, def);
   }
 );
 
@@ -401,7 +401,7 @@ export const ZodMiniCIDRv4: core.$constructor<ZodMiniCIDRv4> = /*@__PURE__*/ cor
   "ZodMiniCIDRv4",
   (inst, def) => {
     core.$ZodCIDRv4.init(inst, def);
-    ZodMiniStringFormat.init(inst, def);
+    ZodMiniStringFormat.init(inst as any, def);
   }
 );
 
@@ -418,7 +418,7 @@ export const ZodMiniCIDRv6: core.$constructor<ZodMiniCIDRv6> = /*@__PURE__*/ cor
   "ZodMiniCIDRv6",
   (inst, def) => {
     core.$ZodCIDRv6.init(inst, def);
-    ZodMiniStringFormat.init(inst, def);
+    ZodMiniStringFormat.init(inst as any, def);
   }
 );
 
@@ -433,7 +433,7 @@ export interface ZodMiniMAC extends _ZodMiniString<core.$ZodMACInternals> {
 }
 export const ZodMiniMAC: core.$constructor<ZodMiniMAC> = /*@__PURE__*/ core.$constructor("ZodMiniMAC", (inst, def) => {
   core.$ZodMAC.init(inst, def);
-  ZodMiniStringFormat.init(inst, def);
+  ZodMiniStringFormat.init(inst as any, def);
 });
 
 // @__NO_SIDE_EFFECTS__
@@ -449,7 +449,7 @@ export const ZodMiniBase64: core.$constructor<ZodMiniBase64> = /*@__PURE__*/ cor
   "ZodMiniBase64",
   (inst, def) => {
     core.$ZodBase64.init(inst, def);
-    ZodMiniStringFormat.init(inst, def);
+    ZodMiniStringFormat.init(inst as any, def);
   }
 );
 // @__NO_SIDE_EFFECTS__
@@ -465,7 +465,7 @@ export const ZodMiniBase64URL: core.$constructor<ZodMiniBase64URL> = /*@__PURE__
   "ZodMiniBase64URL",
   (inst, def) => {
     core.$ZodBase64URL.init(inst, def);
-    ZodMiniStringFormat.init(inst, def);
+    ZodMiniStringFormat.init(inst as any, def);
   }
 );
 // @__NO_SIDE_EFFECTS__
@@ -481,7 +481,7 @@ export const ZodMiniE164: core.$constructor<ZodMiniE164> = /*@__PURE__*/ core.$c
   "ZodMiniE164",
   (inst, def) => {
     core.$ZodE164.init(inst, def);
-    ZodMiniStringFormat.init(inst, def);
+    ZodMiniStringFormat.init(inst as any, def);
   }
 );
 
@@ -496,7 +496,7 @@ export const ZodMiniCreditCard: core.$constructor<ZodMiniCreditCard> = /*@__PURE
   "ZodMiniCreditCard",
   (inst, def) => {
     core.$ZodCreditCard.init(inst, def);
-    ZodMiniStringFormat.init(inst, def);
+    ZodMiniStringFormat.init(inst as any, def);
   }
 );
 
@@ -511,7 +511,7 @@ export const ZodMiniIBAN: core.$constructor<ZodMiniIBAN> = /*@__PURE__*/ core.$c
   "ZodMiniIBAN",
   (inst, def) => {
     core.$ZodIBAN.init(inst, def);
-    ZodMiniStringFormat.init(inst, def);
+    ZodMiniStringFormat.init(inst as any, def);
   }
 );
 
@@ -526,7 +526,7 @@ export interface ZodMiniJWT extends _ZodMiniString<core.$ZodJWTInternals> {
 }
 export const ZodMiniJWT: core.$constructor<ZodMiniJWT> = /*@__PURE__*/ core.$constructor("ZodMiniJWT", (inst, def) => {
   core.$ZodJWT.init(inst, def);
-  ZodMiniStringFormat.init(inst, def);
+  ZodMiniStringFormat.init(inst as any, def);
 });
 
 // @__NO_SIDE_EFFECTS__
@@ -544,7 +544,7 @@ export const ZodMiniCustomStringFormat: core.$constructor<ZodMiniCustomStringFor
   "ZodMiniCustomStringFormat",
   (inst, def) => {
     core.$ZodCustomStringFormat.init(inst, def);
-    ZodMiniStringFormat.init(inst, def);
+    ZodMiniStringFormat.init(inst as any, def);
   }
 );
 
@@ -597,7 +597,7 @@ export const ZodMiniNumber: core.$constructor<ZodMiniNumber> = /*@__PURE__*/ cor
   "ZodMiniNumber",
   (inst, def) => {
     core.$ZodNumber.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 
@@ -614,7 +614,7 @@ export const ZodMiniNumberFormat: core.$constructor<ZodMiniNumberFormat> = /*@__
   "ZodMiniNumberFormat",
   (inst, def) => {
     core.$ZodNumberFormat.init(inst, def);
-    ZodMiniNumber.init(inst, def);
+    ZodMiniNumber.init(inst as any, def);
   }
 );
 
@@ -666,7 +666,7 @@ export const ZodMiniBoolean: core.$constructor<ZodMiniBoolean> = /*@__PURE__*/ c
   "ZodMiniBoolean",
   (inst, def) => {
     core.$ZodBoolean.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 
@@ -685,7 +685,7 @@ export const ZodMiniBigInt: core.$constructor<ZodMiniBigInt> = /*@__PURE__*/ cor
   "ZodMiniBigInt",
   (inst, def) => {
     core.$ZodBigInt.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 
@@ -705,7 +705,7 @@ export const ZodMiniBigIntFormat: core.$constructor<ZodMiniBigIntFormat> = /*@__
   "ZodMiniBigIntFormat",
   (inst, def) => {
     core.$ZodBigIntFormat.init(inst, def);
-    ZodMiniBigInt.init(inst, def);
+    ZodMiniBigInt.init(inst as any, def);
   }
 );
 
@@ -733,7 +733,7 @@ export const ZodMiniSymbol: core.$constructor<ZodMiniSymbol> = /*@__PURE__*/ cor
   "ZodMiniSymbol",
   (inst, def) => {
     core.$ZodSymbol.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 
@@ -750,7 +750,7 @@ export const ZodMiniUndefined: core.$constructor<ZodMiniUndefined> = /*@__PURE__
   "ZodMiniUndefined",
   (inst, def) => {
     core.$ZodUndefined.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 
@@ -768,7 +768,7 @@ export const ZodMiniNull: core.$constructor<ZodMiniNull> = /*@__PURE__*/ core.$c
   "ZodMiniNull",
   (inst, def) => {
     core.$ZodNull.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 
@@ -784,7 +784,7 @@ export interface ZodMiniAny extends ZodMiniType<any, any, core.$ZodAnyInternals>
 }
 export const ZodMiniAny: core.$constructor<ZodMiniAny> = /*@__PURE__*/ core.$constructor("ZodMiniAny", (inst, def) => {
   core.$ZodAny.init(inst, def);
-  ZodMiniType.init(inst, def);
+  ZodMiniType.init(inst as any, def);
 });
 
 // @__NO_SIDE_EFFECTS__
@@ -800,7 +800,7 @@ export const ZodMiniUnknown: core.$constructor<ZodMiniUnknown> = /*@__PURE__*/ c
   "ZodMiniUnknown",
   (inst, def) => {
     core.$ZodUnknown.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 
@@ -817,7 +817,7 @@ export const ZodMiniNever: core.$constructor<ZodMiniNever> = /*@__PURE__*/ core.
   "ZodMiniNever",
   (inst, def) => {
     core.$ZodNever.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 
@@ -834,7 +834,7 @@ export const ZodMiniVoid: core.$constructor<ZodMiniVoid> = /*@__PURE__*/ core.$c
   "ZodMiniVoid",
   (inst, def) => {
     core.$ZodVoid.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 
@@ -853,7 +853,7 @@ export const ZodMiniDate: core.$constructor<ZodMiniDate> = /*@__PURE__*/ core.$c
   "ZodMiniDate",
   (inst, def) => {
     core.$ZodDate.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 
@@ -872,7 +872,7 @@ export const ZodMiniArray: core.$constructor<ZodMiniArray> = /*@__PURE__*/ core.
   "ZodMiniArray",
   (inst, def) => {
     core.$ZodArray.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 
@@ -906,7 +906,7 @@ export const ZodMiniObject: core.$constructor<ZodMiniObject> = /*@__PURE__*/ cor
   "ZodMiniObject",
   (inst, def) => {
     core.$ZodObject.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
     util.installLazyProp(inst, "shape", (self) => self._zod.def.shape, false);
   }
 );
@@ -1133,7 +1133,7 @@ export const ZodMiniUnion: core.$constructor<ZodMiniUnion> = /*@__PURE__*/ core.
   "ZodMiniUnion",
   (inst, def) => {
     core.$ZodUnion.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 
@@ -1155,7 +1155,7 @@ export interface ZodMiniXor<out T extends readonly SomeType[] = readonly core.$Z
   // _zod: core.$ZodXorInternals<T>;
 }
 export const ZodMiniXor: core.$constructor<ZodMiniXor> = /*@__PURE__*/ core.$constructor("ZodMiniXor", (inst, def) => {
-  ZodMiniUnion.init(inst, def);
+  ZodMiniUnion.init(inst as any, def);
   core.$ZodXor.init(inst, def);
 });
 
@@ -1186,7 +1186,7 @@ export const ZodMiniDiscriminatedUnion: core.$constructor<ZodMiniDiscriminatedUn
   "ZodMiniDiscriminatedUnion",
   (inst, def) => {
     core.$ZodDiscriminatedUnion.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 
@@ -1216,7 +1216,7 @@ export const ZodMiniIntersection: core.$constructor<ZodMiniIntersection> = /*@__
   "ZodMiniIntersection",
   (inst, def) => {
     core.$ZodIntersection.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 
@@ -1240,7 +1240,7 @@ export const ZodMiniTuple: core.$constructor<ZodMiniTuple> = /*@__PURE__*/ core.
   "ZodMiniTuple",
   (inst, def) => {
     core.$ZodTuple.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 
@@ -1282,7 +1282,7 @@ export const ZodMiniRecord: core.$constructor<ZodMiniRecord> = /*@__PURE__*/ cor
   "ZodMiniRecord",
   (inst, def) => {
     core.$ZodRecord.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 
@@ -1345,7 +1345,7 @@ export interface ZodMiniMap<out Key extends SomeType = core.$ZodType, out Value 
 }
 export const ZodMiniMap: core.$constructor<ZodMiniMap> = /*@__PURE__*/ core.$constructor("ZodMiniMap", (inst, def) => {
   core.$ZodMap.init(inst, def);
-  ZodMiniType.init(inst, def);
+  ZodMiniType.init(inst as any, def);
 });
 
 // @__NO_SIDE_EFFECTS__
@@ -1369,7 +1369,7 @@ export interface ZodMiniSet<out T extends SomeType = core.$ZodType>
 }
 export const ZodMiniSet: core.$constructor<ZodMiniSet> = /*@__PURE__*/ core.$constructor("ZodMiniSet", (inst, def) => {
   core.$ZodSet.init(inst, def);
-  ZodMiniType.init(inst, def);
+  ZodMiniType.init(inst as any, def);
 });
 
 // @__NO_SIDE_EFFECTS__
@@ -1391,7 +1391,7 @@ export const ZodMiniEnum: core.$constructor<ZodMiniEnum> = /*@__PURE__*/ core.$c
   "ZodMiniEnum",
   (inst, def) => {
     core.$ZodEnum.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
 
     // derive options from entries rather than _zod.values so aliases and -0 survive while numeric reverse mappings stay out
     inst.options = util.getEnumValues(def.entries);
@@ -1440,7 +1440,7 @@ export const ZodMiniLiteral: core.$constructor<ZodMiniLiteral> = /*@__PURE__*/ c
   "ZodMiniLiteral",
   (inst, def) => {
     core.$ZodLiteral.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 
@@ -1469,7 +1469,7 @@ export const ZodMiniFile: core.$constructor<ZodMiniFile> = /*@__PURE__*/ core.$c
   "ZodMiniFile",
   (inst, def) => {
     core.$ZodFile.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 
@@ -1487,7 +1487,7 @@ export const ZodMiniTransform: core.$constructor<ZodMiniTransform> = /*@__PURE__
   "ZodMiniTransform",
   (inst, def) => {
     core.$ZodTransform.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 
@@ -1511,7 +1511,7 @@ export const ZodMiniOptional: core.$constructor<ZodMiniOptional> = /*@__PURE__*/
   "ZodMiniOptional",
   (inst, def) => {
     core.$ZodOptional.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 
@@ -1533,7 +1533,7 @@ export const ZodMiniExactOptional: core.$constructor<ZodMiniExactOptional> = /*@
   "ZodMiniExactOptional",
   (inst, def) => {
     core.$ZodExactOptional.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 
@@ -1554,7 +1554,7 @@ export const ZodMiniNullable: core.$constructor<ZodMiniNullable> = /*@__PURE__*/
   "ZodMiniNullable",
   (inst, def) => {
     core.$ZodNullable.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 
@@ -1581,7 +1581,7 @@ export const ZodMiniDefault: core.$constructor<ZodMiniDefault> = /*@__PURE__*/ c
   "ZodMiniDefault",
   (inst, def) => {
     core.$ZodDefault.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 
@@ -1602,7 +1602,7 @@ export const ZodMiniPrefault: core.$constructor<ZodMiniPrefault> = /*@__PURE__*/
   "ZodMiniPrefault",
   (inst, def) => {
     core.$ZodPrefault.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 // @__NO_SIDE_EFFECTS__
@@ -1622,7 +1622,7 @@ export const ZodMiniNonOptional: core.$constructor<ZodMiniNonOptional> = /*@__PU
   "ZodMiniNonOptional",
   (inst, def) => {
     core.$ZodNonOptional.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 
@@ -1647,7 +1647,7 @@ export const ZodMiniSuccess: core.$constructor<ZodMiniSuccess> = /*@__PURE__*/ c
   "ZodMiniSuccess",
   (inst, def) => {
     core.$ZodSuccess.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 
@@ -1668,7 +1668,7 @@ export const ZodMiniCatch: core.$constructor<ZodMiniCatch> = /*@__PURE__*/ core.
   "ZodMiniCatch",
   (inst, def) => {
     core.$ZodCatch.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 
@@ -1693,7 +1693,7 @@ export interface ZodMiniNaN extends ZodMiniType<any, any, core.$ZodNaNInternals>
 }
 export const ZodMiniNaN: core.$constructor<ZodMiniNaN> = /*@__PURE__*/ core.$constructor("ZodMiniNaN", (inst, def) => {
   core.$ZodNaN.init(inst, def);
-  ZodMiniType.init(inst, def);
+  ZodMiniType.init(inst as any, def);
 });
 
 // @__NO_SIDE_EFFECTS__
@@ -1710,7 +1710,7 @@ export const ZodMiniPipe: core.$constructor<ZodMiniPipe> = /*@__PURE__*/ core.$c
   "ZodMiniPipe",
   (inst, def) => {
     core.$ZodPipe.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 
@@ -1736,7 +1736,7 @@ export interface ZodMiniCodec<A extends SomeType = core.$ZodType, B extends Some
 export const ZodMiniCodec: core.$constructor<ZodMiniCodec> = /*@__PURE__*/ core.$constructor(
   "ZodMiniCodec",
   (inst, def) => {
-    ZodMiniPipe.init(inst, def);
+    ZodMiniPipe.init(inst as any, def);
     core.$ZodCodec.init(inst, def);
   }
 );
@@ -1780,7 +1780,7 @@ export const ZodMiniReadonly: core.$constructor<ZodMiniReadonly> = /*@__PURE__*/
   "ZodMiniReadonly",
   (inst, def) => {
     core.$ZodReadonly.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 
@@ -1801,7 +1801,7 @@ export const ZodMiniTemplateLiteral: core.$constructor<ZodMiniTemplateLiteral> =
   "ZodMiniTemplateLiteral",
   (inst, def) => {
     core.$ZodTemplateLiteral.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 
@@ -1826,7 +1826,7 @@ export const ZodMiniLazy: core.$constructor<ZodMiniLazy> = /*@__PURE__*/ core.$c
   "ZodMiniLazy",
   (inst, def) => {
     core.$ZodLazy.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 
@@ -1851,7 +1851,7 @@ export const ZodMiniPromise: core.$constructor<ZodMiniPromise> = /*@__PURE__*/ c
   "ZodMiniPromise",
   (inst, def) => {
     core.$ZodPromise.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 
@@ -1871,7 +1871,7 @@ export const ZodMiniCustom: core.$constructor<ZodMiniCustom> = /*@__PURE__*/ cor
   "ZodMiniCustom",
   (inst, def) => {
     core.$ZodCustom.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 
@@ -1928,7 +1928,7 @@ const ZodMiniInstanceOf: core.$constructor<ZodMiniCustom> = /*@__PURE__*/ core.$
       if (!inst._zod.bag) inst._zod.bag = {};
       inst._zod.bag.Class = (def.fn as { [util.INSTANCEOF_CLASS]?: typeof util.Class })[util.INSTANCEOF_CLASS];
     }
-    ZodMiniCustom.init(inst, def);
+    ZodMiniCustom.init(inst as any, def);
   }
 );
 // @__NO_SIDE_EFFECTS__
@@ -2022,7 +2022,7 @@ export const ZodMiniFunction: core.$constructor<ZodMiniFunction> = /*@__PURE__*/
   "ZodMiniFunction",
   (inst, def) => {
     core.$ZodFunction.init(inst, def);
-    ZodMiniType.init(inst, def);
+    ZodMiniType.init(inst as any, def);
   }
 );
 

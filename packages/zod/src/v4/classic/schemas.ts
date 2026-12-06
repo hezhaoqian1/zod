@@ -560,7 +560,7 @@ export const _ZodString: core.$constructor<_ZodString> = /*@__PURE__*/ core.$con
   "_ZodString",
   (inst, def) => {
     core.$ZodString.init(inst, def);
-    ZodType.init(inst, def);
+    ZodType.init(inst as any, def);
 
     _setJSONSchemaProcessor(inst, processors.stringProcessor);
   },
@@ -700,7 +700,7 @@ export interface ZodString extends _ZodString<core.$ZodStringInternals<string>> 
 export const ZodString: core.$constructor<ZodString> = /*@__PURE__*/ core.$constructor<ZodString>(
   "ZodString",
   (inst, def) => {
-    _ZodString.init(inst, def);
+    _ZodString.init(inst as any, def);
   },
   /*@__PURE__*/ _classicProto<ZodString>({
     email(params) {
@@ -797,7 +797,7 @@ export const ZodStringFormat: core.$constructor<ZodStringFormat> = /*@__PURE__*/
   "ZodStringFormat",
   (inst, def) => {
     core.$ZodStringFormat.init(inst, def);
-    _ZodString.init(inst, def);
+    _ZodString.init(inst as any, def);
   }
 );
 
@@ -815,7 +815,7 @@ export const ZodISODateTime: core.$constructor<ZodISODateTime> = /*@__PURE__*/ c
   "ZodISODateTime",
   (inst, def) => {
     core.$ZodISODateTime.init(inst, def);
-    ZodStringFormat.init(inst, def);
+    ZodStringFormat.init(inst as any, def);
   }
 );
 
@@ -831,7 +831,7 @@ export interface ZodISODate extends ZodStringFormat {
 }
 export const ZodISODate: core.$constructor<ZodISODate> = /*@__PURE__*/ core.$constructor("ZodISODate", (inst, def) => {
   core.$ZodISODate.init(inst, def);
-  ZodStringFormat.init(inst, def);
+  ZodStringFormat.init(inst as any, def);
 });
 
 //////////////////////////////////////////
@@ -846,7 +846,7 @@ export interface ZodISOTime extends ZodStringFormat {
 }
 export const ZodISOTime: core.$constructor<ZodISOTime> = /*@__PURE__*/ core.$constructor("ZodISOTime", (inst, def) => {
   core.$ZodISOTime.init(inst, def);
-  ZodStringFormat.init(inst, def);
+  ZodStringFormat.init(inst as any, def);
 });
 
 //////////////////////////////////////////////
@@ -863,7 +863,7 @@ export const ZodISODuration: core.$constructor<ZodISODuration> = /*@__PURE__*/ c
   "ZodISODuration",
   (inst, def) => {
     core.$ZodISODuration.init(inst, def);
-    ZodStringFormat.init(inst, def);
+    ZodStringFormat.init(inst as any, def);
   }
 );
 
@@ -874,7 +874,7 @@ export interface ZodEmail extends ZodStringFormat<"email"> {
 export const ZodEmail: core.$constructor<ZodEmail> = /*@__PURE__*/ core.$constructor("ZodEmail", (inst, def) => {
   // ZodStringFormat.init(inst, def);
   core.$ZodEmail.init(inst, def);
-  ZodStringFormat.init(inst, def);
+  ZodStringFormat.init(inst as any, def);
 });
 
 export function email(params?: string | core.$ZodEmailParams): ZodEmail {
@@ -888,7 +888,7 @@ export interface ZodGUID extends ZodStringFormat<"guid"> {
 export const ZodGUID: core.$constructor<ZodGUID> = /*@__PURE__*/ core.$constructor("ZodGUID", (inst, def) => {
   // ZodStringFormat.init(inst, def);
   core.$ZodGUID.init(inst, def);
-  ZodStringFormat.init(inst, def);
+  ZodStringFormat.init(inst as any, def);
 });
 
 export function guid(params?: string | core.$ZodGUIDParams): ZodGUID {
@@ -902,7 +902,7 @@ export interface ZodUUID extends ZodStringFormat<"uuid"> {
 export const ZodUUID: core.$constructor<ZodUUID> = /*@__PURE__*/ core.$constructor("ZodUUID", (inst, def) => {
   // ZodStringFormat.init(inst, def);
   core.$ZodUUID.init(inst, def);
-  ZodStringFormat.init(inst, def);
+  ZodStringFormat.init(inst as any, def);
 });
 
 export function uuid(params?: string | core.$ZodUUIDParams): ZodUUID {
@@ -932,7 +932,7 @@ export interface ZodURL extends ZodStringFormat<"url"> {
 export const ZodURL: core.$constructor<ZodURL> = /*@__PURE__*/ core.$constructor("ZodURL", (inst, def) => {
   // ZodStringFormat.init(inst, def);
   core.$ZodURL.init(inst, def);
-  ZodStringFormat.init(inst, def);
+  ZodStringFormat.init(inst as any, def);
 });
 
 export function url(params?: string | core.$ZodURLParams): ZodURL {
@@ -954,7 +954,7 @@ export interface ZodEmoji extends ZodStringFormat<"emoji"> {
 export const ZodEmoji: core.$constructor<ZodEmoji> = /*@__PURE__*/ core.$constructor("ZodEmoji", (inst, def) => {
   // ZodStringFormat.init(inst, def);
   core.$ZodEmoji.init(inst, def);
-  ZodStringFormat.init(inst, def);
+  ZodStringFormat.init(inst as any, def);
 });
 
 export function emoji(params?: string | core.$ZodEmojiParams): ZodEmoji {
@@ -968,7 +968,7 @@ export interface ZodNanoID extends ZodStringFormat<"nanoid"> {
 export const ZodNanoID: core.$constructor<ZodNanoID> = /*@__PURE__*/ core.$constructor("ZodNanoID", (inst, def) => {
   // ZodStringFormat.init(inst, def);
   core.$ZodNanoID.init(inst, def);
-  ZodStringFormat.init(inst, def);
+  ZodStringFormat.init(inst as any, def);
 });
 
 export function nanoid(params?: string | core.$ZodNanoIDParams): ZodNanoID {
@@ -992,7 +992,7 @@ export interface ZodCUID extends ZodStringFormat<"cuid"> {
 export const ZodCUID: core.$constructor<ZodCUID> = /*@__PURE__*/ core.$constructor("ZodCUID", (inst, def) => {
   // ZodStringFormat.init(inst, def);
   core.$ZodCUID.init(inst, def);
-  ZodStringFormat.init(inst, def);
+  ZodStringFormat.init(inst as any, def);
 });
 
 /**
@@ -1013,7 +1013,7 @@ export interface ZodCUID2 extends ZodStringFormat<"cuid2"> {
 export const ZodCUID2: core.$constructor<ZodCUID2> = /*@__PURE__*/ core.$constructor("ZodCUID2", (inst, def) => {
   // ZodStringFormat.init(inst, def);
   core.$ZodCUID2.init(inst, def);
-  ZodStringFormat.init(inst, def);
+  ZodStringFormat.init(inst as any, def);
 });
 
 export function cuid2(params?: string | core.$ZodCUID2Params): ZodCUID2 {
@@ -1027,7 +1027,7 @@ export interface ZodULID extends ZodStringFormat<"ulid"> {
 export const ZodULID: core.$constructor<ZodULID> = /*@__PURE__*/ core.$constructor("ZodULID", (inst, def) => {
   // ZodStringFormat.init(inst, def);
   core.$ZodULID.init(inst, def);
-  ZodStringFormat.init(inst, def);
+  ZodStringFormat.init(inst as any, def);
 });
 
 export function ulid(params?: string | core.$ZodULIDParams): ZodULID {
@@ -1041,7 +1041,7 @@ export interface ZodXID extends ZodStringFormat<"xid"> {
 export const ZodXID: core.$constructor<ZodXID> = /*@__PURE__*/ core.$constructor("ZodXID", (inst, def) => {
   // ZodStringFormat.init(inst, def);
   core.$ZodXID.init(inst, def);
-  ZodStringFormat.init(inst, def);
+  ZodStringFormat.init(inst as any, def);
 });
 
 export function xid(params?: string | core.$ZodXIDParams): ZodXID {
@@ -1055,7 +1055,7 @@ export interface ZodKSUID extends ZodStringFormat<"ksuid"> {
 export const ZodKSUID: core.$constructor<ZodKSUID> = /*@__PURE__*/ core.$constructor("ZodKSUID", (inst, def) => {
   // ZodStringFormat.init(inst, def);
   core.$ZodKSUID.init(inst, def);
-  ZodStringFormat.init(inst, def);
+  ZodStringFormat.init(inst as any, def);
 });
 
 export function ksuid(params?: string | core.$ZodKSUIDParams): ZodKSUID {
@@ -1083,7 +1083,7 @@ export interface ZodIPv4 extends ZodStringFormat<"ipv4"> {
 export const ZodIPv4: core.$constructor<ZodIPv4> = /*@__PURE__*/ core.$constructor("ZodIPv4", (inst, def) => {
   // ZodStringFormat.init(inst, def);
   core.$ZodIPv4.init(inst, def);
-  ZodStringFormat.init(inst, def);
+  ZodStringFormat.init(inst as any, def);
 });
 
 export function ipv4(params?: string | core.$ZodIPv4Params): ZodIPv4 {
@@ -1097,7 +1097,7 @@ export interface ZodMAC extends ZodStringFormat<"mac"> {
 export const ZodMAC: core.$constructor<ZodMAC> = /*@__PURE__*/ core.$constructor("ZodMAC", (inst, def) => {
   // ZodStringFormat.init(inst, def);
   core.$ZodMAC.init(inst, def);
-  ZodStringFormat.init(inst, def);
+  ZodStringFormat.init(inst as any, def);
 });
 export function mac(params?: string | core.$ZodMACParams): ZodMAC {
   return core._mac(ZodMAC, params);
@@ -1110,7 +1110,7 @@ export interface ZodIPv6 extends ZodStringFormat<"ipv6"> {
 export const ZodIPv6: core.$constructor<ZodIPv6> = /*@__PURE__*/ core.$constructor("ZodIPv6", (inst, def) => {
   // ZodStringFormat.init(inst, def);
   core.$ZodIPv6.init(inst, def);
-  ZodStringFormat.init(inst, def);
+  ZodStringFormat.init(inst as any, def);
 });
 export function ipv6(params?: string | core.$ZodIPv6Params): ZodIPv6 {
   return core._ipv6(ZodIPv6, params);
@@ -1122,7 +1122,7 @@ export interface ZodCIDRv4 extends ZodStringFormat<"cidrv4"> {
 }
 export const ZodCIDRv4: core.$constructor<ZodCIDRv4> = /*@__PURE__*/ core.$constructor("ZodCIDRv4", (inst, def) => {
   core.$ZodCIDRv4.init(inst, def);
-  ZodStringFormat.init(inst, def);
+  ZodStringFormat.init(inst as any, def);
 });
 
 export function cidrv4(params?: string | core.$ZodCIDRv4Params): ZodCIDRv4 {
@@ -1135,7 +1135,7 @@ export interface ZodCIDRv6 extends ZodStringFormat<"cidrv6"> {
 }
 export const ZodCIDRv6: core.$constructor<ZodCIDRv6> = /*@__PURE__*/ core.$constructor("ZodCIDRv6", (inst, def) => {
   core.$ZodCIDRv6.init(inst, def);
-  ZodStringFormat.init(inst, def);
+  ZodStringFormat.init(inst as any, def);
 });
 
 export function cidrv6(params?: string | core.$ZodCIDRv6Params): ZodCIDRv6 {
@@ -1149,7 +1149,7 @@ export interface ZodBase64 extends ZodStringFormat<"base64"> {
 export const ZodBase64: core.$constructor<ZodBase64> = /*@__PURE__*/ core.$constructor("ZodBase64", (inst, def) => {
   // ZodStringFormat.init(inst, def);
   core.$ZodBase64.init(inst, def);
-  ZodStringFormat.init(inst, def);
+  ZodStringFormat.init(inst as any, def);
 });
 export function base64(params?: string | core.$ZodBase64Params): ZodBase64 {
   return core._base64(ZodBase64, params);
@@ -1164,7 +1164,7 @@ export const ZodBase64URL: core.$constructor<ZodBase64URL> = /*@__PURE__*/ core.
   (inst, def) => {
     // ZodStringFormat.init(inst, def);
     core.$ZodBase64URL.init(inst, def);
-    ZodStringFormat.init(inst, def);
+    ZodStringFormat.init(inst as any, def);
   }
 );
 export function base64url(params?: string | core.$ZodBase64URLParams): ZodBase64URL {
@@ -1178,7 +1178,7 @@ export interface ZodE164 extends ZodStringFormat<"e164"> {
 export const ZodE164: core.$constructor<ZodE164> = /*@__PURE__*/ core.$constructor("ZodE164", (inst, def) => {
   // ZodStringFormat.init(inst, def);
   core.$ZodE164.init(inst, def);
-  ZodStringFormat.init(inst, def);
+  ZodStringFormat.init(inst as any, def);
 });
 
 export function e164(params?: string | core.$ZodE164Params): ZodE164 {
@@ -1193,7 +1193,7 @@ export const ZodCreditCard: core.$constructor<ZodCreditCard> = /*@__PURE__*/ cor
   "ZodCreditCard",
   (inst, def) => {
     core.$ZodCreditCard.init(inst, def);
-    ZodStringFormat.init(inst, def);
+    ZodStringFormat.init(inst as any, def);
   }
 );
 
@@ -1207,7 +1207,7 @@ export interface ZodIBAN extends ZodStringFormat<"iban"> {
 }
 export const ZodIBAN: core.$constructor<ZodIBAN> = /*@__PURE__*/ core.$constructor("ZodIBAN", (inst, def) => {
   core.$ZodIBAN.init(inst, def);
-  ZodStringFormat.init(inst, def);
+  ZodStringFormat.init(inst as any, def);
 });
 
 export function iban(params?: string | core.$ZodIBANParams): ZodIBAN {
@@ -1221,7 +1221,7 @@ export interface ZodJWT extends ZodStringFormat<"jwt"> {
 export const ZodJWT: core.$constructor<ZodJWT> = /*@__PURE__*/ core.$constructor("ZodJWT", (inst, def) => {
   // ZodStringFormat.init(inst, def);
   core.$ZodJWT.init(inst, def);
-  ZodStringFormat.init(inst, def);
+  ZodStringFormat.init(inst as any, def);
 });
 
 export function jwt(params?: string | core.$ZodJWTParams): ZodJWT {
@@ -1240,7 +1240,7 @@ export const ZodCustomStringFormat: core.$constructor<ZodCustomStringFormat> = /
   (inst, def) => {
     // ZodStringFormat.init(inst, def);
     core.$ZodCustomStringFormat.init(inst, def);
-    ZodStringFormat.init(inst, def);
+    ZodStringFormat.init(inst as any, def);
   }
 );
 export function stringFormat<Format extends string>(
@@ -1318,7 +1318,7 @@ export const ZodNumber: core.$constructor<ZodNumber> = /*@__PURE__*/ core.$const
   (inst, def) => {
     core.$ZodNumber.init(inst, def);
 
-    ZodType.init(inst, def);
+    ZodType.init(inst as any, def);
 
     _setJSONSchemaProcessor(inst, processors.numberProcessor);
     inst.isFinite = true;
@@ -1401,7 +1401,7 @@ export const ZodNumberFormat: core.$constructor<ZodNumberFormat> = /*@__PURE__*/
   "ZodNumberFormat",
   (inst, def) => {
     core.$ZodNumberFormat.init(inst, def);
-    ZodNumber.init(inst, def);
+    ZodNumber.init(inst as any, def);
   }
 );
 
@@ -1441,7 +1441,7 @@ export interface _ZodBoolean<T extends core.$ZodBooleanInternals = core.$ZodBool
 export interface ZodBoolean extends _ZodBoolean<core.$ZodBooleanInternals<boolean>> {}
 export const ZodBoolean: core.$constructor<ZodBoolean> = /*@__PURE__*/ core.$constructor("ZodBoolean", (inst, def) => {
   core.$ZodBoolean.init(inst, def);
-  ZodType.init(inst, def);
+  ZodType.init(inst as any, def);
   _setJSONSchemaProcessor(inst, processors.booleanProcessor);
 });
 
@@ -1476,7 +1476,7 @@ export const ZodBigInt: core.$constructor<ZodBigInt> = /*@__PURE__*/ core.$const
   "ZodBigInt",
   (inst, def) => {
     core.$ZodBigInt.init(inst, def);
-    ZodType.init(inst, def);
+    ZodType.init(inst as any, def);
     _setJSONSchemaProcessor(inst, processors.bigintProcessor);
   },
   /*@__PURE__*/ _classicDerived<ZodBigInt>(
@@ -1536,7 +1536,7 @@ export const ZodBigIntFormat: core.$constructor<ZodBigIntFormat> = /*@__PURE__*/
   "ZodBigIntFormat",
   (inst, def) => {
     core.$ZodBigIntFormat.init(inst, def);
-    ZodBigInt.init(inst, def);
+    ZodBigInt.init(inst as any, def);
   }
 );
 
@@ -1556,7 +1556,7 @@ export function uint64(params?: string | core.$ZodBigIntFormatParams): ZodUInt64
 export interface ZodSymbol extends ZodType<any, any, core.$ZodSymbolInternals> {}
 export const ZodSymbol: core.$constructor<ZodSymbol> = /*@__PURE__*/ core.$constructor("ZodSymbol", (inst, def) => {
   core.$ZodSymbol.init(inst, def);
-  ZodType.init(inst, def);
+  ZodType.init(inst as any, def);
   _setJSONSchemaProcessor(inst, processors.symbolProcessor);
 });
 
@@ -1570,7 +1570,7 @@ export const ZodUndefined: core.$constructor<ZodUndefined> = /*@__PURE__*/ core.
   "ZodUndefined",
   (inst, def) => {
     core.$ZodUndefined.init(inst, def);
-    ZodType.init(inst, def);
+    ZodType.init(inst as any, def);
     _setJSONSchemaProcessor(inst, processors.undefinedProcessor);
   }
 );
@@ -1584,7 +1584,7 @@ export { _undefined as undefined };
 export interface ZodNull extends ZodType<any, any, core.$ZodNullInternals> {}
 export const ZodNull: core.$constructor<ZodNull> = /*@__PURE__*/ core.$constructor("ZodNull", (inst, def) => {
   core.$ZodNull.init(inst, def);
-  ZodType.init(inst, def);
+  ZodType.init(inst as any, def);
   _setJSONSchemaProcessor(inst, processors.nullProcessor);
 });
 
@@ -1597,7 +1597,7 @@ export { _null as null };
 export interface ZodAny extends ZodType<any, any, core.$ZodAnyInternals> {}
 export const ZodAny: core.$constructor<ZodAny> = /*@__PURE__*/ core.$constructor("ZodAny", (inst, def) => {
   core.$ZodAny.init(inst, def);
-  ZodType.init(inst, def);
+  ZodType.init(inst as any, def);
   _setJSONSchemaProcessor(inst, processors.anyProcessor);
 });
 
@@ -1609,7 +1609,7 @@ export function any(): ZodAny {
 export interface ZodUnknown extends ZodType<any, any, core.$ZodUnknownInternals> {}
 export const ZodUnknown: core.$constructor<ZodUnknown> = /*@__PURE__*/ core.$constructor("ZodUnknown", (inst, def) => {
   core.$ZodUnknown.init(inst, def);
-  ZodType.init(inst, def);
+  ZodType.init(inst as any, def);
   _setJSONSchemaProcessor(inst, processors.unknownProcessor);
 });
 
@@ -1621,7 +1621,7 @@ export function unknown(): ZodUnknown {
 export interface ZodNever extends ZodType<any, any, core.$ZodNeverInternals> {}
 export const ZodNever: core.$constructor<ZodNever> = /*@__PURE__*/ core.$constructor("ZodNever", (inst, def) => {
   core.$ZodNever.init(inst, def);
-  ZodType.init(inst, def);
+  ZodType.init(inst as any, def);
   _setJSONSchemaProcessor(inst, processors.neverProcessor);
 });
 
@@ -1633,7 +1633,7 @@ export function never(params?: string | core.$ZodNeverParams): ZodNever {
 export interface ZodVoid extends ZodType<any, any, core.$ZodVoidInternals> {}
 export const ZodVoid: core.$constructor<ZodVoid> = /*@__PURE__*/ core.$constructor("ZodVoid", (inst, def) => {
   core.$ZodVoid.init(inst, def);
-  ZodType.init(inst, def);
+  ZodType.init(inst as any, def);
   _setJSONSchemaProcessor(inst, processors.voidProcessor);
 });
 
@@ -1658,7 +1658,7 @@ export const ZodDate: core.$constructor<ZodDate> = /*@__PURE__*/ core.$construct
   "ZodDate",
   (inst, def) => {
     core.$ZodDate.init(inst, def);
-    ZodType.init(inst, def);
+    ZodType.init(inst as any, def);
     _setJSONSchemaProcessor(inst, processors.dateProcessor);
   },
   /*@__PURE__*/ _classicDerived<ZodDate>(
@@ -1705,7 +1705,7 @@ export const ZodArray: core.$constructor<ZodArray> = /*@__PURE__*/ core.$constru
   (inst, def) => {
     _ensureDefaultMemoizer();
     core.$ZodArray.init(inst, def);
-    ZodType.init(inst, def);
+    ZodType.init(inst as any, def);
     _setJSONSchemaProcessor(inst, processors.arrayProcessor);
 
     inst.element = def.element;
@@ -1854,7 +1854,7 @@ export const ZodObject: core.$constructor<ZodObject> = /*@__PURE__*/ core.$const
   (inst, def) => {
     _ensureDefaultMemoizer();
     core.$ZodObjectJIT.init(inst, def);
-    ZodType.init(inst, def);
+    ZodType.init(inst as any, def);
     _setJSONSchemaProcessor(inst, processors.objectProcessor);
 
     util.installLazyProp(inst, "shape", _getShape, false);
@@ -1959,7 +1959,7 @@ export interface ZodUnion<out T extends readonly core.SomeType[] = readonly core
 }
 export const ZodUnion: core.$constructor<ZodUnion> = /*@__PURE__*/ core.$constructor("ZodUnion", (inst, def) => {
   core.$ZodUnion.init(inst, def);
-  ZodType.init(inst, def);
+  ZodType.init(inst as any, def);
   _setJSONSchemaProcessor(inst, processors.unionProcessor);
   inst.options = def.options;
 });
@@ -2016,7 +2016,7 @@ export interface ZodDiscriminatedUnion<
 export const ZodDiscriminatedUnion: core.$constructor<ZodDiscriminatedUnion> = /*@__PURE__*/ core.$constructor(
   "ZodDiscriminatedUnion",
   (inst, def) => {
-    ZodUnion.init(inst, def);
+    ZodUnion.init(inst as any, def);
     core.$ZodDiscriminatedUnion.init(inst, def);
   }
 );
@@ -2048,7 +2048,7 @@ export const ZodIntersection: core.$constructor<ZodIntersection> = /*@__PURE__*/
   "ZodIntersection",
   (inst, def) => {
     core.$ZodIntersection.init(inst, def);
-    ZodType.init(inst, def);
+    ZodType.init(inst as any, def);
     _setJSONSchemaProcessor(inst, processors.intersectionProcessor);
   }
 );
@@ -2079,7 +2079,7 @@ export const ZodTuple: core.$constructor<ZodTuple> = /*@__PURE__*/ core.$constru
   (inst, def) => {
     _ensureDefaultMemoizer();
     core.$ZodTuple.init(inst, def);
-    ZodType.init(inst, def);
+    ZodType.init(inst as any, def);
     _setJSONSchemaProcessor(inst, processors.tupleProcessor);
   },
   /*@__PURE__*/ _classicProto<ZodTuple>({
@@ -2139,7 +2139,7 @@ export interface ZodRecord<
 export const ZodRecord: core.$constructor<ZodRecord> = /*@__PURE__*/ core.$constructor("ZodRecord", (inst, def) => {
   _ensureDefaultMemoizer();
   core.$ZodRecord.init(inst, def);
-  ZodType.init(inst, def);
+  ZodType.init(inst as any, def);
   _setJSONSchemaProcessor(inst, processors.recordProcessor);
 
   inst.keyType = def.keyType;
@@ -2234,7 +2234,7 @@ export const ZodMap: core.$constructor<ZodMap> = /*@__PURE__*/ core.$constructor
   (inst, def) => {
     _ensureDefaultMemoizer();
     core.$ZodMap.init(inst, def);
-    ZodType.init(inst, def);
+    ZodType.init(inst as any, def);
     _setJSONSchemaProcessor(inst, processors.mapProcessor);
     inst.keyType = def.keyType;
     inst.valueType = def.valueType;
@@ -2270,7 +2270,7 @@ export const ZodSet: core.$constructor<ZodSet> = /*@__PURE__*/ core.$constructor
   (inst, def) => {
     _ensureDefaultMemoizer();
     core.$ZodSet.init(inst, def);
-    ZodType.init(inst, def);
+    ZodType.init(inst as any, def);
     _setJSONSchemaProcessor(inst, processors.setProcessor);
   },
   _sizeProto
@@ -2316,7 +2316,7 @@ export const ZodEnum: core.$constructor<ZodEnum> = /*@__PURE__*/ core.$construct
   "ZodEnum",
   (inst, def) => {
     core.$ZodEnum.init(inst, def);
-    ZodType.init(inst, def);
+    ZodType.init(inst as any, def);
     _setJSONSchemaProcessor(inst, processors.enumProcessor);
 
     inst.enum = def.entries;
@@ -2415,7 +2415,7 @@ export const ZodLiteral: core.$constructor<ZodLiteral> = /*@__PURE__*/ core.$con
   "ZodLiteral",
   (inst, def) => {
     core.$ZodLiteral.init(inst, def);
-    ZodType.init(inst, def);
+    ZodType.init(inst as any, def);
     _setJSONSchemaProcessor(inst, processors.literalProcessor);
   },
   /*@__PURE__*/ _classicDerived<ZodLiteral>(
@@ -2461,7 +2461,7 @@ export const ZodFile: core.$constructor<ZodFile> = /*@__PURE__*/ core.$construct
   "ZodFile",
   (inst, def) => {
     core.$ZodFile.init(inst, def);
-    ZodType.init(inst, def);
+    ZodType.init(inst as any, def);
     _setJSONSchemaProcessor(inst, processors.fileProcessor);
   },
   /*@__PURE__*/ _classicProto<ZodFile>({
@@ -2492,7 +2492,7 @@ export const ZodTransform: core.$constructor<ZodTransform> = /*@__PURE__*/ core.
   (inst, def) => {
     _ensureDefaultMemoizer();
     core.$ZodTransform.init(inst, def);
-    ZodType.init(inst, def);
+    ZodType.init(inst as any, def);
     _setJSONSchemaProcessor(inst, processors.transformProcessor);
 
     inst._zod.parse = (payload, _ctx) => {
@@ -2559,7 +2559,7 @@ export const ZodOptional: core.$constructor<ZodOptional> = /*@__PURE__*/ core.$c
   "ZodOptional",
   (inst, def) => {
     core.$ZodOptional.init(inst, def);
-    ZodType.init(inst, def);
+    ZodType.init(inst as any, def);
     _setJSONSchemaProcessor(inst, processors.optionalProcessor);
   },
   _unwrapProto
@@ -2583,7 +2583,7 @@ export const ZodExactOptional: core.$constructor<ZodExactOptional> = /*@__PURE__
   "ZodExactOptional",
   (inst, def) => {
     core.$ZodExactOptional.init(inst, def);
-    ZodType.init(inst, def);
+    ZodType.init(inst as any, def);
     _setJSONSchemaProcessor(inst, processors.optionalProcessor);
   },
   _unwrapProto
@@ -2607,7 +2607,7 @@ export const ZodNullable: core.$constructor<ZodNullable> = /*@__PURE__*/ core.$c
   "ZodNullable",
   (inst, def) => {
     core.$ZodNullable.init(inst, def);
-    ZodType.init(inst, def);
+    ZodType.init(inst as any, def);
     _setJSONSchemaProcessor(inst, processors.nullableProcessor);
   },
   _unwrapProto
@@ -2638,7 +2638,7 @@ export const ZodDefault: core.$constructor<ZodDefault> = /*@__PURE__*/ core.$con
   "ZodDefault",
   (inst, def) => {
     core.$ZodDefault.init(inst, def);
-    ZodType.init(inst, def);
+    ZodType.init(inst as any, def);
     _setJSONSchemaProcessor(inst, processors.defaultProcessor);
   },
   /*@__PURE__*/ _classicProto<ZodDefault>({
@@ -2673,7 +2673,7 @@ export const ZodPrefault: core.$constructor<ZodPrefault> = /*@__PURE__*/ core.$c
   "ZodPrefault",
   (inst, def) => {
     core.$ZodPrefault.init(inst, def);
-    ZodType.init(inst, def);
+    ZodType.init(inst as any, def);
     _setJSONSchemaProcessor(inst, processors.prefaultProcessor);
   },
   _unwrapProto
@@ -2697,7 +2697,7 @@ export const ZodNonOptional: core.$constructor<ZodNonOptional> = /*@__PURE__*/ c
   "ZodNonOptional",
   (inst, def) => {
     core.$ZodNonOptional.init(inst, def);
-    ZodType.init(inst, def);
+    ZodType.init(inst as any, def);
     _setJSONSchemaProcessor(inst, processors.nonoptionalProcessor);
   },
   _unwrapProto
@@ -2725,7 +2725,7 @@ export const ZodSuccess: core.$constructor<ZodSuccess> = /*@__PURE__*/ core.$con
   "ZodSuccess",
   (inst, def) => {
     core.$ZodSuccess.init(inst, def);
-    ZodType.init(inst, def);
+    ZodType.init(inst as any, def);
     _setJSONSchemaProcessor(inst, processors.successProcessor);
   },
   _unwrapProto
@@ -2751,7 +2751,7 @@ export const ZodCatch: core.$constructor<ZodCatch> = /*@__PURE__*/ core.$constru
   "ZodCatch",
   (inst, def) => {
     core.$ZodCatch.init(inst, def);
-    ZodType.init(inst, def);
+    ZodType.init(inst as any, def);
     _setJSONSchemaProcessor(inst, processors.catchProcessor);
   },
   /*@__PURE__*/ _classicProto<ZodCatch>({
@@ -2788,7 +2788,7 @@ export interface ZodNaN extends ZodType<any, any, core.$ZodNaNInternals>, core.$
 }
 export const ZodNaN: core.$constructor<ZodNaN> = /*@__PURE__*/ core.$constructor("ZodNaN", (inst, def) => {
   core.$ZodNaN.init(inst, def);
-  ZodType.init(inst, def);
+  ZodType.init(inst as any, def);
   _setJSONSchemaProcessor(inst, processors.nanProcessor);
 });
 
@@ -2806,7 +2806,7 @@ export interface ZodPipe<out A extends core.SomeType = core.$ZodType, out B exte
 }
 export const ZodPipe: core.$constructor<ZodPipe> = /*@__PURE__*/ core.$constructor("ZodPipe", (inst, def) => {
   core.$ZodPipe.init(inst, def);
-  ZodType.init(inst, def);
+  ZodType.init(inst as any, def);
   _setJSONSchemaProcessor(inst, processors.pipeProcessor);
 
   inst.in = def.in;
@@ -2835,7 +2835,7 @@ export interface ZodCodec<A extends core.SomeType = core.$ZodType, B extends cor
   def: core.$ZodCodecDef<A, B>;
 }
 export const ZodCodec: core.$constructor<ZodCodec> = /*@__PURE__*/ core.$constructor("ZodCodec", (inst, def) => {
-  ZodPipe.init(inst, def);
+  ZodPipe.init(inst as any, def);
   core.$ZodCodec.init(inst, def);
 });
 
@@ -2878,7 +2878,7 @@ export interface ZodPreprocess<B extends core.SomeType = core.$ZodType, I = unkn
 export const ZodPreprocess: core.$constructor<ZodPreprocess> = /*@__PURE__*/ core.$constructor(
   "ZodPreprocess",
   (inst, def) => {
-    ZodPipe.init(inst, def);
+    ZodPipe.init(inst as any, def);
     core.$ZodPreprocess.init(inst, def);
   }
 );
@@ -2894,7 +2894,7 @@ export const ZodReadonly: core.$constructor<ZodReadonly> = /*@__PURE__*/ core.$c
   "ZodReadonly",
   (inst, def) => {
     core.$ZodReadonly.init(inst, def);
-    ZodType.init(inst, def);
+    ZodType.init(inst as any, def);
     _setJSONSchemaProcessor(inst, processors.readonlyProcessor);
   },
   _unwrapProto
@@ -2917,7 +2917,7 @@ export const ZodTemplateLiteral: core.$constructor<ZodTemplateLiteral> = /*@__PU
   "ZodTemplateLiteral",
   (inst, def) => {
     core.$ZodTemplateLiteral.init(inst, def);
-    ZodType.init(inst, def);
+    ZodType.init(inst as any, def);
     _setJSONSchemaProcessor(inst, processors.templateLiteralProcessor);
   }
 );
@@ -2944,7 +2944,7 @@ export const ZodLazy: core.$constructor<ZodLazy> = /*@__PURE__*/ core.$construct
   "ZodLazy",
   (inst, def) => {
     core.$ZodLazy.init(inst, def);
-    ZodType.init(inst, def);
+    ZodType.init(inst as any, def);
     _setJSONSchemaProcessor(inst, processors.lazyProcessor);
   },
   /*@__PURE__*/ _classicProto<ZodLazy>({
@@ -2972,7 +2972,7 @@ export const ZodPromise: core.$constructor<ZodPromise> = /*@__PURE__*/ core.$con
   "ZodPromise",
   (inst, def) => {
     core.$ZodPromise.init(inst, def);
-    ZodType.init(inst, def);
+    ZodType.init(inst as any, def);
     _setJSONSchemaProcessor(inst, processors.promiseProcessor);
   },
   _unwrapProto
@@ -3010,7 +3010,7 @@ export const ZodFunction: core.$constructor<ZodFunction> = /*@__PURE__*/ core.$c
   "ZodFunction",
   (inst, def) => {
     core.$ZodFunction.init(inst, def);
-    ZodType.init(inst, def);
+    ZodType.init(inst as any, def);
     _setJSONSchemaProcessor(inst, processors.functionProcessor);
   }
 );
@@ -3060,7 +3060,7 @@ export interface ZodCustom<O = unknown, I = unknown>
 }
 export const ZodCustom: core.$constructor<ZodCustom> = /*@__PURE__*/ core.$constructor("ZodCustom", (inst, def) => {
   core.$ZodCustom.init(inst, def);
-  ZodType.init(inst, def);
+  ZodType.init(inst as any, def);
   _setJSONSchemaProcessor(inst, processors.customProcessor);
 });
 
@@ -3121,7 +3121,7 @@ export const ZodInstanceOf: core.$constructor<ZodInstanceOf> = /*@__PURE__*/ cor
       if (!inst._zod.bag) inst._zod.bag = {};
       inst._zod.bag.Class = (def.fn as { [util.INSTANCEOF_CLASS]?: typeof util.Class })[util.INSTANCEOF_CLASS];
     }
-    ZodCustom.init(inst, def);
+    ZodCustom.init(inst as any, def);
   },
   /*@__PURE__*/ _classicProto<ZodInstanceOf>({
     properties(shape: core.$ZodShape, params?: string | core.$ZodCheckPropertiesParams) {
