@@ -1637,10 +1637,16 @@ test("needsLinearMatcher routes multi-branch enums, large fixed repeats, and loo
   const maxHuge = z.templateLiteral([z.string().max(1e21)]);
   expect(maxHuge.safeParse("hello").success).toBe(true);
 
-  // Annex B octal escape inside backref split midSrc counts as 1 char, not multiple digits
+  // Annex B octal escape and invalid \c inside backref split midSrc count accurately
   const octalSrc = "^((?:a)?)\\12\\1(?:b+)+$";
   const octalBr = z.templateLiteral([z.string().regex(new RegExp(octalSrc))]);
   expect(octalBr.safeParse("\nb").success).toBe(true);
   expect(octalBr.safeParse("a\nabb").success).toBe(true);
   expect(octalBr.safeParse("a\nb").success).toBe(false);
+  const ctrlSrc = "^(a)\\c\\1(?:b+)+$";
+  const ctrlBr = z.templateLiteral([z.string().regex(new RegExp(ctrlSrc))]);
+  expect(ctrlBr.safeParse("a\\cab").success).toBe(true);
+  const ctrlQSrc = "^(a)\\c{2}\\1(?:b+)+$";
+  const ctrlQBr = z.templateLiteral([z.string().regex(new RegExp(ctrlQSrc))]);
+  expect(ctrlQBr.safeParse("a\\ccab").success).toBe(true);
 });
