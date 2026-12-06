@@ -138,7 +138,7 @@ const error: () => errors.$ZodErrorMap = () => {
         return `${getTypeName(issue.origin)}-এ অবৈধ কী`;
       case "invalid_union":
         if (issue.options && Array.isArray(issue.options) && issue.options.length > 0) {
-          const opts = issue.options.map((o) => `'${o}'`).join(" | ");
+          const opts = issue.options.map((o) => `'${String(o)}'`).join(" | ");
           return `অবৈধ ডিসক্রিমিনেটর মান। প্রত্যাশিত ${opts}`;
         }
         if (issue.inclusive === false) {

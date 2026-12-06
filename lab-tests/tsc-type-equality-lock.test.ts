@@ -1795,7 +1795,7 @@ const MetaAnnotated = z.string().meta({ id: "MetaStr", title: "Title" });
 const _metaGet = MetaAnnotated.meta();
 const DescribedStr = z.string().describe("desc");
 const SampleErr = z.object({ a: z.string(), b: z.number() }).safeParse({});
-declare const _sampleZodErr: z.ZodError<{ a: string; b: number }>;
+const _sampleZodErr = SampleErr.error!;
 const _flatDefault = z.flattenError(_sampleZodErr);
 const _flatMapped = z.flattenError(_sampleZodErr, (iss) => iss.code);
 const _formattedDefault = z.formatError(_sampleZodErr);

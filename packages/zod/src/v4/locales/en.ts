@@ -88,18 +88,17 @@ const errorMap: errors.$ZodErrorMap = /*@__PURE__*/ (() => {
       case "invalid_key":
         return `Invalid key in ${issue.origin}`;
       case "invalid_union":
-        if (Array.isArray(issue.options) && issue.options.length > 0) {
-          return `Invalid discriminator value. Expected ${issue.options.map((o) => `'${o}'`).join(" | ")}`;
+        if (Array.isArray(issue.options) && issue.options.length) {
+          return `Invalid discriminator value. Expected ${issue.options.map((o) => `'${String(o)}'`).join(" | ")}`;
         }
         if (issue.inclusive === false) {
           return "Invalid input: more than one option matched";
         }
-        return "Invalid input";
+        break;
       case "invalid_element":
         return `Invalid value in ${issue.origin}`;
-      default:
-        return `Invalid input`;
     }
+    return "Invalid input";
   };
 })();
 

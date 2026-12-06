@@ -1139,6 +1139,9 @@ test("en locale ignores prototype keys and parsedType guards non-string construc
     "Too small: expected file to have >4 bytes"
   );
   expect(map({ code: "invalid_union", options: "not-an-array", input: "x" } as any)).toBe("Invalid input");
+  expect(map({ code: "invalid_union", options: [Symbol("a"), Symbol("b")], input: "x" } as any)).toBe(
+    "Invalid discriminator value. Expected 'Symbol(a)' | 'Symbol(b)'"
+  );
 
   const symCtor = Object.assign(Object.create(null), { constructor: { name: Symbol("x") } });
   expect(z.core.util.parsedType(symCtor)).toBe("object");

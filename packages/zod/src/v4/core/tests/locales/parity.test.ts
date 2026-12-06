@@ -139,4 +139,7 @@ test("bn locale translates types, origins, exact bounds, and xor multi-match (#6
   expect(msg(z.number().lt(3), 3)).toBe("অনেক বড়: নম্বর 3-এর কম হতে হবে");
   expect(msg(z.xor([z.string(), z.string().min(1)]), "abc")).toBe("অবৈধ ইনপুট: একাধিক অপশন মিলে গেছে");
   expect(msg(z.record(z.string().min(2), z.number()), { a: 1 })).toBe("রেকর্ড-এ অবৈধ কী");
+  expect(bn({ code: "invalid_union", options: [Symbol("a")], input: "x" } as any)).toBe(
+    "অবৈধ ডিসক্রিমিনেটর মান। প্রত্যাশিত 'Symbol(a)'"
+  );
 });
