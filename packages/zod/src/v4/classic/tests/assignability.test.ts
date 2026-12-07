@@ -468,4 +468,27 @@ test("Extend union distribution, readonly shape preservation, register/spa assig
   expectTypeOf<core.$replace<EmptyClass, z.ZodString>>().toEqualTypeOf<{}>();
   expectTypeOf<core.$replace<Record<never, core.$output>, z.ZodString>>().toEqualTypeOf<{}>();
   expectTypeOf<core.$replace<object, z.ZodString>>().toEqualTypeOf<object>();
+
+  // ZodStandardJSONSchemaPayload stays structurally assignable from ZodType<string, string> to ZodString (no explicit `out T` disabling fallback)
+  expectTypeOf<
+    [core.ZodStandardJSONSchemaPayload<z.ZodType<string, string>>] extends [
+      core.ZodStandardJSONSchemaPayload<z.ZodString>,
+    ]
+      ? true
+      : false
+  >().toEqualTypeOf<true>();
+
+  // Variance locks for Standard Schema props, ParsePayload, CheckFn, and $RefinementCtx
+  expectTypeOf<[core.ParsePayload<string>] extends [core.ParsePayload<unknown>] ? true : false>().toEqualTypeOf<true>();
+  expectTypeOf<
+    [core.ParsePayload<unknown>] extends [core.ParsePayload<string>] ? true : false
+  >().toEqualTypeOf<false>();
+  expectTypeOf<[core.CheckFn<unknown>] extends [core.CheckFn<string>] ? true : false>().toEqualTypeOf<true>();
+  expectTypeOf<[core.CheckFn<string>] extends [core.CheckFn<unknown>] ? true : false>().toEqualTypeOf<false>();
+  expectTypeOf<
+    [core.$RefinementCtx<string>] extends [core.$RefinementCtx<unknown>] ? true : false
+  >().toEqualTypeOf<true>();
+  expectTypeOf<
+    [core.$RefinementCtx<unknown>] extends [core.$RefinementCtx<string>] ? true : false
+  >().toEqualTypeOf<false>();
 });

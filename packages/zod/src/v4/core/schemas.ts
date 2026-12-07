@@ -42,7 +42,7 @@ export interface $ZodMemoizer {
   alloc<T extends object>(inst: $ZodType, payload: ParsePayload, empty: T, ctx: ParseContextInternal): T;
 }
 
-export interface ParsePayload<T = unknown> {
+export interface ParsePayload<out T = unknown> {
   value: T;
   issues: errors.$ZodRawIssue[];
   /** A way to mark a whole payload as aborted. Used in codecs/pipes. */
@@ -52,7 +52,7 @@ export interface ParsePayload<T = unknown> {
   memo?: boolean | undefined;
 }
 
-export type CheckFn<T> = (input: ParsePayload<T>) => util.MaybeAsync<void>;
+export type CheckFn<in T> = (input: ParsePayload<T>) => util.MaybeAsync<void>;
 
 /////////////////////////////   SCHEMAS   //////////////////////////////
 

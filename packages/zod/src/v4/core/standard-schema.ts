@@ -6,7 +6,7 @@ export interface StandardTypedV1<Input = unknown, Output = Input> {
 
 export declare namespace StandardTypedV1 {
   /** The Standard properties interface. */
-  export interface Props<Input = unknown, Output = Input> {
+  export interface Props<out Input = unknown, out Output = Input> {
     /** The version number of the standard. */
     readonly version: 1;
     /** The vendor name of the schema library. */
@@ -16,7 +16,7 @@ export declare namespace StandardTypedV1 {
   }
 
   /** The Standard types interface. */
-  export interface Types<Input = unknown, Output = Input> {
+  export interface Types<out Input = unknown, out Output = Input> {
     /** The input type of the schema. */
     readonly input: Input;
     /** The output type of the schema. */
@@ -38,7 +38,7 @@ export interface StandardSchemaV1<Input = unknown, Output = Input> {
 
 export declare namespace StandardSchemaV1 {
   /** The Standard Schema properties interface. */
-  export interface Props<Input = unknown, Output = Input> extends StandardTypedV1.Props<Input, Output> {
+  export interface Props<out Input = unknown, out Output = Input> extends StandardTypedV1.Props<Input, Output> {
     /** Validates unknown input values. */
     readonly validate: (
       value: unknown,
@@ -50,7 +50,7 @@ export declare namespace StandardSchemaV1 {
   export type Result<Output> = SuccessResult<Output> | FailureResult;
 
   /** The result interface if validation succeeds. */
-  export interface SuccessResult<Output> {
+  export interface SuccessResult<out Output> {
     /** The typed output value. */
     readonly value: Output;
     /** The absence of issues indicates success. */
@@ -83,7 +83,7 @@ export declare namespace StandardSchemaV1 {
   }
 
   /** The Standard types interface. */
-  export interface Types<Input = unknown, Output = Input> extends StandardTypedV1.Types<Input, Output> {}
+  export interface Types<out Input = unknown, out Output = Input> extends StandardTypedV1.Types<Input, Output> {}
 
   /** Infers the input type of a Standard. */
   export type InferInput<Schema extends StandardTypedV1> = StandardTypedV1.InferInput<Schema>;
@@ -100,7 +100,7 @@ export interface StandardJSONSchemaV1<Input = unknown, Output = Input> {
 
 export declare namespace StandardJSONSchemaV1 {
   /** The Standard JSON Schema properties interface. */
-  export interface Props<Input = unknown, Output = Input> extends StandardTypedV1.Props<Input, Output> {
+  export interface Props<out Input = unknown, out Output = Input> extends StandardTypedV1.Props<Input, Output> {
     /** Methods for generating the input/output JSON Schema. */
     readonly jsonSchema: Converter;
   }
@@ -138,7 +138,7 @@ export declare namespace StandardJSONSchemaV1 {
   }
 
   /** The Standard types interface. */
-  export interface Types<Input = unknown, Output = Input> extends StandardTypedV1.Types<Input, Output> {}
+  export interface Types<out Input = unknown, out Output = Input> extends StandardTypedV1.Types<Input, Output> {}
 
   /** Infers the input type of a Standard. */
   export type InferInput<Schema extends StandardTypedV1> = StandardTypedV1.InferInput<Schema>;
@@ -147,7 +147,7 @@ export declare namespace StandardJSONSchemaV1 {
   export type InferOutput<Schema extends StandardTypedV1> = StandardTypedV1.InferOutput<Schema>;
 }
 
-export interface StandardSchemaWithJSONProps<Input = unknown, Output = Input>
+export interface StandardSchemaWithJSONProps<out Input = unknown, out Output = Input>
   extends StandardSchemaV1.Props<Input, Output>,
     StandardJSONSchemaV1.Props<Input, Output> {}
 
