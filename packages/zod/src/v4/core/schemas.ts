@@ -265,8 +265,9 @@ function handleCanaryResult(
   return util.aborted(checkResult) ? checkResult : inst._zod.parse(checkResult, ctx);
 }
 
-/** @internal Tags unmodified `$ZodType` check-runner closures with their snapshotted check list for `$ZodObjectJIT` unrolling. */
-export const _STD_CHECKS: unique symbol = /*@__PURE__*/ Symbol("zod.stdChecks");
+// module-private registries for unmodified check lists and direct fastpass promotions (unforgeable outside core)
+const stdChecks = /*@__PURE__*/ new WeakMap<object, checks.$ZodCheck<never>[]>();
+const promotedParse = /*@__PURE__*/ new WeakMap<object, unknown>();
 
 export const $ZodType: core.$constructor<$ZodType> = /*@__PURE__*/ core.$constructor<$ZodType>(
   "$ZodType",
@@ -2597,6 +2598,14 @@ function finishFieldChecks(
   ctx: ParseContextInternal
 ): util.MaybeAsync<ParsePayload<any>> {
   if (idx < 0) {
+    if (idx === -2) {
+      const canary = inst._zod.parse({ value: payload.value, issues: [] }, { ...ctx, skipChecks: true });
+      if (canary instanceof Promise) {
+        if (ctx.async === false) core.throwAsync(canary);
+        return canary.then((c) => handleCanaryResult(inst, chList, c, payload, ctx));
+      }
+      return handleCanaryResult(inst, chList, canary, payload, ctx);
+    }
     if (ret instanceof Promise) {
       if (ctx.async === false) core.throwAsync(ret);
       return ret.then((r) => runChecks(inst, chList, r, ctx));
@@ -2617,85 +2626,64 @@ function finishFieldChecks(
 
 const whenKind = (w: unknown) => (w === undefined ? 0 : w === util.whenHasLength ? 1 : w === util.whenHasSize ? 2 : -1);
 
-function slowCheckedRun(
-  inst: $ZodType,
-  zod: $ZodType["_zod"],
-  chList: checks.$ZodCheck<never>[],
-  payload: ParsePayload<any>,
-  ctx: ParseContextInternal
-) {
-  if (ctx.skipChecks) return zod.parse(payload, ctx);
-  const canary = zod.parse({ value: payload.value, issues: [] }, { ...ctx, skipChecks: true });
-  if (canary instanceof Promise) {
-    if (ctx.async === false) core.throwAsync(canary);
-    return canary.then((canary) => handleCanaryResult(inst, chList, canary, payload, ctx));
-  }
-  return handleCanaryResult(inst, chList, canary, payload, ctx);
-}
-
-/** @internal Builds a monomorphic forward fast-path `zod.run` for classic schemas with 1..3 standard checks. */
+/** @internal Builds a monomorphic forward fast-path `zod.run` for classic schemas with 1..3 standard checks and registers its check list for `$ZodObjectJIT`. */
 export function _fastCheckedRun(
   inst: $ZodType,
   zod: $ZodType["_zod"],
-  chList: checks.$ZodCheck<never>[]
-): ((payload: ParsePayload<any>, ctx: ParseContextInternal) => util.MaybeAsync<ParsePayload<any>>) | undefined {
+  defChecks: readonly checks.$ZodCheck<never>[],
+  prevRun: (payload: ParsePayload<any>, ctx: ParseContextInternal) => util.MaybeAsync<ParsePayload<any>>
+): void {
+  if (stdChecks.has(prevRun)) return;
+  const chList = (zod.traits.has("$ZodCheck") ? [inst, ...defChecks] : defChecks.slice()) as checks.$ZodCheck<never>[];
   const len = chList.length;
-  if (len < 1 || len > 3) return undefined;
-  const cz0 = chList[0]!._zod as any;
-  const w0 = whenKind(cz0.def.when);
-  if (cz0._run || w0 < 0) return undefined;
-  const c0 = cz0.check;
-  let c1: ((p: any) => any) | undefined;
-  let w1 = 0;
-  let c2: ((p: any) => any) | undefined;
-  let w2 = 0;
-  if (len > 1) {
-    const cz1 = chList[1]!._zod as any;
-    w1 = whenKind(cz1.def.when);
-    if (cz1._run || w1 < 0) return undefined;
-    c1 = cz1.check;
-    if (len > 2) {
-      const cz2 = chList[2]!._zod as any;
-      w2 = whenKind(cz2.def.when);
-      if (cz2._run || w2 < 0) return undefined;
-      c2 = cz2.check;
-    }
-  }
-  const run = (payload: ParsePayload<any>, ctx: ParseContextInternal): util.MaybeAsync<ParsePayload<any>> => {
-    if (ctx.skipChecks || ctx.direction === "backward") return slowCheckedRun(inst, zod, chList, payload, ctx);
-    const r = zod.parse(payload, ctx);
-    if (r !== payload || payload.issues.length || payload.aborted || payload.memo) {
-      return finishFieldChecks(inst, chList, -1, r, payload, ctx);
-    }
-    let v = payload.value;
-    if (w0 === 0 || (v != null && (w0 === 1 ? v.length : v.size) !== undefined)) {
-      const cr = c0(payload);
-      if (cr !== undefined || payload.issues.length || payload.aborted) {
-        return finishFieldChecks(inst, chList, 0, cr, payload, ctx);
-      }
-    }
-    if (c1) {
-      v = payload.value;
-      if (w1 === 0 || (v != null && (w1 === 1 ? v.length : v.size) !== undefined)) {
-        const cr = c1(payload);
-        if (cr !== undefined || payload.issues.length || payload.aborted) {
-          return finishFieldChecks(inst, chList, 1, cr, payload, ctx);
+  if (len >= 1 && len <= 3) {
+    const cz0 = chList[0]!._zod as any;
+    const w0 = whenKind(cz0.def.when);
+    const cz1 = len > 1 ? (chList[1]!._zod as any) : undefined;
+    const w1 = cz1 ? whenKind(cz1.def.when) : 0;
+    const cz2 = len > 2 ? (chList[2]!._zod as any) : undefined;
+    const w2 = cz2 ? whenKind(cz2.def.when) : 0;
+    if (!cz0._run && w0 >= 0 && (!cz1 || (!cz1._run && w1 >= 0)) && (!cz2 || (!cz2._run && w2 >= 0))) {
+      const run = (payload: ParsePayload<any>, ctx: ParseContextInternal): util.MaybeAsync<ParsePayload<any>> => {
+        if (ctx.skipChecks) return zod.parse(payload, ctx);
+        if (ctx.direction === "backward") return finishFieldChecks(inst, chList, -2, undefined, payload, ctx);
+        const r = zod.parse(payload, ctx);
+        if (r !== payload || payload.issues.length || payload.aborted || payload.memo) {
+          return finishFieldChecks(inst, chList, -1, r, payload, ctx);
         }
-      }
-      if (c2) {
-        v = payload.value;
-        if (w2 === 0 || (v != null && (w2 === 1 ? v.length : v.size) !== undefined)) {
-          const cr = c2(payload);
+        let v = payload.value;
+        if (w0 === 0 || (v != null && (w0 === 1 ? v.length : v.size) !== undefined)) {
+          const cr = cz0.check(payload);
           if (cr !== undefined || payload.issues.length || payload.aborted) {
-            return finishFieldChecks(inst, chList, 2, cr, payload, ctx);
+            return finishFieldChecks(inst, chList, 0, cr, payload, ctx);
           }
         }
-      }
+        if (cz1) {
+          v = payload.value;
+          if (w1 === 0 || (v != null && (w1 === 1 ? v.length : v.size) !== undefined)) {
+            const cr = cz1.check(payload);
+            if (cr !== undefined || payload.issues.length || payload.aborted) {
+              return finishFieldChecks(inst, chList, 1, cr, payload, ctx);
+            }
+          }
+          if (cz2) {
+            v = payload.value;
+            if (w2 === 0 || (v != null && (w2 === 1 ? v.length : v.size) !== undefined)) {
+              const cr = cz2.check(payload);
+              if (cr !== undefined || payload.issues.length || payload.aborted) {
+                return finishFieldChecks(inst, chList, 2, cr, payload, ctx);
+              }
+            }
+          }
+        }
+        return payload;
+      };
+      zod.run = run;
+      stdChecks.set(run, chList);
+      return;
     }
-    return payload;
-  };
-  (run as any)[_STD_CHECKS] = chList;
-  return run;
+  }
+  stdChecks.set(prevRun, chList);
 }
 
 // out of line so wide (> 8 key) loose objects stay straight-line under TurboFan's inlining cap while copying extra keys without per-key payload allocations
@@ -2773,7 +2761,7 @@ function generateObjectFastpass(
   let unrolledChecks = 0;
   let uMeta: any[] | undefined;
   const emitFieldRun = (id: string, k: string, elem: any, ez: any): string => {
-    const chList: checks.$ZodCheck<never>[] | undefined = !backward && ez ? (ez.run as any)?.[_STD_CHECKS] : undefined;
+    const chList = !backward && ez ? stdChecks.get(ez.run) : undefined;
     if (
       chList &&
       chList.length >= 1 &&
@@ -2790,6 +2778,7 @@ function generateObjectFastpass(
         uMeta = [];
         scope.fc = finishFieldChecks;
         scope.U = uMeta;
+        scope.pr = promotedParse;
       }
       unrolledChecks += chList.length;
       const u = uMeta.length;
@@ -2798,7 +2787,7 @@ function generateObjectFastpass(
       const steps: string[] = [];
       for (let j = 0; j < chList.length; j++) {
         const cz = chList[j]!._zod;
-        scope[`c${id}_${j}`] = cz.check;
+        scope[`c${id}_${j}`] = cz;
         const w = cz.def.when;
         const wCond =
           w === util.whenHasLength
@@ -2806,10 +2795,12 @@ function generateObjectFastpass(
             : w === util.whenHasSize
               ? `${id}.value!=null&&${id}.value.size!==undefined&&`
               : "";
-        steps.push(`if(${wCond}((_r=c${id}_${j}(${id}))!==undefined||${id}.issues.length||${id}.aborted))_j=${j};`);
+        steps.push(
+          `if(${wCond}((_r=c${id}_${j}.check(${id}))!==undefined||${id}.issues.length||${id}.aborted))_j=${j};`
+        );
       }
-      // keep per-field parse and check calls monomorphic so TurboFan can inline them and eliminate payload allocation
-      return `const ${id}_in=input[${k}],${id}_z=shape[${k}]._zod;let ${id}={value:${id}_in,issues:[]};if(_fwd&&${id}_z.parse===p${id}&&${id}_z.run===U[${u}]){let _r=p${id}(${id},ctx),_j=-1;if(_r===${id}&&!${id}.issues.length&&!${id}.aborted&&!${id}.memo){${steps.join("else ")}else _j=-2;}if(_j>-2)${id}=fc(U[${u + 1}],U[${u + 2}],_j,_r,${id},ctx);}else ${id}=${id}_z.run(${id},ctx);`;
+      // keep per-field parse and check calls monomorphic while tracking direct child fastpass promotion and preserving `this === check._zod`
+      return `const ${id}_in=input[${k}],${id}_z=shape[${k}]._zod;let ${id}={value:${id}_in,issues:[]};if(${id}_z.parse!==p${id}&&pr.get(p${id})===${id}_z.parse)p${id}=${id}_z.parse;if(_fwd&&${id}_z.parse===p${id}&&${id}_z.run===U[${u}]){let _r=p${id}(${id},ctx),_j=-1;if(_r===${id}&&!${id}.issues.length&&!${id}.aborted&&!${id}.memo){${steps.join("else ")}else _j=-2;}if(_j>-2)${id}=fc(U[${u + 1}],U[${u + 2}],_j,_r,${id},ctx);}else ${id}=${id}_z.run(${id},ctx);`;
     }
     return `const ${id}_in=input[${k}],${id}=shape[${k}]._zod.run({value:${id}_in,issues:[]},ctx);`;
   };
@@ -2943,6 +2934,7 @@ export const $ZodObjectJIT: core.$constructor<$ZodObject> = /*@__PURE__*/ core.$
             if (direct) {
               inst._zod.parse = fastpass;
               if (inst._zod.run === ownParse) inst._zod.run = fastpass;
+              else promotedParse.set(ownParse, fastpass);
             }
           }
         }

@@ -1412,21 +1412,54 @@ test("JIT direct fastpass dispatch and fallback semantics", async () => {
   expect(backFirst.parse({ a: "10" })).toEqual({ a: 10, b: 7 });
   expect(backFirst.safeParse([]).success).toBe(false);
 
-  // checked child object inside parent (both unwarmed and pre-warmed orders)
+  // checked child object inside parent (unwarmed 4-check child promotes pk0 without falling off fastpath; monkey-patch still falls back)
   for (const prewarm of [false, true]) {
     let calls = 0;
-    const child = z.object({ n: z.number() }).refine((v) => {
-      calls++;
-      return v.n > 0;
-    });
+    const child = z
+      .object({ n: z.number() })
+      .refine((v) => {
+        calls++;
+        return v.n > 0;
+      })
+      .refine((v) => v.n < 100)
+      .refine((v) => v.n !== 13)
+      .refine((v) => v.n !== 17);
     if (prewarm) expect(child.parse({ n: 1 })).toEqual({ n: 1 });
     const parent = z.object({ c: child });
-    expect(parent.parse({ c: { n: 2 } })).toEqual({ c: { n: 2 } });
-    expect(parent.parse({ c: { n: 3 } })).toEqual({ c: { n: 3 } });
+    expect((parent._zod.parse({ value: { c: { n: 2 } }, issues: [] }, { async: false }) as any).value).toEqual({
+      c: { n: 2 },
+    });
+    expect((parent._zod.parse({ value: { c: { n: 3 } }, issues: [] }, { async: false }) as any).value).toEqual({
+      c: { n: 3 },
+    });
     expect(parent.safeParse({ c: { n: 0 } }).success).toBe(false);
     expect(parent.safeParse({ c: null }).success).toBe(false);
     expect(calls).toBeGreaterThanOrEqual(prewarm ? 4 : 3);
+    // post-promotion monkey-patch on child._zod.parse must still fall back to child._zod.run
+    let patched = 0;
+    const prevChildParse = child._zod.parse;
+    child._zod.parse = (p, c) => {
+      patched++;
+      return prevChildParse(p, c);
+    };
+    expect((parent._zod.parse({ value: { c: { n: 4 } }, issues: [] }, { async: false }) as any).value).toEqual({
+      c: { n: 4 },
+    });
+    if (!z.core.globalConfig.postProcessor) expect(patched).toBe(1);
   }
+
+  // JIT unrolled check preserves `this === check._zod` receiver (matching baseline runChecks)
+  let jitCheckThis: unknown;
+  const jitCustomCheck = new z.core.$ZodCheck({ check: "custom" });
+  jitCustomCheck._zod.check = function (p) {
+    jitCheckThis = this;
+    if (p.value === "bad") p.issues.push({ code: "custom", input: p.value, inst: jitCustomCheck });
+  };
+  const jitThisObj = z.object({ s: z.string().check(jitCustomCheck) });
+  expect((jitThisObj._zod.parse({ value: { s: "ok" }, issues: [] }, { async: false }) as any).value).toEqual({
+    s: "ok",
+  });
+  if (!z.core.globalConfig.postProcessor) expect(jitCheckThis).toBe(jitCustomCheck._zod);
 
   // non-recursive lazy unwraps on call #2 without breaking non-object rejection; cyclic stays memoized
   const nonRec = z.object({ x: z.lazy(() => z.string()) });

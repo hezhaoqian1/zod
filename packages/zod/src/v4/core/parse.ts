@@ -71,12 +71,16 @@ export const _safeParse: (_Err: $ZodErrorClass) => $SafeParse = (_Err) => (schem
     core.throwAsync(result);
   }
 
-  return result.issues.length ? failure(_Err, result.issues, ctx) : ({ success: true, data: result.value } as any);
+  return result.issues.length ? failure(_Err, result.issues, _ctx) : ({ success: true, data: result.value } as any);
 };
 export const safeParse: $SafeParse = /* @__PURE__*/ _safeParse(errors.$ZodRealError);
 
 // the error is built on the first read of `error`: finalizing the issues and constructing the instance is most of a failing parse, and a caller that only branches on `success` never pays it. a getter in the literal keeps this small; the alternative, one shared accessor descriptor plus a hidden state slot, reads ~15% faster but costs ~75 B gzipped in every bundle
-function failure(Err: $ZodErrorClass, issues: errors.$ZodRawIssue[], ctx: schemas.ParseContextInternal): any {
+function failure(
+  Err: $ZodErrorClass,
+  issues: errors.$ZodRawIssue[],
+  ctx?: schemas.ParseContext<errors.$ZodIssue>
+): any {
   let error: errors.$ZodError | undefined;
   return {
     success: false,
@@ -107,7 +111,7 @@ export const _safeParseAsync: (_Err: $ZodErrorClass) => $SafeParseAsync = (_Err)
   let result = schema._zod.run({ value, issues: [] }, ctx);
   if (result instanceof Promise) result = await result;
 
-  return result.issues.length ? failure(_Err, result.issues, ctx) : ({ success: true, data: result.value } as any);
+  return result.issues.length ? failure(_Err, result.issues, _ctx) : ({ success: true, data: result.value } as any);
 };
 
 export const safeParseAsync: $SafeParseAsync = /* @__PURE__*/ _safeParseAsync(errors.$ZodRealError);
@@ -268,7 +272,7 @@ export const _safeEncode: (_Err: $ZodErrorClass) => $SafeEncode = (_Err) => (sch
   if (result instanceof Promise) {
     core.throwAsync(result);
   }
-  return result.issues.length ? failure(_Err, result.issues, ctx) : ({ success: true, data: result.value } as any);
+  return result.issues.length ? failure(_Err, result.issues, _ctx) : ({ success: true, data: result.value } as any);
 };
 
 export const safeEncode: $SafeEncode = /* @__PURE__*/ _safeEncode(errors.$ZodRealError);
@@ -295,7 +299,7 @@ export const _safeEncodeAsync: (_Err: $ZodErrorClass) => $SafeEncodeAsync = (_Er
     : { async: true, direction: "backward" };
   let result = schema._zod.run({ value, issues: [] }, ctx);
   if (result instanceof Promise) result = await result;
-  return result.issues.length ? failure(_Err, result.issues, ctx) : ({ success: true, data: result.value } as any);
+  return result.issues.length ? failure(_Err, result.issues, _ctx) : ({ success: true, data: result.value } as any);
 };
 
 export const safeEncodeAsync: $SafeEncodeAsync = /* @__PURE__*/ _safeEncodeAsync(errors.$ZodRealError);

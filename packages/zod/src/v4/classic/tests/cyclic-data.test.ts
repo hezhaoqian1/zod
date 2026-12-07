@@ -1580,4 +1580,24 @@ test("re-entrant parse on the same recursive schema stays isolated and completed
   }
   expect(inRef.deref()).toBeUndefined();
   expect(outRef.deref()).toBeUndefined();
+
+  // verify an unread safeParse failure clears ctx["~memo"] and does not retain visited sibling subgraphs
+  const [failRes, sibRef, bufRef] = (() => {
+    const bigBuf = new Uint8Array(65536);
+    const okSib: any = { id: 10, big: bigBuf, kids: [] };
+    const rootFail: any = { id: 1, kids: [okSib, { id: "bad", kids: [] }] };
+    const NodeWithBig: z.ZodType<any> = z.object({
+      id: z.number(),
+      big: z.any().optional(),
+      kids: z.array(z.lazy(() => NodeWithBig)),
+    });
+    return [NodeWithBig.safeParse(rootFail), new Weak(okSib), new Weak(bigBuf)];
+  })();
+  expect(failRes.success).toBe(false);
+  for (let attempt = 0; attempt < 10 && (sibRef.deref() || bufRef.deref()); attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    gc();
+  }
+  expect(sibRef.deref()).toBeUndefined();
+  expect(bufRef.deref()).toBeUndefined();
 });

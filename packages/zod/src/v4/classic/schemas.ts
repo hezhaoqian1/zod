@@ -338,12 +338,8 @@ export const ZodType: core.$constructor<ZodType> = /*@__PURE__*/ core.$construct
     const defChecks = def.checks;
     if (defChecks?.length) {
       const zod = inst._zod;
-      const run = zod.run as any;
-      if (run && run !== zod.parse && !run[core._STD_CHECKS]) {
-        const chList = zod.traits.has("$ZodCheck") ? [inst, ...defChecks] : defChecks.slice();
-        const fast = core._fastCheckedRun(inst, zod, chList as any);
-        if (fast) zod.run = fast;
-        else run[core._STD_CHECKS] = chList;
+      if (zod.run && zod.run !== zod.parse) {
+        core._fastCheckedRun(inst, zod, defChecks, zod.run);
       }
     }
 

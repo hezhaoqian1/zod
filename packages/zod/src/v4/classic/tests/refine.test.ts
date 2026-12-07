@@ -878,4 +878,17 @@ test("classic _fastCheckedRun matches full check semantics across 1..3 checks, w
   const skipped = s3._zod.run({ value: 99, issues: [] }, { async: false, skipChecks: true }) as any;
   expect(skipped.issues.length).toBe(0);
   expect(skipped.value).toBe(99);
+
+  // custom $ZodCheck preserves `this === check._zod` across 1-check, 3-check (_fastCheckedRun), and 4-check (runChecks)
+  const seenThis: unknown[] = [];
+  const recvCheck = new z.core.$ZodCheck({ check: "custom" });
+  recvCheck._zod.check = function (p) {
+    seenThis.push(this);
+    if (p.value === "bad") p.issues.push({ code: "custom", input: p.value, inst: recvCheck });
+  };
+  expect(z.string().check(recvCheck).parse("ok")).toBe("ok");
+  expect(z.string().min(1).max(10).check(recvCheck).parse("ok")).toBe("ok");
+  expect(z.string().min(1).max(10).startsWith("o").check(recvCheck).parse("ok")).toBe("ok");
+  const expectedThis = z.core.globalConfig.postProcessor ? undefined : recvCheck._zod;
+  expect(seenThis).toEqual([expectedThis, expectedThis, expectedThis]);
 });
