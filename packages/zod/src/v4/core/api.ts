@@ -1664,7 +1664,7 @@ export type $ZodSuperRefineIssue<T extends errors.$ZodIssueBase = errors.$ZodIss
     >
   : never;
 
-export interface $RefinementCtx<out T = unknown> extends schemas.ParsePayload<T> {
+export interface $RefinementCtx<T = unknown> extends schemas.ParsePayload<T> {
   addIssue(arg: string | $ZodSuperRefineIssue): void;
 }
 
